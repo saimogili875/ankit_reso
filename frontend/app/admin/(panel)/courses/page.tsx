@@ -32,7 +32,7 @@ interface CourseItem {
   description: string;
   thumbnail_url: string;
   image?: string;
-  exam_type: 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH';
+  exam_type: string;
   price: string | number;
   original_price: string | number;
   discount_badge: string;
@@ -95,7 +95,6 @@ export default function AdminCoursesPage() {
     subtitle: '',
     description: '',
     thumbnail_url: '/images/hero/slide-1.jpg',
-    exam_type: 'BOTH' as 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH',
     price: '0',
     original_price: '7999',
     discount_badge: '100% OFF (FREE)',
@@ -221,7 +220,6 @@ export default function AdminCoursesPage() {
       subtitle: '',
       description: '',
       thumbnail_url: '/images/hero/slide-1.jpg',
-      exam_type: 'BOTH',
       price: '0',
       original_price: '7999',
       discount_badge: '100% OFF (FREE)',
@@ -248,7 +246,6 @@ export default function AdminCoursesPage() {
       subtitle: course.subtitle || '',
       description: course.description || '',
       thumbnail_url: course.thumbnail_url || '/images/hero/slide-1.jpg',
-      exam_type: course.exam_type || 'BOTH',
       price: String(course.price ?? 0),
       original_price: String(course.original_price ?? 7999),
       discount_badge: course.discount_badge || '',
@@ -305,7 +302,6 @@ export default function AdminCoursesPage() {
         subtitle: formData.subtitle.trim(),
         description: formData.description.trim(),
         thumbnail_url: formData.thumbnail_url.trim() || '/images/hero/slide-1.jpg',
-        exam_type: formData.exam_type,
         price: numPrice,
         original_price: numOriginalPrice,
         discount_badge: formData.discount_badge.trim(),
@@ -701,20 +697,7 @@ export default function AdminCoursesPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Exam Type</label>
-                  <select
-                    value={formData.exam_type}
-                    onChange={(e) => setFormData({ ...formData, exam_type: e.target.value as CourseItem['exam_type'] })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="BOTH">JEE Main & Advanced</option>
-                    <option value="JEE_MAIN">JEE Main Only</option>
-                    <option value="JEE_ADVANCED">JEE Advanced Focus</option>
-                  </select>
-                </div>
-
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Offer Price (₹)</label>
                   <input

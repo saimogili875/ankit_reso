@@ -1,4 +1,6 @@
+from datetime import timedelta
 from django.db import models
+from django.core.exceptions import ValidationError
 from apps.core.models import TimeStampedModel
 from apps.accounts.models import User
 from apps.academics.models import Topic, Lecture, Subject, Course, Chapter
@@ -195,10 +197,23 @@ class ScheduleEvent(TimeStampedModel):
         EXAM = 'EXAM', 'Exam / Mock Test'
         PRACTICE_DEADLINE = 'PRACTICE_DEADLINE', 'Practice / DPP Deadline'
         RECORDED_CLASS = 'RECORDED_CLASS', 'Recorded Class Release'
+        LIVE_CLASS = 'LIVE_CLASS', 'Live Class'
         OTHER = 'OTHER', 'Assignment / Event'
+
+    class LivePlatform(models.TextChoices):
+        YOUTUBE_LIVE = 'YOUTUBE_LIVE', 'YouTube Live'
+        ZOOM = 'ZOOM', 'Zoom'
+        MEET = 'MEET', 'Google Meet'
+        OTHER = 'OTHER', 'Other'
 
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='schedule_events')
     event_type = models.CharField(max_length=30, choices=EventType.choices, default=EventType.OTHER)
+    live_platform = models.CharField(
+        max_length=30,
+        choices=LivePlatform.choices,
+        default=LivePlatform.OTHER,
+        blank=True
+    )
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     subject = models.ForeignKey(Subject, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedule_events')
@@ -206,6 +221,15 @@ class ScheduleEvent(TimeStampedModel):
     start_time = models.DateTimeField()
     end_time = models.DateTimeField(null=True, blank=True)
     link = models.CharField(max_length=500, blank=True)
+
+    # Post-class recording link
+    recording_video = models.ForeignKey(
+        Video,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='recorded_schedule_events'
+    )
 
     # Auto-linking to related entities
     test = models.ForeignKey('tests.Test', on_delete=models.SET_NULL, null=True, blank=True, related_name='schedule_events')
@@ -216,6 +240,26 @@ class ScheduleEvent(TimeStampedModel):
 
     class Meta:
         ordering = ['start_time']
+
+    def clean(self):
+        super().clean()
+        if self.event_type == self.EventType.LIVE_CLASS:
+            if not self.start_time:
+                raise ValidationError({'start_time': 'Start time is required for a Live Class.'})
+            if not self.end_time and self.start_time:
+                self.end_time = self.start_time + timedelta(minutes=60)
+            elif self.end_time and self.start_time and self.end_time <= self.start_time:
+                raise ValidationError({'end_time': 'End time must be after start time.'})
+            if not self.link or not self.link.strip():
+                raise ValidationError({'link': 'A valid https:// link is required for a Live Class.'})
+            clean_link = self.link.strip().lower()
+            if not clean_link.startswith('https://') or clean_link.startswith('javascript:') or clean_link.startswith('data:'):
+                raise ValidationError({'link': 'Live Class link must be a secure https:// URL.'})
+
+    def save(self, *args, **kwargs):
+        if self.event_type == self.EventType.LIVE_CLASS and not self.end_time and self.start_time:
+            self.end_time = self.start_time + timedelta(minutes=60)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"[{self.event_type}] {self.title} at {self.start_time}"

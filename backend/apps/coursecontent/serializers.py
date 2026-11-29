@@ -2,7 +2,7 @@ from rest_framework import serializers
 from django.utils import timezone
 from apps.content.models import Video
 from apps.tests.models import Test
-from .models import CourseSection, ContentItem
+from .models import CourseSection, ContentItem, Asset, resolve_pdf_key
 from .utils import extract_youtube_id
 
 
@@ -16,6 +16,15 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
     video_source_type = serializers.ReadOnlyField(source='video.video_source_type')
     youtube_video_id = serializers.ReadOnlyField(source='video.youtube_video_id')
     exam_title = serializers.ReadOnlyField(source='exam.title')
+
+    pdf_asset = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    solution_pdf_asset = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    pdf_asset_details = serializers.SerializerMethodField()
+    solution_pdf_asset_details = serializers.SerializerMethodField()
 
     class Meta:
         model = ContentItem
@@ -33,6 +42,11 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'group_label',
             'pdf',
             'solution_pdf',
+            'pdf_asset',
+            'solution_pdf_asset',
+            'pdf_asset_details',
+            'solution_pdf_asset_details',
+            'source_item',
             'viewer_mode',
             'video',
             'video_input',
@@ -47,6 +61,29 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+        read_only_fields = ['source_item', 'created_at', 'updated_at']
+
+    def get_pdf_asset_details(self, obj):
+        if obj.pdf_asset:
+            return {
+                'id': str(obj.pdf_asset.id),
+                'original_filename': obj.pdf_asset.original_filename,
+                'size_bytes': obj.pdf_asset.size_bytes,
+                'r2_key': obj.pdf_asset.r2_key,
+                'content_type': obj.pdf_asset.content_type,
+            }
+        return None
+
+    def get_solution_pdf_asset_details(self, obj):
+        if obj.solution_pdf_asset:
+            return {
+                'id': str(obj.solution_pdf_asset.id),
+                'original_filename': obj.solution_pdf_asset.original_filename,
+                'size_bytes': obj.solution_pdf_asset.size_bytes,
+                'r2_key': obj.solution_pdf_asset.r2_key,
+                'content_type': obj.solution_pdf_asset.content_type,
+            }
+        return None
 
     def create(self, validated_data):
         video_input = validated_data.pop('video_input', None)
@@ -119,8 +156,18 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
     Student-facing serializer. Strictly gates locked content:
     Non-enrolled students only receive metadata, never protected PDF keys, video URLs or exams.
     """
+    section_type = serializers.CharField(source='section.section_type', read_only=True)
+    chapter_id = serializers.UUIDField(source='chapter.id', read_only=True, allow_null=True)
+    chapter_name = serializers.CharField(source='chapter.name', read_only=True, allow_null=True)
+    subject_id = serializers.UUIDField(source='subject.id', read_only=True, allow_null=True)
+    subject_name = serializers.CharField(source='subject.name', read_only=True, allow_null=True)
+    academic_class_name = serializers.CharField(source='subject.academic_class.name', read_only=True, allow_null=True)
+    has_pdf = serializers.SerializerMethodField()
+    has_solution_pdf = serializers.SerializerMethodField()
     is_locked = serializers.SerializerMethodField()
+    lock_reason = serializers.SerializerMethodField()
     is_solution_locked = serializers.SerializerMethodField()
+    solution_lock_reason = serializers.SerializerMethodField()
     video_info = serializers.SerializerMethodField()
     exam_info = serializers.SerializerMethodField()
     viewer_url = serializers.SerializerMethodField()
@@ -131,18 +178,28 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'section',
+            'section_type',
             'title',
             'description',
             'order',
             'is_free_preview',
             'is_locked',
+            'lock_reason',
             'is_solution_locked',
+            'solution_lock_reason',
             'subject',
+            'subject_id',
+            'subject_name',
+            'academic_class_name',
             'chapter',
+            'chapter_id',
+            'chapter_name',
             'year',
             'group_label',
             'is_exam',
             'viewer_mode',
+            'has_pdf',
+            'has_solution_pdf',
             'video_info',
             'exam_info',
             'viewer_url',
@@ -168,6 +225,15 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
             return False
         return True
 
+    def get_lock_reason(self, obj: ContentItem) -> str | None:
+        if not self.get_is_locked(obj):
+            return None
+        if not self._is_enrolled():
+            return "not_enrolled"
+        if obj.release_at and obj.release_at > timezone.now():
+            return "releases_at"
+        return "not_enrolled"
+
     def get_is_solution_locked(self, obj: ContentItem) -> bool:
         if not self._is_enrolled():
             return True
@@ -175,13 +241,28 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
             return True
         return False
 
+    def get_solution_lock_reason(self, obj: ContentItem) -> str | None:
+        if not self.get_is_solution_locked(obj):
+            return None
+        if not self._is_enrolled():
+            return "not_enrolled"
+        if obj.solution_release_at and obj.solution_release_at > timezone.now():
+            return "solution_locked_until"
+        return "not_enrolled"
+
+    def get_has_pdf(self, obj: ContentItem) -> bool:
+        return bool(resolve_pdf_key(obj))
+
+    def get_has_solution_pdf(self, obj: ContentItem) -> bool:
+        return bool(resolve_pdf_key(obj, solution=True))
+
     def get_viewer_url(self, obj: ContentItem) -> str | None:
-        if self.get_is_locked(obj) or not obj.pdf:
+        if self.get_is_locked(obj) or not self.get_has_pdf(obj):
             return None
         return f"/api/course-content/items/{obj.id}/pages/"
 
     def get_solution_viewer_url(self, obj: ContentItem) -> str | None:
-        if self.get_is_solution_locked(obj) or not obj.solution_pdf:
+        if self.get_solution_lock_reason(obj) or not self.get_has_solution_pdf(obj):
             return None
         return f"/api/course-content/items/{obj.id}/pages/?solution=1"
 
@@ -270,7 +351,16 @@ class CourseSectionStudentSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         is_enrolled = self.context.get('is_enrolled', False)
 
-        items_qs = obj.items.filter(is_published=True).select_related('video', 'exam', 'subject', 'chapter')
+        items_qs = obj.items.filter(is_published=True).select_related(
+            'section',
+            'video',
+            'exam',
+            'subject',
+            'subject__academic_class',
+            'chapter',
+            'pdf_asset',
+            'solution_pdf_asset'
+        ).order_by('order', 'created_at')
         return ContentItemStudentSerializer(
             items_qs,
             many=True,

@@ -5,3 +5,8 @@ export * from './admin-nav';
 export * from './command-search';
 export * from './dashboard-trends';
 export * from './theme-toggle';
+export * from './CoursePicker';
+export * from './AcademicPicker';
+export * from './FileUploader';
+export * from './ShareModal';
+export * from './questions';

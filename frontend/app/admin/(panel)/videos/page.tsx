@@ -68,6 +68,7 @@ interface VideoItem {
   thumbnail_key?: string;
   is_free_preview: boolean;
   is_published?: boolean;
+  used_in?: Array<{ course_id: string; course_title: string; section_title: string; item_title: string }>;
   processed_at?: string;
   created_at?: string;
 }
@@ -580,12 +581,18 @@ export default function AdminVideosPage() {
     if (!deleteTarget) return;
     setIsDeleting(true);
     try {
-      await apiClient.delete(`/content/videos/${deleteTarget.id}/delete/`);
+      await apiClient.delete(`/admin-panel/videos/${deleteTarget.id}/`);
       setVideos((prev) => prev.filter((v) => v.id !== deleteTarget.id));
       setDeleteTarget(null);
-      setFormSuccess(`Video "${deleteTarget.title}" and cloud assets deleted successfully.`);
+      setFormSuccess(`Video "${deleteTarget.title}" deleted successfully.`);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to delete video.');
+      if (err instanceof ApiError && err.status === 409) {
+        const usedIn = (err.data as { used_in?: Array<{ course_title: string; item_title: string }> })?.used_in || [];
+        const courseNames = Array.from(new Set(usedIn.map((u) => u.course_title))).join(', ');
+        alert(`Cannot delete video "${deleteTarget.title}": it is currently linked to curriculum in: ${courseNames || 'active courses'}. Remove the video from those course items first.`);
+      } else {
+        alert(err instanceof Error ? err.message : 'Failed to delete video.');
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -1004,6 +1011,12 @@ export default function AdminVideosPage() {
                       {vid.is_free_preview && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                           FREE PREVIEW
+                        </span>
+                      )}
+
+                      {vid.used_in && vid.used_in.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                          USED IN {vid.used_in.length} COURSE{vid.used_in.length !== 1 ? 'S' : ''}
                         </span>
                       )}
                     </div>

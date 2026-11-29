@@ -46,12 +46,14 @@ class ScheduleListView(APIView):
             course_id__in=enrolled_course_ids,
             is_published=True
         ).select_related(
-            'course', 'subject', 'chapter', 'test', 'dpp', 'lecture'
+            'course', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video'
         )
 
         course_id = request.query_params.get('course')
         if course_id:
             events_qs = events_qs.filter(course_id=course_id)
+
+        setattr(request, '_enrolled_course_ids', set(enrolled_course_ids))
 
         # 1. Today items (events starting or active today)
         today_events = events_qs.filter(
@@ -102,17 +104,29 @@ class ScheduleTodayView(APIView):
         start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end_of_today = start_of_today + timedelta(days=1)
 
+        setattr(request, '_enrolled_course_ids', set(enrolled_course_ids))
+
         today_events = ScheduleEvent.objects.filter(
             course_id__in=enrolled_course_ids,
-            is_published=True,
-            start_time__range=(start_of_today, end_of_today)
-        ).select_related('course', 'subject', 'chapter').order_by('start_time')
+            is_published=True
+        ).filter(
+            Q(start_time__range=(start_of_today, end_of_today)) |
+            Q(start_time__lte=now, end_time__gte=now)
+        ).select_related('course', 'subject', 'chapter', 'recording_video').order_by('start_time')
 
         context = {'request': request}
 
+        # Find active live class right now
+        live_now_event = today_events.filter(
+            event_type=ScheduleEvent.EventType.LIVE_CLASS,
+            start_time__lte=now
+        ).filter(
+            Q(end_time__gte=now) | Q(end_time__isnull=True, start_time__gte=now - timedelta(minutes=60))
+        ).first()
+
         return Response({
             'events': ScheduleEventSerializer(today_events, many=True, context=context).data,
-            'live_now': None,
+            'live_now': ScheduleEventSerializer(live_now_event, context=context).data if live_now_event else None,
         }, status=status.HTTP_200_OK)
 
 

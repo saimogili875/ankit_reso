@@ -1,6 +1,58 @@
+import uuid
 from django.db import models
 from django.conf import settings
 from apps.core.models import TimeStampedModel
+
+
+class Asset(TimeStampedModel):
+    """
+    Uploaded media/document asset stored in Cloudflare R2.
+    Deduplicated by SHA-256 hash per asset kind.
+    """
+    class Kind(models.TextChoices):
+        PDF = 'PDF', 'PDF Document'
+        IMAGE = 'IMAGE', 'Image'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.PDF, db_index=True)
+    r2_key = models.CharField(max_length=512)
+    original_filename = models.CharField(max_length=255)
+    size_bytes = models.BigIntegerField()
+    content_type = models.CharField(max_length=100)
+    sha256 = models.CharField(max_length=64, db_index=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='uploaded_assets'
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['kind', 'sha256']),
+        ]
+
+    def __str__(self):
+        return f"[{self.kind}] {self.original_filename} ({self.sha256[:8]})"
+
+
+def resolve_pdf_key(item, solution: bool = False) -> str:
+    """
+    Returns the Cloudflare R2 object key for item's primary or solution PDF,
+    resolving from Asset FK if set, falling back to legacy key strings.
+    """
+    if not item:
+        return ''
+    if solution:
+        if getattr(item, 'solution_pdf_asset', None):
+            return item.solution_pdf_asset.r2_key
+        return getattr(item, 'solution_pdf', '') or ''
+    else:
+        if getattr(item, 'pdf_asset', None):
+            return item.pdf_asset.r2_key
+        return getattr(item, 'pdf', '') or ''
 
 
 class CourseSection(TimeStampedModel):
@@ -81,9 +133,33 @@ class ContentItem(TimeStampedModel):
         help_text="Grouping label e.g. 'JEE Mains', 'JEE Advanced', 'Olympiad', 'Week 1', 'Month 2'"
     )
 
-    # Protected Cloudflare R2 keys
+    # Protected Cloudflare R2 keys & Asset relationships
     pdf = models.CharField(max_length=500, blank=True, help_text="Cloudflare R2 key for primary view-only PDF")
     solution_pdf = models.CharField(max_length=500, blank=True, help_text="Cloudflare R2 key for solution PDF")
+    pdf_asset = models.ForeignKey(
+        Asset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='content_items_pdf',
+        help_text="Direct Asset FK for primary document"
+    )
+    solution_pdf_asset = models.ForeignKey(
+        Asset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='content_items_solution',
+        help_text="Direct Asset FK for solution document"
+    )
+    source_item = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='shared_copies',
+        help_text="Provenance tracking for items shared/copied from another course"
+    )
 
     # Associated media / test entities
     video = models.ForeignKey(

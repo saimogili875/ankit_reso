@@ -63,6 +63,21 @@ class ConnectionConfigUnitTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn(b'"status": "ok"', res.content)
 
+    def test_health_check_endpoint(self):
+        """Verify /api/health/ checks database and returns 200 with status ok."""
+        from apps.core.views import health_check
+        req = self.rf.get('/api/health/')
+        res = health_check(req)
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(b'"status": "ok"', res.content)
+
+        # Also verify via API client
+        from rest_framework.test import APIClient
+        client = APIClient()
+        response = client.get('/api/health/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
     def test_health_deep_endpoint(self):
         """Verify deep health check tests DB and Cache, returning diagnostic payload."""
         req = self.rf.get('/api/health/deep')

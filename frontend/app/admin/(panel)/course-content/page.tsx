@@ -1,12 +1,22 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  useAdminCourse,
+  CoursePicker,
+  CourseHeader,
+  FileUploader,
+  AssetDetails,
+  ShareModal,
+  AcademicPicker,
+} from '@/components/admin';
 import {
   Plus,
   Trash2,
@@ -22,13 +32,8 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  Share2,
 } from 'lucide-react';
-
-interface CourseOption {
-  id: string;
-  title: string;
-  slug?: string;
-}
 
 interface TestOption {
   id: string;
@@ -47,12 +52,17 @@ interface ContentItem {
   order: number;
   is_published: boolean;
   is_free_preview: boolean;
-  subject?: number | null;
-  chapter?: number | null;
+  subject?: string | null;
+  chapter?: string | null;
   year?: number | null;
   group_label: string;
   pdf: string;
   solution_pdf: string;
+  pdf_asset?: string | null;
+  solution_pdf_asset?: string | null;
+  pdf_asset_details?: AssetDetails | null;
+  solution_pdf_asset_details?: AssetDetails | null;
+  source_item?: string | null;
   video?: string | null;
   video_title?: string;
   video_source_type?: string;
@@ -84,9 +94,11 @@ const SECTION_TYPE_LABELS: Record<SectionType, { label: string; desc: string; ba
   ADVANCED_TEST_SERIES: { label: 'Advanced Test Series', desc: 'High-difficulty Olympiad & JEE Advanced mocks', badge: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
 };
 
-export default function CourseContentAdminPage() {
-  const [courses, setCourses] = useState<CourseOption[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+function CourseContentAdminContent() {
+  const { courseId, course, courses, setCourse, clear } = useAdminCourse();
+  const searchParams = useSearchParams();
+  const selectedCourseId = courseId || '';
+
   const [sections, setSections] = useState<CourseSection[]>([]);
   const [availableTests, setAvailableTests] = useState<TestOption[]>([]);
   const [activeTab, setActiveTab] = useState<string>('ALL');
@@ -103,46 +115,45 @@ export default function CourseContentAdminPage() {
   const [isItemModalOpen, setIsItemModalOpen] = useState<boolean>(false);
   const [editingItem, setEditingItem] = useState<Partial<ContentItem> & { video_input?: string } | null>(null);
 
+  // Share Modal
+  const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
+
   // Expanded section state
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
 
-  // 1. Fetch courses and tests on mount
+  // 1. Sync tab from URL if present
   useEffect(() => {
-    async function initData() {
-      setIsLoading(true);
-      try {
-        const [cRes, tRes] = await Promise.all([
-          apiClient.get<CourseOption[]>('/courses/'),
-          apiClient.get<TestOption[]>('/admin-panel/tests/'),
-        ]);
-        const courseList = asList<CourseOption>(cRes);
-        setCourses(courseList);
-        setAvailableTests(asList<TestOption>(tRes));
+    const tabParam = searchParams.get('tab');
+    if (tabParam && ['MODULES', 'PRACTICE', 'SHORT_NOTES', 'TEST_SERIES', 'ADVANCED_TEST_SERIES', 'ALL'].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
 
-        if (courseList.length > 0) {
-          setSelectedCourseId(courseList[0].id);
-        }
+  // 2. Fetch tests once
+  useEffect(() => {
+    async function initTests() {
+      try {
+        const tRes = await apiClient.get<TestOption[]>('/admin-panel/tests/');
+        setAvailableTests(asList<TestOption>(tRes));
       } catch (err: unknown) {
-        console.error('[CourseContent] init error:', err);
-        setFeedback({
-          type: 'error',
-          message: err instanceof ApiError ? err.message : 'Failed to load initial data',
-        });
-      } finally {
-        setIsLoading(false);
+        console.error('[CourseContent] tests error:', err);
       }
     }
-    initData();
+    initTests();
   }, []);
 
-  // 2. Fetch sections whenever selected course changes
-  const fetchSections = async (courseId: string) => {
-    if (!courseId) return;
+  // 3. Fetch sections whenever selected course changes
+  const fetchSections = async (cId: string) => {
+    if (!cId) {
+      setSections([]);
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
     try {
-      const res = await apiClient.get<CourseSection[]>(`/course-content/admin/sections/?course=${courseId}`);
+      const res = await apiClient.get<CourseSection[]>(`/course-content/admin/sections/?course=${cId}`);
       const list = asList<CourseSection>(res);
       setSections(list);
-      // Auto-expand all sections by default
       const initialExpanded: Record<string, boolean> = {};
       list.forEach((s) => {
         initialExpanded[s.id] = true;
@@ -154,12 +165,17 @@ export default function CourseContentAdminPage() {
         type: 'error',
         message: err instanceof ApiError ? err.message : 'Failed to fetch course sections',
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
   useEffect(() => {
     if (selectedCourseId) {
       fetchSections(selectedCourseId);
+    } else {
+      setSections([]);
+      setIsLoading(false);
     }
   }, [selectedCourseId]);
 
@@ -245,6 +261,12 @@ export default function CourseContentAdminPage() {
       year: null,
       pdf: '',
       solution_pdf: '',
+      pdf_asset: null,
+      solution_pdf_asset: null,
+      pdf_asset_details: null,
+      solution_pdf_asset_details: null,
+      subject: null,
+      chapter: null,
       video_input: '',
       exam: null,
       is_exam: isTestType,
@@ -257,6 +279,12 @@ export default function CourseContentAdminPage() {
   const handleOpenEditItem = (item: ContentItem) => {
     setEditingItem({
       ...item,
+      pdf_asset: item.pdf_asset || null,
+      solution_pdf_asset: item.solution_pdf_asset || null,
+      pdf_asset_details: item.pdf_asset_details || null,
+      solution_pdf_asset_details: item.solution_pdf_asset_details || null,
+      subject: item.subject || null,
+      chapter: item.chapter || null,
       video_input: item.youtube_video_id
         ? `https://www.youtube.com/watch?v=${item.youtube_video_id}`
         : item.video || '',
@@ -282,6 +310,10 @@ export default function CourseContentAdminPage() {
         year: editingItem.year ? Number(editingItem.year) : null,
         pdf: editingItem.pdf || '',
         solution_pdf: editingItem.solution_pdf || '',
+        pdf_asset: editingItem.pdf_asset || null,
+        solution_pdf_asset: editingItem.solution_pdf_asset || null,
+        subject: editingItem.subject || null,
+        chapter: editingItem.chapter || null,
         video_input: editingItem.video_input || '',
         exam: editingItem.exam || null,
         is_exam: !!editingItem.is_exam,
@@ -330,37 +362,6 @@ export default function CourseContentAdminPage() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-            <Layers className="w-6 h-6 text-amber-400" />
-            Course Content &amp; Curriculum Sections
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Manage course sections, chapter practice modules, PYQs, handwritten short notes, and weekly CBT test series.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/admin/tests?create=true">
-            <Button variant="outline" size="sm" className="border-purple-500/30 text-purple-300 hover:bg-purple-950/30">
-              <Plus className="w-4 h-4 mr-1.5" />
-              Add Exam (CBT)
-            </Button>
-          </Link>
-          <Button
-            onClick={handleOpenCreateSection}
-            size="sm"
-            className="bg-amber-600 hover:bg-amber-500 text-slate-950 font-medium"
-            disabled={!selectedCourseId}
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Add Section
-          </Button>
-        </div>
-      </div>
-
       {/* Feedback Alert */}
       {feedback && (
         <div
@@ -387,44 +388,83 @@ export default function CourseContentAdminPage() {
         </div>
       )}
 
-      {/* Course Selector Card */}
-      <Card className="p-4 bg-slate-900/60 border-slate-800">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-slate-300 whitespace-nowrap">
-              Active Course:
-            </label>
-            <select
-              value={selectedCourseId}
-              onChange={(e) => setSelectedCourseId(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-            >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Section Type Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/70 p-1 rounded-lg border border-slate-800/80">
-            {['ALL', 'MODULES', 'PRACTICE', 'SHORT_NOTES', 'TEST_SERIES', 'ADVANCED_TEST_SERIES'].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all ${
-                  activeTab === tab
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.replace('_', ' ')}
-              </button>
-            ))}
-          </div>
+      {/* When no course is selected: show CoursePicker */}
+      {!selectedCourseId || !course ? (
+        <div className="space-y-6">
+          <CoursePicker
+            courses={courses}
+            selectedCourseId={selectedCourseId}
+            onSelect={(c) => setCourse(c)}
+            title="Course Content Workspace"
+            subtitle="Select a course to view and organize its curriculum sections, modules, notes, and tests."
+          />
         </div>
-      </Card>
+      ) : (
+        /* Course Workspace */
+        <>
+          {/* Selected Course Header */}
+          <CourseHeader
+            course={course}
+            onBack={clear}
+            subtitle="Managing curriculum sections, practice modules, and test series for this course."
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={() => setIsShareModalOpen(true)}
+                  variant="outline"
+                  size="sm"
+                  className="border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
+                >
+                  <Share2 className="w-4 h-4 mr-1.5" />
+                  Share Content
+                </Button>
+                <Link href="/admin/tests?create=true">
+                  <Button variant="outline" size="sm" className="border-purple-500/30 text-purple-300 hover:bg-purple-950/30">
+                    <Plus className="w-4 h-4 mr-1.5" />
+                    Add Test (CBT)
+                  </Button>
+                </Link>
+                <Button
+                  onClick={handleOpenCreateSection}
+                  size="sm"
+                  className="bg-amber-600 hover:bg-amber-500 text-slate-950 font-medium"
+                >
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Add Section
+                </Button>
+              </div>
+            }
+          />
+
+          {/* Section Type Filter Tabs Bar */}
+          <Card className="p-3 bg-slate-900/60 border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider pl-1">
+                Filter by Section Type:
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/70 p-1 rounded-lg border border-slate-800/80">
+                {['ALL', 'MODULES', 'PRACTICE', 'SHORT_NOTES', 'TEST_SERIES', 'ADVANCED_TEST_SERIES'].map((tab) => {
+                  const count = tab === 'ALL' ? sections.length : sections.filter((s) => s.section_type === tab).length;
+                  return (
+                    <button
+                      key={tab}
+                      onClick={() => setActiveTab(tab)}
+                      className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all flex items-center gap-1.5 ${
+                        activeTab === tab
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span>{tab.replace('_', ' ')}</span>
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Card>
 
       {/* Main Sections List */}
       {isLoading ? (
@@ -848,36 +888,106 @@ export default function CourseContentAdminPage() {
                 </p>
               </div>
 
-              {/* View-Only PDF & Solution PDF */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-amber-400" />
-                    View-Only PDF (R2 Key)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. materials/maths/ch1-theory.pdf"
-                    value={editingItem.pdf || ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, pdf: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                    Solution PDF (R2 Key)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. materials/maths/ch1-solutions.pdf"
-                    value={editingItem.solution_pdf || ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, solution_pdf: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
+              {/* Academic Syllabus Mapping (Subject & Chapter) */}
+              <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-lg space-y-2">
+                <label className="block text-xs font-semibold text-slate-200">
+                  Academic Syllabus Mapping (Optional)
+                </label>
+                <AcademicPicker
+                  subjectId={editingItem.subject ? String(editingItem.subject) : undefined}
+                  chapterId={editingItem.chapter ? String(editingItem.chapter) : undefined}
+                  onChange={(val) => {
+                    setEditingItem({
+                      ...editingItem,
+                      subject: val.subjectId ?? null,
+                      chapter: val.chapterId ?? null,
+                    });
+                  }}
+                  size="sm"
+                />
               </div>
+
+              {/* View-Only PDF & Solution PDF Uploaders */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FileUploader
+                  kind="PDF"
+                  label="View-Only PDF Document"
+                  currentAsset={editingItem.pdf_asset_details || null}
+                  legacyKey={editingItem.pdf || undefined}
+                  onSuccess={(asset) => {
+                    setEditingItem({
+                      ...editingItem,
+                      pdf_asset: asset.id,
+                      pdf_asset_details: asset,
+                      pdf: asset.r2_key,
+                    });
+                  }}
+                  onClear={() => {
+                    setEditingItem({
+                      ...editingItem,
+                      pdf_asset: null,
+                      pdf_asset_details: null,
+                      pdf: '',
+                    });
+                  }}
+                />
+
+                <FileUploader
+                  kind="PDF"
+                  label="Solution PDF Document"
+                  currentAsset={editingItem.solution_pdf_asset_details || null}
+                  legacyKey={editingItem.solution_pdf || undefined}
+                  onSuccess={(asset) => {
+                    setEditingItem({
+                      ...editingItem,
+                      solution_pdf_asset: asset.id,
+                      solution_pdf_asset_details: asset,
+                      solution_pdf: asset.r2_key,
+                    });
+                  }}
+                  onClear={() => {
+                    setEditingItem({
+                      ...editingItem,
+                      solution_pdf_asset: null,
+                      solution_pdf_asset_details: null,
+                      solution_pdf: '',
+                    });
+                  }}
+                />
+              </div>
+
+              {/* Advanced Collapsible Accordion: Direct Legacy R2 Keys */}
+              <details className="text-xs text-slate-400 group">
+                <summary className="cursor-pointer hover:text-slate-300 font-medium flex items-center gap-1 select-none py-1">
+                  <span>Advanced: Paste Direct R2 Storage Keys (Legacy)</span>
+                </summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Direct PDF R2 Key
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. materials/maths/ch1-theory.pdf"
+                      value={editingItem.pdf || ''}
+                      onChange={(e) => setEditingItem({ ...editingItem, pdf: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Direct Solution PDF R2 Key
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. materials/maths/ch1-solutions.pdf"
+                      value={editingItem.solution_pdf || ''}
+                      onChange={(e) => setEditingItem({ ...editingItem, solution_pdf: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 font-mono"
+                    />
+                  </div>
+                </div>
+              </details>
 
               {/* CBT Online Exam Link */}
               <div className="p-3 bg-purple-950/20 border border-purple-500/20 rounded-lg space-y-2">
@@ -1009,6 +1119,29 @@ export default function CourseContentAdminPage() {
           </div>
         </div>
       )}
+
+      {/* Share Modal */}
+      {course && (
+        <ShareModal
+          isOpen={isShareModalOpen}
+          onClose={() => setIsShareModalOpen(false)}
+          sourceCourse={{ id: course.id, title: course.title }}
+          courses={courses}
+          onSuccess={() => {
+            if (selectedCourseId) fetchSections(selectedCourseId);
+          }}
+        />
+      )}
+        </>
+      )}
     </div>
+  );
+}
+
+export default function CourseContentAdminPage() {
+  return (
+    <Suspense fallback={<div className="p-16 text-center text-slate-400">Loading course workspace...</div>}>
+      <CourseContentAdminContent />
+    </Suspense>
   );
 }

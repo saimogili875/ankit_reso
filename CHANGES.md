@@ -1,5 +1,543 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 1 — Courses Page Reliability & Backend Query Optimization
+
+### Problem Solved
+1. **Generic Failure Handling**: On `frontend/app/courses/page.tsx`, every fetch failure was masked behind `"Failed to load courses from database"`, without real HTTP status mapping, retry capability, or error reporting. On error, existing courses were wiped from the screen.
+2. **Silent Truncation**: `CourseListView` paginated to `PAGE_SIZE = 20`, while `asList()` only extracted the first 20 results, discarding subsequent pages.
+3. **Auth Race Condition & Skeletons**: Courses fetch began before Clerk/Django auth resolution was complete, and loading only displayed a simple spinner rather than responsive course card skeletons.
+4. **N+1 Database Queries**: `CourseSerializer` executed individual queries for `addons`, `course_features`, and `is_enrolled` (checking `Enrollment.objects.filter(...)` per course).
+5. **Uptime Monitoring**: Lacked a standard `/api/health/` probe checking database connectivity returning 200/503.
+
+### Implemented Fixes
+1. **Frontend (`app/courses/page.tsx` & `lib/api-utils.ts`)**:
+   - Added `fetchAllPages<T>()` in `frontend/lib/api-utils.ts` to follow `next` pagination links automatically, requesting `page_size=100` and ensuring no course is truncated.
+   - Enhanced `courses/page.tsx` with specific error mapping (401: "Please sign in again...", 403: "No permission...", 429: "Too many requests...", 5xx: "Server problem...", network/timeout: "Cannot reach the server...").
+   - Added a **Retry** button in error feedback and preserved previously loaded courses on screen if a refresh fails.
+   - Logged endpoint and status to `console.error` and captured errors via `@sentry/nextjs`.
+   - Integrated `useAuth()` to await auth readiness before fetching; added responsive 4-card animated skeleton loading placeholders.
+2. **Backend (`apps/academics` & `apps/core`)**:
+   - In `CourseListView` (`apps/academics/views.py`), added `select_related('exam', 'category', 'academic_class')` and `prefetch_related` with `Prefetch` for `classes`, `subjects__academic_class`, published `course_features`, category features, and published `addons`.
+   - In `CourseListView.get_serializer_context()`, prefetched the authenticated student's active enrolled course IDs once into `enrolled_course_ids` set.
+   - In `CourseSerializer` (`apps/academics/serializers.py`), resolved `is_enrolled`, `addons`, and `features_list` from prefetched caches, completely eliminating per-course queries.
+   - Configured `CoursePagination` supporting `page_size_query_param = 'page_size'` up to `max_page_size = 100`.
+   - Added `GET /api/health/` in `apps/core/views.py` (`health_check`) pinging the primary database with `SELECT 1` (returns `{"status": "ok"}` on success, `503` if DB fails).
+3. **Automated Unit Tests**:
+   - Added `test_course_list_view_query_count_and_pagination` in `apps/academics/tests/test_academics.py`:
+     - Creates 25 courses with features and addons; verifies retrieval with `assertNumQueries(7)` (constant query count).
+     - Verifies default page size of 20 and second page reachability via `next`.
+     - Verifies `is_enrolled` accuracy across all courses without extra queries.
+   - Added `test_health_check_endpoint` in `apps/core/tests/test_connections.py` verifying `/api/health/` DB ping and `{"status": "ok"}` response.
+4. **Verification**:
+   - Backend tests: all passed cleanly (`apps.academics.tests.test_academics` and `apps.core.tests.test_connections`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), Next.js `npm run build` completed successfully (61/61 static routes generated).
+
+---
+
+## CI Fix — Course Views Authentication & Queryset Ordering
+
+### Problem Solved
+- CI test failure in `apps.accounts.tests.test_auth_loop.test_anonymous_get_protected_returns_401_with_session_header` (`AssertionError: 200 != 401`).
+- Root cause: `AllowAny` was previously placed on `CourseListView`, `CourseDetailView`, and `CourseClassesView` in `backend/apps/academics/views.py`, allowing anonymous requests to `/api/courses/` and `/api/academics/courses/` when the platform requires authentication for those endpoints.
+- Additionally, `CourseListView` triggered an `UnorderedObjectListWarning` due to missing deterministic ordering.
+
+### Implemented Fix
+1. **Reverted `AllowAny` in Academics Views**:
+   - Removed `permission_classes = [permissions.AllowAny]` from `CourseListView`, `CourseDetailView`, and `CourseClassesView` in `backend/apps/academics/views.py`.
+   - Removed unused `permissions` import from DRF.
+   - Preserved draft course filtering (admins see all courses, non-admins see only published courses).
+2. **Added Stable Ordering**:
+   - Added `.order_by('display_order', 'title')` to `CourseListView` and `CourseDetailView` querysets to guarantee deterministic pagination without warnings.
+3. **Updated Academic Tests**:
+   - In `backend/apps/academics/tests/test_academics.py` (`test_draft_course_hidden_from_students`), updated the anonymous detail endpoint assertion to expect `401 Unauthorized` instead of `404 Not Found`. Preserved `404 Not Found` for student and `200 OK` for admin.
+   - Kept `apps.accounts.tests.test_auth_loop.py` completely untouched.
+4. **Verification**:
+   - Full backend test suite (`python manage.py test`): all **216/216 passed** (`Ran 216 tests in 140.961s, OK`).
+   - Frontend: ESLint passed (0 errors), TypeScript typecheck passed (0 errors), Next.js production build succeeded (61/61 static routes generated).
+
+---
+
+## Step B — Question Bank "Add Class" Fix & Code Auto-Generation
+
+### Problem Solved
+- In `frontend/components/admin/questions/QuestionTree.tsx`, adding a class dispatched a POST request to `/admin-panel/academic-classes/` which 404ed because the registered DRF endpoint is `/admin-panel/classes/`.
+- In `AdminAcademicClassSerializer`, the `code` field was required with no fallback, causing failures if the frontend did not provide it.
+- Inline errors on creation failure were generic.
+
+### Implemented Fixes
+1. **Frontend (`QuestionTree.tsx`)**:
+   - Corrected POST endpoint from `/admin-panel/academic-classes/` to `/admin-panel/classes/`.
+   - Sends an auto-derived code along with `name` and `slug`.
+   - Parses structured DRF validation error payloads (field-level and non-field errors) into human-readable messages in `inlineError`.
+2. **Backend (`AdminAcademicClassSerializer`)**:
+   - Made `code` optional (`required=False, allow_blank=True`).
+   - If `code` is omitted, automatically derives a clean unique code from `name` (e.g. `class9foundation`), collision-checking against existing classes within the exam and appending numeric suffixes (`-2`, `-3`, etc.) when needed.
+3. **Automated Unit Tests**:
+   - Added `test_admin_create_academic_class_auto_generates_code` in `backend/apps/adminpanel/tests.py`:
+     - Verifies creation with only `{exam, name}` succeeds and auto-generates slug and code.
+     - Verifies explicit duplicate code validation.
+     - Verifies case-insensitive name uniqueness within the same exam.
+     - Verifies automatic disambiguation when multiple classes share similar code prefixes.
+4. **Verification**:
+   - Backend tests: `apps.adminpanel` (36/36 passed).
+   - Frontend: `npx tsc --noEmit` passed with 0 errors, `npm run build` compiled successfully (61/61 static routes generated).
+
+---
+
+## Step A — Study Materials Uploaded via Asset Visibility to Students
+
+### Problem Solved
+- Study Materials linked to a modern `coursecontent.Asset` rather than a legacy direct `r2_object_key` were invisible / un-downloadable for students because `StudyMaterialSerializer` computed `download_url` exclusively from `obj.r2_object_key`.
+- In addition, the internal storage key `r2_object_key` was directly leaked to students in the public API response.
+
+### Implemented Fixes
+1. **Student `StudyMaterialSerializer`**:
+   - Updated `download_url` computation in `backend/apps/materials/serializers.py` to resolve via `obj.effective_r2_key` (which checks `self.asset.r2_key` first, falling back to legacy `self.r2_object_key`).
+   - Returns empty string `""` only if both `asset` and `r2_object_key` are empty.
+   - Removed `r2_object_key` from student serializer `fields` to prevent exposing raw storage paths, keeping it exclusively in `AdminStudyMaterialSerializer`.
+2. **Automated Unit Tests**:
+   - Added test suite in `backend/apps/materials/tests.py`:
+     - `test_asset_only_material_returns_non_empty_download_url`: verifies asset-backed materials generate signed download URLs and `r2_object_key` is omitted.
+     - `test_legacy_key_material_still_works`: verifies backwards compatibility for materials using legacy keys.
+     - `test_empty_material_returns_empty_download_url`: verifies materials without any key return `""`.
+3. **Verification**:
+   - Backend tests: `apps.materials` (3/3 passed), `apps.adminpanel` (35/35 passed).
+   - Frontend: `npx tsc --noEmit` and Next.js `npm run build` passed with zero errors.
+
+---
+
+## Bug Fix — Book Cover Image R2 & Custom Upload Display
+
+### Problem Solved
+- Books with uploaded covers from Admin > Books Catalog (stored as R2 permanent URLs like `https://pub-xxx.r2.dev/images/books/...` or `https://cdn.adepteduverse.com/images/books/...`) displayed properly in the Admin panel but defaulted to hardcoded local images (such as `/images/books/cbse-10-pyq-mathematics.jpg` or `/images/books/cbse-10-advanced-question-bank.jpg`) on student-facing pages (`/books`, `/books/[slug]`, landing page books section).
+- Root cause: `getBookCoverImage()` in `frontend/components/books/BookPurchaseModal.tsx` strictly required `rawCover.startsWith('/images/books/')` and overrode covers based on title keywords. As a result, any valid `https://` R2 upload was discarded.
+
+### Implemented Fix
+1. **Preserve Valid Cover URLs in `getBookCoverImage()`**:
+   - Updated `getBookCoverImage()` to return `rawCover` unchanged whenever it is non-empty, starts with `'https://'` or `'/'`, and does not contain `'/images/ankit'`.
+   - Keyword-based fallback mappings now only run when `cover_image` is missing/empty (or contains legacy headshot paths).
+2. **Audited Call Sites & Data Precedence**:
+   - Verified `/books` (`app/books/page.tsx`), `/books/[slug]` (`app/books/[slug]/page.tsx`), and the landing page books section (`components/landing/books-section.tsx`). Live API cover data is prioritized.
+3. **Verified Remote Image Configuration**:
+   - Verified that `frontend/next.config.ts` has `remotePatterns` configured for `**.r2.dev`, `**.r2.cloudflarestorage.com`, `**.adepteduverse.com`, and `adepteduverse.com`, correctly supporting all R2 public URL domains configured in Django backend settings (`R2_PUBLIC_URL`).
+4. **Build & Quality Checks**:
+   - `npx tsc --noEmit`: Typecheck passed with 0 errors.
+   - `npm run lint`: ESLint passed with 0 errors.
+   - `npm run build`: Production build succeeded generating all 61 static pages.
+
+---
+
+## Step 1.0 — Course Creation & Image Upload Workflow
+
+### Problem Solved
+1. Creating courses in Admin > Courses failed with `"Classes: Invalid pk "None" - object does not exist."` due to numeric casting (`Number(id)`) of UUID strings in `frontend/app/admin/(panel)/courses/page.tsx`.
+2. The Course modal lacked visual controls for choosing classes and subjects (defaulting to all without an editable selector).
+3. Course image creation only allowed entering external image URLs without direct device upload for new courses.
+
+### Implemented Fixes
+1. **Frontend (Course Management UI)**:
+   - Updated `frontend/app/admin/(panel)/courses/page.tsx` to handle `classes` and `subjects` as `string[]` UUIDs consistently.
+   - Added class and subject multi-selection chip groups with Select All / Clear controls, item count badges, and empty-state guidance.
+   - Integrated `CourseImageUploader` (`frontend/components/admin/CourseImageUploader.tsx`) supporting drag-and-drop file upload, file type/size validation, live progress/preview, and fallback URL input.
+2. **Backend (Course ViewSet Standalone Upload)**:
+   - Added `@action(detail=False, methods=['post'], url_path='upload-image')` (`upload_image_standalone`) to `CourseViewSet` in `backend/apps/adminpanel/views.py`.
+   - Allows authenticated admins to upload images directly before course creation using Cloudflare R2 (`process_and_upload_course_image`).
+3. **Automated Tests**:
+   - Added `test_course_image_upload_standalone` in `backend/apps/adminpanel/tests.py` testing auth validation, student permissions, missing file payload, and successful image upload with mock storage.
+   - All 35 backend tests passed.
+   - Next.js production build (`npm run build`) passed with zero errors.
+
+---
+
+## Phase 1 Fixes — FIX 1 (CRITICAL): Academic Hierarchy Data Migration & Verification
+
+### Problem Solved
+Previously, migration `0011_academic_hierarchy_data.py` called `run_hierarchy_migration()` which imported the current `Chapter` model. In current models, `Chapter.academic_class` is a property derived from `chapter.subject` (which was `None` during migration), meaning `getattr(chap, 'academic_class', None)` never returned the legacy class foreign key. Consequently, subjects were never split across classes, all chapters collapsed into the first class, and migration `0012` subsequently dropped the legacy `Chapter.academic_class` column, permanently destroying the per-class hierarchy.
+
+### Required Fixes Implemented
+1. **Historical Models via `apps.get_model`**:
+   - Refactored `run_hierarchy_migration(stdout=None, dry_run=False, get_model=None)` in `apps/academics/management/commands/migrate_academic_hierarchy.py`.
+   - Updated `apps/academics/migrations/0011_academic_hierarchy_data.py` to pass `apps.get_model` into `run_hierarchy_migration`.
+   - In 0010/0011 state, `Chapter` accesses the actual legacy `academic_class_id` column.
+   - Declared migration dependencies on `questions`, `materials`, `content`, and `coursecontent` to ensure reliable topological execution order.
+2. **Subject Splitting & Repointing**:
+   - First valid class group reuses the original `Subject` row (stable primary key).
+   - Subsequent class groups receive a cloned `Subject` scoped to that class.
+   - Automatically repoints `Category`, `Chapter`, `Question`, `StudyMaterial`, `ScheduleEvent`, and `ContentItem` to the class-specific subject.
+   - Enrolls cloned subjects into `Course.subjects` for any courses teaching that class.
+   - Assigns subjects with no chapters to the primary default class.
+3. **Rigorous Verification & Rollback Guards**:
+   - Asserts every chapter with a legacy class matches `chapter.subject.academic_class_id`.
+   - Asserts zero orphaned classes, subjects, or chapters.
+   - Asserts zero duplicate `(academic_class, lower(name))` subjects.
+   - Asserts zero row-count drift for `Question`, `StudyMaterial`, `ScheduleEvent`, `ContentItem`, and `Chapter`.
+4. **Read-Only Verification Command (`migrate_academic_hierarchy`)**:
+   - Transformed `migrate_academic_hierarchy` into a read-only audit and reporting command.
+   - Prints hierarchical breakdown per class (subjects, chapters, questions, materials, events, content items).
+   - Flags anomalies (orphans, duplicates, chapter/question subject mismatches).
+5. **Permanent Regression Test**:
+   - Added `backend/apps/academics/tests/test_hierarchy_data_migration.py` using `MigrationExecutor` in a `TransactionTestCase`.
+   - Migrates backwards to `0009_check_duplicate_course_titles`, seeds legacy multi-class data (Class 11 & Class 12 with shared Physics subject, questions, study materials, schedule events, content items, and courses), migrates forward to `0012_academic_hierarchy_constraints`, asserts clean separation, and confirms idempotency.
+
+### Safe Production Migration Procedure
+To run the hierarchy migration safely on production:
+1. **(a) Take a full production backup**:
+   ```bash
+   pg_dump -Fc --no-acl --no-owner -h <db_host> -U <db_user> -d <db_name> > prod_backup_$(date +%Y%m%d_%H%M%S).dump
+   ```
+2. **(b) Restore into an isolated scratch/staging database**:
+   ```bash
+   createdb scratch_db
+   pg_restore -d scratch_db prod_backup_*.dump
+   ```
+3. **(c) Run migrations in scratch environment**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate
+   ```
+4. **(d) Run the read-only verification command**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate_academic_hierarchy
+   ```
+   *Verify that all checks pass with exit code 0 and zero anomalies.*
+5. **(e) Apply on production**:
+   Only after step (d) passes cleanly, execute `python manage.py migrate` on production.
+
+---
+
+## Phase 1 Fixes — FIX 2 (HIGH): Course Creation & UUID ID Handling
+
+### Problem Solved
+1. **Invalid PK "None" Error**:
+   - Creating a course in Admin > Courses failed with `Classes: Invalid pk "None" - object does not exist. | Subjects: Invalid pk "None" - object does not exist.`.
+   - Cause: All models in the backend inherit from `TimeStampedModel` with `id = UUIDField(...)`. Frontend code in `courses/page.tsx` was doing `classesList.map(c => Number(c.id))` and `subjectsList.map(s => Number(s.id))`. Converting a UUID string to `Number()` results in `NaN`, which serializes to `null` in JSON, triggering DRF's `Invalid pk "None"` validation error.
+   - The same issue affected `AcademicPicker` (which was converting class/subject IDs via `Number()`), `course-content/page.tsx`, `modules/page.tsx`, `materials/page.tsx`, `schedule/page.tsx`, and `exams/page.tsx`.
+
+### Required Fixes Implemented
+1. **Backend Validation & Friendly Errors (`apps/adminpanel/serializers.py`)**:
+   - Explicitly configured `classes` and `subjects` fields on `AdminCourseSerializer` as `PrimaryKeyRelatedField(many=True, queryset=...)`.
+   - Added user-friendly validation error messages:
+     - `does_not_exist`: `"Please select valid academic classes (one or more chosen classes do not exist)."`
+     - `incorrect_type`: `"Classes must be a list of valid class IDs."`
+   - Added unit test in `apps/adminpanel/tests.py`: `test_course_creation_with_uuid_classes_and_subjects` verifying 201 Created on valid UUID lists and 400 Bad Request on invalid UUIDs.
+2. **Frontend Admin Courses (`frontend/app/admin/(panel)/courses/page.tsx`)**:
+   - Updated `CourseItem` interface: `classes?: string[]`, `subjects?: string[]`.
+   - Updated `OptionItem` interface: `id: string`, `academic_class_id?: string`.
+   - Updated `formData` state: `classes: string[]`, `subjects: string[]`.
+   - Eliminated all `Number(c.id)` conversions in `openCreateModal`, `openEditModal`, and payload preparation.
+   - Refactored subject pruning and class-chip selector to compare UUID strings directly.
+   - Added user-friendly DRF field error mappings to display clear inline messages under fields instead of raw DRF error payloads.
+3. **Comprehensive Admin Panel UUID Audit & Alignment**:
+   - **`AcademicPicker.tsx`**: Updated `id: string`, `academic_class_id?: string`, `classId?: string`, `subjectId?: string`. Removed `Number()` casts from `handleClassChange`, `handleSubjectChange`, and `handleChapterChange`.
+   - **`CoursePicker.tsx`**: Updated `classes?: string[]`, `subjects?: string[]`.
+   - **`course-content/page.tsx`**: Updated `ContentItem.subject` and `chapter` to `string | null`, aligned `AcademicPicker` props.
+   - **`exams/page.tsx`**: Updated `AcademicClassItem.id`, `SubjectItem.id`, `SubjectItem.academic_class`, `selectedClassId`, and `fetchSubjects(classId: string | number)`.
+   - **`materials/page.tsx`**: Removed `Number()` cast from `subject` payload.
+   - **`modules/page.tsx`**: Aligned `SubjectOption`, `CategoryOption`, `ClassOption`, and `ChapterItem` IDs to `string`. Fixed lens mode matching (`course.subjects.includes(sub.id)`).
+   - **`schedule/page.tsx`**: Removed `Number()` cast from `subject` payload.
+   - **`questions/types.ts` & `QuestionFormModal.tsx`**: Aligned `subjectId` and tree selection to `string`.
+4. **Verification**:
+   - Full backend test suite: 70/70 tests passed.
+   - Frontend Next.js production build: 61/61 pages compiled cleanly with 0 type errors or lint failures.
+
+---
+
+## Phase 1 — Step 1.7: Student-Side Experience, Modules & Notes, Test Series, and Navigation
+
+### Summary of Major Deliverables
+1. **Modules & Notes Hub (`/study` & `/study/view/[itemId]`)**:
+   - Built student-facing course modules and study notes page (`frontend/app/study/page.tsx`) with dynamic section tabs (`ALL`, `MODULES`, `PRACTICE`, `SHORT_NOTES`, `TEST_SERIES`, `ADVANCED_TEST_SERIES`).
+   - Grouping by chapter, group label, and year with item search filter.
+   - Lock states with unlock release countdowns (`releases_at` and `solution_release_at`) and free preview badges.
+   - Built secure document viewer page (`frontend/app/study/view/[itemId]/page.tsx`) wrapping `<SecureDocumentViewer />` with solution toggle and page watermarking.
+   - Action modals for video streaming (HLS/YouTube) and deep links to exams and quizzes.
+
+2. **Test Series Experience & Access Gating (`/exams`)**:
+   - Added tab switcher between "All Examinations" and "Test Series" on `/exams`.
+   - Test Series tab:
+     - Unlocked series expand to display full test cards with server-computed card states (`Start`, `Resume`, `View Result`, `Starts in`, `Expired`).
+     - Locked series render pricing information, test count badges, and a "Buy Add-on" button integrated with Razorpay checkout (`processRazorpayPayment()`).
+   - Backend `TestSeriesListView` (`apps/tests/views.py`):
+     - Gated tests list for non-enrolled/non-entitled students returning `is_locked: True` and `tests: []` (preventing zero test metadata leakage).
+     - Entitled students receive full test details and attempt status.
+
+3. **Course-Aware Academics & Navigation Sync**:
+   - Updated `/learn` and `/practice` to fetch subjects scoped to the active course (`/academics/subjects/?course=${activeCourse.id}`).
+   - Grouped subjects by academic class with unambiguous labels (`"Physics · Class 11"`, `"Physics · Class 12"`).
+   - Removed deprecated global class filters from learn and practice flows.
+   - Added `Modules & Notes` (Study, `Layers` icon) to the student sidebar, mobile bottom navigation bar (`isMoreRoute`), and more-sheet modal.
+
+4. **Course Content Security & Prefetching (`apps/coursecontent`)**:
+   - Added `ContentItemStudentSerializer` with syllabus context (`section_type`, `chapter_id`, `chapter_name`, `subject_id`, `subject_name`, `academic_class_name`).
+   - Gated draft course sections, unpublished content items, and future scheduled releases.
+   - Integrated `resolve_pdf_key()` with asset fallback resolution.
+   - Optimized `StudentCourseContentView` with prefetching to eliminate N+1 queries.
+
+5. **Automated Verification**:
+   - Added `StudentSidePagesAndSecurityTests` in `backend/apps/coursecontent/tests.py` covering course access gating, draft isolation, lock reasons, and secure viewer access.
+   - All 95 backend tests passed in 45.1s.
+   - Next.js production build compiled 61/61 static/dynamic pages with 0 errors.
+
+---
+
+## Phase 1 — Step 1.6: Question Bank Redesign with Syllabus Tree and Type Tabs
+
+### Summary of Major Deliverables
+1. **Backend Validation & Bound Fields (`apps/adminpanel/serializers.py`)**:
+   - Added `numerical_lower_bound` and `numerical_upper_bound` to `AdminQuestionSerializer`.
+   - Strict type-specific answer validation:
+     - `SINGLE`: exactly 1 option must be marked correct.
+     - `MULTIPLE`: at least 1 option must be marked correct.
+     - `NUMERICAL`: `numerical_answer` required; validated `lower_bound <= upper_bound` when provided.
+   - Validated that `subject` matches `chapter.subject` to maintain syllabus integrity.
+
+2. **Hierarchical Tree & Aggregated Counts Endpoints (`apps/adminpanel/views.py`)**:
+   - Implemented `GET /api/admin-panel/questions/counts/`: returns `{total, by_type: {SINGLE, MULTIPLE, NUMERICAL}, by_difficulty: {EASY, MEDIUM, HARD}, pyq}` using SQL conditional aggregation scoped to syllabus filters.
+   - Implemented `GET /api/admin-panel/questions/tree/`: builds the complete Exam → AcademicClass → Subject → Chapter tree with question counts per node.
+   - Added unified filtering logic (`apply_filters`) for `question_type`, `difficulty`, `exam`, `class`, `subject`, `chapter`, `pyq`, and search query `q`.
+
+3. **Modular Frontend Question Bank Architecture (`frontend/components/admin/questions/`)**:
+   - Deconstructed monolithic 1,121-line page into clean, reusable modular components:
+     - `QuestionTree.tsx`: Left collapsible syllabus explorer with question count badges and inline `+ Add` shortcuts at every tier.
+     - `QuestionTypeTabs.tsx`: Top sticky tab bar (`ALL`, `SINGLE`, `MULTIPLE`, `NUMERICAL`, `PYQ`) with live count badges.
+     - `QuestionFormModal.tsx`: Modal form with type-specific answer inputs (single radio, multiple checkboxes, numerical answers with precision tolerance bounds), integrated `<AcademicPicker />`, and PYQ tags.
+     - `QuestionList.tsx`: Question cards with bulk selection, export (JSON/CSV), expandable solutions, and pagination.
+   - Refactored `frontend/app/admin/(panel)/questions/page.tsx` down to 450 lines utilizing the modular component suite.
+
+4. **Automated Verification**:
+   - Added `backend/apps/questions/tests/test_question_bank_redesign.py` with 11 test cases covering RBAC, type validation, bound validation, syllabus tree generation, counts aggregation, and multi-tier filtering.
+   - All 86 backend tests in test suite passed in 41.5s.
+   - Next.js production build compiled 60/60 static pages with 0 errors.
+
+---
+
+## Phase 1 — Step 1.5: Schedule, Live Classes, Recordings, and Student Timetable
+
+### Summary of Major Deliverables
+1. **ScheduleEvent Model & Migrations (`apps/content`)**:
+   - Extended `ScheduleEvent.EventType` with `LIVE_CLASS` ("Live Class").
+   - Added `live_platform` choices (`YOUTUBE_LIVE`, `ZOOM`, `MEET`, `OTHER`) defaulting to `OTHER`.
+   - Added `recording_video` foreign key to `content.Video` (`on_delete=SET_NULL`, nullable).
+   - Added model validation in `clean()`:
+     - `LIVE_CLASS` requires `start_time`.
+     - `end_time` defaults to `start_time + 60 min` if omitted; rejects `end_time <= start_time`.
+     - Requires valid `https://` link; strictly rejects `http://`, `javascript:`, and `data:` schemes.
+   - Generated and applied migration `0010_scheduleevent_live_platform_and_more.py`.
+
+2. **Backend Serializers & Student Access Controls (`apps/content` & `apps/adminpanel`)**:
+   - `AdminScheduleEventSerializer`: added `live_platform`, `recording_video`, `recording_video_title`, and `recording_video_details`. Enforces full validation on `LIVE_CLASS` items.
+   - `ScheduleEventViewSet`: added `attach_recording` action (`POST /api/admin-panel/schedule/{id}/attach-recording/`) supporting attaching or detaching lecture recordings.
+   - Student `ScheduleEventSerializer`:
+     - Added `is_live_now` flag indicating active session in real-time.
+     - Secured `join_url`: visible ONLY to students actively enrolled in the course, and strictly within the time window (from 15 minutes before `start_time` until `end_time`).
+     - Overrode `link` representation for `LIVE_CLASS` so meeting credentials never leak to unenrolled users or outside the allowed window.
+     - Added `recording` payload (`{video_id, title}`) displayed only after the live session concludes.
+   - `ScheduleTodayView`: computes `live_now` active session for the enrolled student.
+
+3. **Chatbot Prompt Normalization (`apps/content/chatbot_service.py`)**:
+   - Removed hardcoded timetable timings ("Monday through Saturday, 6:30 PM to 8:30 PM", etc.).
+   - Updated Swecha assistant instructions to direct students to check their personalized Schedule dashboard (`/schedule`) for batch-specific lecture timings and meet links.
+
+4. **Admin UI Timetable Console (`frontend/app/admin/(panel)/schedule/page.tsx`)**:
+   - Integrated `LIVE_CLASS` event type with live pulse badge and platform selector (`Zoom`, `YouTube Live`, `Google Meet`, `Other`).
+   - Secure meeting link validation (`https://` required).
+   - Direct "Attach Recording" modal: search and choose from Video library, enter YouTube URL/ID to auto-create and link, or detach recordings.
+   - Course-scoped lens and course picker integration preserved.
+
+5. **Student Schedule & Today Widget (`frontend/app/schedule/page.tsx` & `frontend/components/home/today-schedule-widget.tsx`)**:
+   - Added `LIVE_CLASS` support with pulsing "Live Now" badges and countdown timers ("Starts in ...").
+   - Added "Join Live" button opening `join_url` securely in a new tab (`target="_blank" rel="noopener noreferrer"`).
+   - Added "Watch Recording" button linking to `/learn?video={id}` once recording is attached.
+   - `TodayScheduleWidget`: displays a prominent `🔴 LIVE CLASS IN PROGRESS` card when a class is currently active.
+
+6. **Automated Verification**:
+   - Added test suite `backend/apps/content/tests/test_live_classes.py` verifying model validation, serializer validation, join URL security and window timing, post-class recording retrieval, and cross-course isolation.
+   - All 100 backend tests across all apps passed in 51.95s.
+   - Next.js production build compiled 60/60 static pages with 0 errors.
+
+---
+
+## Phase 1 — Step 1.4: Assets, Presigned Deduplicated Uploads, Conflict Safeguards, and Cross-Course Sharing
+
+### Summary of Major Deliverables
+1. **Asset Model & Deduplication (`coursecontent.Asset`)**:
+   - Added `Asset` model with UUID primary key, `kind` (`PDF` | `IMAGE`), `r2_key`, `original_filename`, `size_bytes`, `content_type`, indexed `sha256`, and `uploaded_by`.
+   - Unique index on `['kind', 'sha256']`.
+   - Updated `ContentItem`: added `pdf_asset` (FK to `Asset`, `on_delete=SET_NULL`), `solution_pdf_asset` (FK to `Asset`, `on_delete=SET_NULL`), and `source_item` (self-referential FK for provenance tracking and sharing idempotency). Preserved legacy `pdf` and `solution_pdf` string keys.
+   - Added helper `resolve_pdf_key(item, solution=False) -> str` resolving from `Asset` FK first, falling back to legacy string keys.
+   - Updated `SecureItemPagesMetaView` and `SecurePageImageView` to call `resolve_pdf_key()` without modifying any watermark or cryptographic rendering logic.
+   - Updated `StudyMaterial`: added `asset` (FK to `Asset`, `on_delete=SET_NULL`), relaxed `r2_object_key` to optional, and added property `effective_r2_key`.
+   - Generated and verified database migrations:
+     - `coursecontent/0003_contentitem_source_item_asset_contentitem_pdf_asset_and_more.py`
+     - `materials/0003_studymaterial_asset_and_more.py`
+   - Created idempotent management command `backfill_assets` supporting `--dry-run` to populate initial `Asset` records from existing legacy keys.
+
+2. **Asset Upload Endpoints & Safeguards (`apps/adminpanel`)**:
+   - `POST /api/admin-panel/assets/init/`: Validates file size (PDF <= 100 MB, Image <= 10 MB) and MIME types. Checks SHA-256 for instant deduplication: if identical asset exists, returns `reused: true` with existing `Asset` data. Otherwise, generates a presigned PUT URL directly to Cloudflare R2 (`assets/{kind.lower()}/{uuid}_{slug}.{ext}`).
+   - `POST /api/admin-panel/assets/complete/`: Registers the completed asset record in the database.
+   - `POST /api/admin-panel/assets/abort/`: Purges uncommitted R2 objects if the client aborts upload.
+   - `AssetViewSet` with conflict safeguard on deletion: checks `used_in` references in `ContentItem` and `StudyMaterial`. Returns `409 Conflict` if the asset is in use. Only purges the underlying R2 object if no other asset or item references it.
+   - Updated `VideoViewSet.destroy()` & `TestViewSet.destroy()`: checks `used_in` references in `ContentItem` and `TestSeries`. Returns `409 Conflict` with the list of referencing courses when deletion is attempted on active content.
+
+3. **Cross-Course Sharing Engine (`apps/coursecontent`)**:
+   - `GET /api/course-content/admin/share-preview/?course=<id>`: Returns curriculum tree (sections -> items, test series -> tests) for source course.
+   - `POST /api/course-content/admin/share/`:
+     - Multi-course targeting (excludes source).
+     - Atomic per target course.
+     - Mode `link`: reuses exact same `Video`, `Asset`, and `Test` references in the target course's content items.
+     - Mode `copy`: creates new `Asset` records referencing the same R2 key (without re-uploading) and deep-clones `Test` (along with sections and questions, without copying student attempts).
+     - Idempotency: checks if an item was already shared from the same `source_item` and skips duplicates cleanly.
+
+4. **Frontend `<FileUploader />` & `<ShareModal />` Components**:
+   - Built `<FileUploader />`: Computes client-side SHA-256 using Web Crypto API. Direct presigned PUT upload to Cloudflare R2 with live progress bar and cancel support. Displays deduplication badge and legacy key support.
+   - Built `<ShareModal />`: Multi-course checklist, radio toggle between `link` and `copy` mode with clear explanations, hierarchical section/item selection tree with "Select All" support, and summary toasts.
+   - Integrated into `/admin/course-content`: Content items form now uses `<FileUploader />` for PDF and Solution PDF, `<AcademicPicker />` for syllabus mapping, legacy key accordion, and "Share Content" button in header.
+   - Integrated into `/admin/materials`: Study materials modal now uses `<AcademicPicker />` and `<FileUploader />`.
+   - Updated `/admin/videos` & `/admin/tests`: Displays "Used in N courses" badge and handles `409 Conflict` gracefully with descriptive alerts naming the referencing courses.
+
+---
+
+## Phase 1 — Step 1.3: Course-First Admin Pages & Scoped Library Lens
+
+### Summary of Major Deliverables
+1. **Course Picker & State Synchronization (`useAdminCourse`)**:
+   - Built reusable `useAdminCourse()` hook in `frontend/components/admin/CoursePicker.tsx` that manages active course selection across admin pages.
+   - Preserves active selection in URL query parameter (`?course=<id>`) and remembers the last selected course in `localStorage` under key `admin:lastCourse`.
+   - Built `<CoursePicker />`: Responsive grid of course cards with live search (filtering by title, exam, classes, or status), cover thumbnail, exam badges, class chips, student count, and draft/published indicators.
+   - Built `<CourseHeader />`: Unified persistent header across all course-scoped workspaces showing active course name, exam badge, status badge, class list, student enrollment count, and an "All courses" back button.
+
+2. **Course Content Workspace (`/admin/course-content`)**:
+   - Integrated `useAdminCourse()`. When no course is selected, renders `<CoursePicker />`.
+   - When a course is selected, loads the workspace exclusively for that course, keeping `?course=` in the URL.
+   - Section-type tabs with live counts: `ALL`, `MODULES`, `PRACTICE`, `SHORT_NOTES`, `TEST_SERIES`, `ADVANCED_TEST_SERIES`.
+   - Section CRUD and Item CRUD automatically associate newly created sections and content items with the selected course.
+
+3. **Curriculum Modules Library Lens (`/admin/modules`)**:
+   - Integrated `useAdminCourse()`. When a course is active, renders `<CourseHeader />` with a persistent lens toggle: `"This course only / Whole library"` (defaults to "This course only").
+   - Course Lens Mode (`COURSE`):
+     - Scopes chapter, lecture, and DPP requests via `?course=<id>`.
+     - Dynamically restricts available subjects in the chapter creation modal to subjects belonging to the course's classes and subjects.
+     - Enforces backend validation preventing chapter creation under an out-of-scope subject.
+   - Whole Library Mode (`ALL`):
+     - Displays full shared catalog across all exams, classes, and subjects.
+
+4. **Schedule Timetable Management (`/admin/schedule`)**:
+   - Added horizontal course filter chips with an "All courses" chip and pills for each course.
+   - Integrated `useAdminCourse()` and deep-linking with `?course=<id>`.
+   - Automatically pre-fills selected course in the Create Event modal.
+   - Required course selection validation preventing orphan schedule events without a course.
+
+5. **Courses Management Deep-Links (`/admin/courses`)**:
+   - Added quick links on each course card deep-linking directly with `?course=<id>`:
+     - `Content` &rarr; `/admin/course-content?course=${course.id}`
+     - `Schedule` &rarr; `/admin/schedule?course=${course.id}`
+     - `Test series` &rarr; `/admin/course-content?course=${course.id}&tab=TEST_SERIES`
+     - `Students` &rarr; opens enrolled students modal for the course
+
+6. **Backend Course Filtering & Safeguards**:
+   - `ChapterViewSet.get_queryset()`: accepts `?course=<id>` and filters by course classes and subjects.
+   - `ChapterViewSet.perform_create()` and `perform_update()`: validates that inside course lens, chapter's subject belongs to the course.
+   - `LectureViewSet.get_queryset()`: accepts `?course=<id>` and filters by course chapters.
+   - `DPPViewSet.get_queryset()`: accepts `?course=<id>` and filters by course chapters.
+   - `ScheduleEventViewSet.get_queryset()`: accepts `?course=<id>` and filters by course.
+   - `AdminScheduleEventSerializer.validate()`: enforces that `course` is strictly required.
+   - Added automated tests in `backend/apps/adminpanel/tests.py` verifying course scoping and validation.
+
+---
+
+## Phase 1 — Step 1.2: Exam > Class > Subject Hierarchy Refinements & Course Feature/Addon Differential Sync
+
+### Summary of Major Deliverables
+1. **Model & Question Association Safeguards**:
+   - `Question.clean()` & `Question.save()`: Model-level enforcement ensuring `subject = chapter.subject` when chapter is set. Serializer validation rejects any mismatch between a question's subject and its chapter's subject.
+   - Preserved `topics` JSONField for legacy support while strictly binding subjects to their parent `academic_class`.
+
+2. **Course Differential Addon & Feature Updates**:
+   - Refactored `CourseViewSet.sync_features`: Identifies existing rows by ID and performs in-place differential updates (`feat.text`, `feat.order`) rather than destructive `delete()`-and-recreate cycles. Creates new records and prunes only omitted IDs.
+   - Refactored `CourseViewSet.sync_addons`: Updates existing addon records in place by ID, creates newly added addons, and deletes only omitted records.
+   - Replaced enrollment deletion in `CourseViewSet.unenroll_student` and `StudentViewSet.unenroll_course` with non-destructive status updates (`status='INACTIVE'`).
+
+3. **Complete Contextual Scoping on Admin & Student Serializers**:
+   - Added complete hierarchical metadata across `AdminSubjectSerializer`, `AdminChapterSerializer`, `AdminLectureSerializer`, `AdminDPPSerializer`, `AdminQuestionSerializer`, and `AdminStudyMaterialSerializer`: `exam_id`, `exam_name`, `class_id`, `class_name`, `subject_id`, `subject_name`, and formatted `subject_label` (`"Class 11 · Physics"`).
+   - Added `academic_class_id`, `academic_class_name`, `class_id`, `class_name`, `exam_id`, `exam_name`, and `subject_label` to public `SubjectSerializer`.
+
+4. **Student Subject Listing Scoped to Active Course Enrollment**:
+   - `SubjectListView`: Supports `?course=<id>`. Requires active enrollment (`Enrollment.status == 'ACTIVE'`) for students (returning 403 Forbidden for non-enrolled students and 401 Unauthorized for unauthenticated visitors) while permitting staff/admins. Returns only the subjects associated with the course.
+
+5. **Chatbot Service & Demo Data Refinements**:
+   - Made live class schedule copy in `apps.content.chatbot_service` generic, directing students to their dynamic student Schedule dashboard.
+   - Maintained `seed_course_data.py` and `seed_pricing.py` as optional, non-automatic DEMO seeds properly adhering to `Exam -> AcademicClass -> Subject`.
+
+---
+
+## Phase 1 — Step 1.1: Quick Fixes (Test Types, Books Cover/PDF Independence & Draft Gating)
+
+### Summary of Major Deliverables
+1. **Test Type Normalization & Mapping**:
+   - Resolved mismatch where frontend passed legacy `FULL` or `SUBJECT` while backend enum required `MOCK`, `PYQ`, `CHAPTER`, `SECTIONAL`.
+   - Updated `AdminTestSerializer` with `to_internal_value()` mapping `FULL` -> `MOCK` and `SUBJECT` -> `SECTIONAL` case-insensitively, and custom `validate_test_type()` returning descriptive allowed choices.
+   - Updated frontend TypeScript interface (`Test.test_type: 'MOCK' | 'PYQ' | 'CHAPTER' | 'SECTIONAL'`) and admin test modal dropdown with human-friendly labels.
+   - Enhanced `handleSaveTest` in admin tests console to catch and render structured DRF validation error payloads.
+   - Renamed admin navigation item from `"Add Exam"` to `"Add Test"` with hint `"Create a timed test"`.
+
+2. **Books Cover & PDF Independence**:
+   - Decoupled cover image and PDF document uploads so either can exist or be updated without the other.
+   - Updated `BookProductAdminSerializer` and `BookProductPublicSerializer` with computed boolean indicators `has_cover` and `has_pdf`. Kept `pdf_key` strictly admin-only.
+   - Enforced validation rule in `BookProductAdminSerializer` disallowing publishing of books with `digital_price > 0` unless a valid PDF document is attached.
+   - Guarded digital guest checkout (`BookOrderCreateView`): returns 400 Bad Request if digital copy is purchased for a book without an attached PDF.
+   - Updated `upload_pdf` in `books/views.py`: default behavior preserves existing cover images; page-1 cover extraction is only performed when explicitly requested via `auto_cover=True` (and no cover is set) or `replace_cover=True`.
+   - Added dedicated admin endpoints `@action(detail=True, methods=['delete'])` for `/remove-cover/` and `/remove-pdf/`.
+   - Admin Books UI updated with:
+     - Clear status chips in catalog table: `Cover set` / `No cover`, `PDF attached` / `No PDF` / `PDF not needed`.
+     - Labelled action buttons for `Cover` and `PDF`.
+     - Independent Cover Image (preview, upload, remove) and Book PDF (status, upload, remove, optional page-1 cover checkbox) sections in Create/Edit modal.
+     - Student storefront guards: digital purchase disabled with clear badges if digital edition lacks an attached PDF.
+
+3. **Draft Course Gating**:
+   - `CourseDetailView.get_queryset()`: returns unpublished courses strictly for staff/admins; returns 404 for non-admin students and unauthenticated visitors.
+   - `CourseClassesView.get()`: non-admins receive 404 for draft courses.
+   - `EnrollView.post()`: rejects student self-enrollment into unpublished courses with 404.
+
+---
+
+## Admin-Driven Academic Hierarchy (Phase 1 - Phase 5)
+
+### Summary of Major Deliverables
+1. **Dynamic Academic Hierarchy Architecture**:
+   - Replaced fixed, global academic structures with an admin-driven tree:
+     `Exam -> AcademicClass -> Subject -> Chapter -> (Topic, Lecture->Video, DPP, Question)`
+   - Decoupled all components from hardcoded "Class 11", "Class 12", "JEE Main", or "JEE Advanced" assumptions.
+   - Enforced strict scoped ownership:
+     - `Exam`: unique `(name, slug)` globally.
+     - `AcademicClass`: scoped uniquely to `(exam, slug)`, `(exam, code)`, `(exam, Lower('name'))`.
+     - `Subject`: belongs to exactly one `AcademicClass`. Scoped uniquely to `(academic_class, slug)` and `(academic_class, Lower('name'))`. Subjects across classes (e.g. "Physics" in Class 11 and "Physics" in Class 12) are completely isolated database rows with no cross-talk.
+     - `Category`: optional grouping scoped to `(subject, slug)`.
+     - `Chapter`: scoped uniquely to `(subject, slug)` and `(subject, name)`.
+     - `DPP`: scoped uniquely to `(chapter, dpp_number)`.
+   - Data-preserving migrations (`academics/0010`, `0011`, `0012`, `questions/0004`) and idempotent backfill management command (`migrate_academic_hierarchy.py`).
+
+2. **Admin Panel Management API & Cascade Safeguards (Phase 2)**:
+   - Full CRUD endpoints for `Exam`, `AcademicClass`, `Subject`, `Category`, `Topic`, `Chapter`.
+   - Built downstream cascade analysis endpoint (`GET /api/admin-panel/<model>/<id>/cascade_info/`).
+   - Guarded destructive deletions: requires `?confirm=true` if downstream entities (classes, subjects, chapters, questions, DPPs) exist.
+   - Cascading options tree in `OptionsView` (`GET /api/admin-panel/options/`).
+
+3. **Admin Frontend Hierarchy Tools (Phase 3)**:
+   - Dedicated 3-column management console at `/admin/exams` for managing Exams, Classes, and Subjects.
+   - Reusable `<AcademicPicker />` component with cascading dropdowns (`Exam -> Class -> Subject -> Chapter`).
+   - Integrated cascading scope filter bar in `/admin/modules`.
+   - Dynamic exam/class/subject chip multi-selectors in `/admin/courses`.
+   - Clear contextual labels (`"Class 11 · Physics"`) in Questions, Materials, Videos, and Schedule.
+
+4. **Student Experience Decoupling (Phase 4)**:
+   - Dynamic class and subject discovery in `/learn` and `/practice` scoped to the student's enrolled course.
+   - Test results (`/tests/[id]/result`) and student analytics keyed and filtered by Subject ID instead of global string names.
+
+5. **Verification & Testing (Phase 5)**:
+   - Full test suite: 42 backend test cases across `academics` and `adminpanel` passing cleanly in 21s.
+   - Integration test suite (`AcademicHierarchyIntegrationTestCase`) covering cross-parent composite uniqueness, data isolation, student endpoints, and cascade deletion guards.
+   - Zero-error Next.js production build (`60/60 static pages generated`).
+
+
 ## Step 1.0: Course Creation UUID Fix, Direct Device Image Upload & Class/Subject Selectors
 
 ### Summary of Changes:

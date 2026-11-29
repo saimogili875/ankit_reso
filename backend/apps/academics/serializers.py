@@ -10,9 +10,27 @@ class AcademicClassSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'code', 'order']
 
 class SubjectSerializer(serializers.ModelSerializer):
+    academic_class_id = serializers.UUIDField(source='academic_class.id', read_only=True, allow_null=True)
+    academic_class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
+    class_id = serializers.UUIDField(source='academic_class.id', read_only=True, allow_null=True)
+    class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
+    exam_id = serializers.UUIDField(source='academic_class.exam.id', read_only=True, allow_null=True)
+    exam_name = serializers.CharField(source='academic_class.exam.name', read_only=True, default='')
+    subject_label = serializers.SerializerMethodField()
+
     class Meta:
         model = Subject
-        fields = ['id', 'name', 'slug', 'icon', 'color_hex']
+        fields = [
+            'id', 'name', 'slug', 'icon', 'color_hex', 'order',
+            'academic_class_id', 'academic_class_name',
+            'class_id', 'class_name', 'exam_id', 'exam_name',
+            'subject_label',
+        ]
+
+    def get_subject_label(self, obj):
+        if obj.academic_class:
+            return f"{obj.academic_class.name} · {obj.name}"
+        return obj.name
 
 class CourseFeaturePublicSerializer(serializers.ModelSerializer):
     class Meta:
@@ -49,15 +67,38 @@ class CourseSerializer(serializers.ModelSerializer):
         ]
 
     def get_features_list(self, obj):
-        feats = obj.course_features.all().order_by('order')
-        if not feats.exists() and obj.category:
-            feats = obj.category.features.all().order_by('order')
+        # Use prefetched course_features if available to avoid N+1 query
+        if hasattr(obj, '_prefetched_features'):
+            feats = obj._prefetched_features
+        elif hasattr(obj, '_prefetched_objects_cache') and 'course_features' in obj._prefetched_objects_cache:
+            feats = sorted(obj.course_features.all(), key=lambda f: f.order)
+        else:
+            feats = obj.course_features.all().order_by('order')
+
+        if not feats and obj.category:
+            if hasattr(obj.category, '_prefetched_objects_cache') and 'features' in obj.category._prefetched_objects_cache:
+                feats = sorted(obj.category.features.all(), key=lambda f: f.order)
+            else:
+                feats = obj.category.features.all().order_by('order')
         return CourseFeaturePublicSerializer(feats, many=True).data
 
     def get_addons(self, obj):
+        # Use prefetched addons if available to avoid N+1 query
+        if hasattr(obj, '_prefetched_objects_cache') and 'addons' in obj._prefetched_objects_cache:
+            addons = [a for a in obj.addons.all() if a.is_published]
+            addons.sort(key=lambda a: (a.order, a.price))
+            return CourseAddonPublicSerializer(addons, many=True).data
         return CourseAddonPublicSerializer(obj.addons.filter(is_published=True).order_by('order', 'price'), many=True).data
 
     def get_is_enrolled(self, obj):
+        # 1. Annotated boolean or pre-calculated set from serializer context
+        if hasattr(obj, 'user_is_enrolled'):
+            return bool(obj.user_is_enrolled)
+
+        enrolled_course_ids = self.context.get('enrolled_course_ids')
+        if enrolled_course_ids is not None:
+            return obj.id in enrolled_course_ids
+
         request = self.context.get('request')
         if not request or not request.user or not request.user.is_authenticated:
             return False

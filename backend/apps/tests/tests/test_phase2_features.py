@@ -100,11 +100,13 @@ class Phase2FeaturesTests(TestCase):
         )
 
     def test_series_access_control_enrollment_and_entitlement(self):
-        # Student without enrollment or entitlement sees nothing
+        # Student without enrollment or entitlement sees locked series with zero tests leaked
         self.client.force_authenticate(user=self.student)
         res = self.client.get(f'/api/tests/series/?course={self.course.id}')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(res.data), 0)
+        self.assertEqual(len(res.data), 1)
+        self.assertTrue(res.data[0]['is_locked'])
+        self.assertEqual(len(res.data[0]['tests']), 0)
 
         # Student with entitlement for addon sees the series
         payment = Payment.objects.create(

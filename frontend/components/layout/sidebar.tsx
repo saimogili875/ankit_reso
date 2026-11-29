@@ -18,6 +18,7 @@ import {
   Settings,
   ChevronRight,
   Award,
+  Layers,
 } from 'lucide-react';
 
 export const navItems = [
@@ -25,6 +26,7 @@ export const navItems = [
   { label: 'Courses', href: '/courses', icon: GraduationCap },
   { label: 'Books', href: '/books', icon: BookCheck },
   { label: 'Learn', href: '/learn', icon: BookOpen },
+  { label: 'Study', href: '/study', icon: Layers },
   { label: 'Practice', href: '/practice', icon: Edit3 },
   { label: 'Exams', href: '/exams', icon: Award },
   { label: 'Schedule', href: '/schedule', icon: CalendarDays },

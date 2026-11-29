@@ -6,6 +6,7 @@ import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { FileUploader, AssetDetails, AcademicPicker } from '@/components/admin';
 import {
   FileText,
   Plus,
@@ -26,9 +27,14 @@ interface MaterialItem {
   material_type: 'PDF' | 'NOTE' | 'FORMULA_SHEET' | 'MIND_MAP';
   subject: number;
   subject_name?: string;
+  subject_label?: string;
+  class_name?: string;
+  exam_name?: string;
   chapter?: string | null;
   chapter_name?: string | null;
   r2_object_key: string;
+  asset?: string | null;
+  asset_details?: AssetDetails | null;
   file_size_bytes: number;
   is_published: boolean;
   created_at: string;
@@ -38,18 +44,13 @@ interface MaterialItem {
 interface SubjectOption {
   id: number;
   name: string;
-}
-
-interface ChapterOption {
-  id: string;
-  name: string;
-  subject_id?: number;
+  subject_label?: string;
+  class_name?: string;
 }
 
 export default function AdminMaterialsPage() {
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
-  const [chapters, setChapters] = useState<ChapterOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
@@ -66,6 +67,8 @@ export default function AdminMaterialsPage() {
     subject: '' as string | number,
     chapter: '' as string,
     r2_object_key: '',
+    asset: '' as string,
+    asset_details: null as AssetDetails | null,
     file_size_bytes: 1048576,
     is_published: true,
   });
@@ -73,14 +76,12 @@ export default function AdminMaterialsPage() {
   const fetchData = async () => {
     setIsLoading(true);
     try {
-      const [matRes, optRes, chapRes] = await Promise.all([
+      const [matRes, optRes] = await Promise.all([
         apiClient.get<MaterialItem[]>('/admin-panel/materials/'),
         apiClient.get<{ subjects: SubjectOption[] }>('/admin-panel/options/'),
-        apiClient.get<{ results: ChapterOption[] } | ChapterOption[]>('/admin-panel/chapters/'),
       ]);
       setMaterials(asList<MaterialItem>(matRes));
       setSubjects(optRes?.subjects || []);
-      setChapters(asList<ChapterOption>(chapRes));
     } catch (err: unknown) {
       console.error('[Admin Materials fetchData error]', err);
       const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to load study materials data.';
@@ -103,6 +104,8 @@ export default function AdminMaterialsPage() {
       subject: subjects.length > 0 ? subjects[0].id : '',
       chapter: '',
       r2_object_key: '',
+      asset: '',
+      asset_details: null,
       file_size_bytes: 1048576,
       is_published: true,
     });
@@ -118,6 +121,8 @@ export default function AdminMaterialsPage() {
       subject: item.subject,
       chapter: item.chapter || '',
       r2_object_key: item.r2_object_key,
+      asset: item.asset || '',
+      asset_details: item.asset_details || null,
       file_size_bytes: item.file_size_bytes || 1048576,
       is_published: item.is_published,
     });
@@ -134,20 +139,21 @@ export default function AdminMaterialsPage() {
       setFeedback({ type: 'error', message: 'Subject is required' });
       return;
     }
-    if (!formData.r2_object_key.trim()) {
-      setFeedback({ type: 'error', message: 'File key or download URL is required' });
+    if (!formData.r2_object_key.trim() && !formData.asset) {
+      setFeedback({ type: 'error', message: 'File upload or storage key is required' });
       return;
     }
 
     setIsSaving(true);
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         title: formData.title.trim(),
         description: formData.description.trim(),
         material_type: formData.material_type,
         subject: formData.subject,
         chapter: formData.chapter || null,
         r2_object_key: formData.r2_object_key.trim(),
+        asset: formData.asset || null,
         file_size_bytes: Number(formData.file_size_bytes) || 0,
         is_published: formData.is_published,
       };
@@ -271,7 +277,7 @@ export default function AdminMaterialsPage() {
             <option value="ALL">All Subjects</option>
             {subjects.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.subject_label || (s.class_name ? `${s.class_name} · ${s.name}` : s.name)}
               </option>
             ))}
           </select>
@@ -328,7 +334,7 @@ export default function AdminMaterialsPage() {
                       </Badge>
                     </td>
                     <td className="px-5 py-4">
-                      <div className="text-xs text-slate-200 font-medium">{m.subject_name || 'General'}</div>
+                      <div className="text-xs text-slate-200 font-medium">{m.subject_label || m.subject_name || 'General'}</div>
                       {m.chapter_name && (
                         <div className="text-[11px] text-slate-400 mt-0.5">{m.chapter_name}</div>
                       )}
@@ -426,98 +432,86 @@ export default function AdminMaterialsPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Material Type *
-                  </label>
-                  <select
-                    value={formData.material_type}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        material_type: e.target.value as MaterialItem['material_type'],
-                      })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="PDF">PDF Document</option>
-                    <option value="NOTE">Lecture Note</option>
-                    <option value="FORMULA_SHEET">Formula Sheet</option>
-                    <option value="MIND_MAP">Mind Map</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Subject *
-                  </label>
-                  <select
-                    required
-                    value={formData.subject}
-                    onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="">Select Subject</option>
-                    {subjects.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Chapter (Optional)
-                  </label>
-                  <select
-                    value={formData.chapter}
-                    onChange={(e) => setFormData({ ...formData, chapter: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="">None / General Subject</option>
-                    {chapters.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    File Size (Bytes)
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.file_size_bytes}
-                    onChange={(e) =>
-                      setFormData({ ...formData, file_size_bytes: Number(e.target.value) })
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  File Object Key or URL *
+                  Material Type *
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.r2_object_key}
-                  onChange={(e) => setFormData({ ...formData, r2_object_key: e.target.value })}
-                  placeholder="e.g. materials/physics/rotational-dynamics.pdf or https://..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Can be an S3/R2 storage key or an external direct link to the study document.
-                </p>
+                <select
+                  value={formData.material_type}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      material_type: e.target.value as MaterialItem['material_type'],
+                    })
+                  }
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="PDF">PDF Document</option>
+                  <option value="NOTE">Lecture Note</option>
+                  <option value="FORMULA_SHEET">Formula Sheet</option>
+                  <option value="MIND_MAP">Mind Map</option>
+                </select>
               </div>
+
+              {/* Academic Subject and Chapter */}
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Academic Subject & Chapter *
+                </label>
+                <AcademicPicker
+                  subjectId={formData.subject || undefined}
+                  chapterId={formData.chapter ? String(formData.chapter) : undefined}
+                  onChange={(val) => {
+                    setFormData({
+                      ...formData,
+                      subject: val.subjectId ?? '',
+                      chapter: val.chapterId ?? '',
+                    });
+                  }}
+                  size="sm"
+                />
+              </div>
+
+              {/* PDF Document Uploader */}
+              <FileUploader
+                kind="PDF"
+                label="Study Material Document (PDF) *"
+                currentAsset={formData.asset_details || null}
+                legacyKey={formData.r2_object_key || undefined}
+                onSuccess={(asset) => {
+                  setFormData({
+                    ...formData,
+                    asset: asset.id,
+                    asset_details: asset,
+                    r2_object_key: asset.r2_key,
+                    file_size_bytes: asset.size_bytes,
+                  });
+                }}
+                onClear={() => {
+                  setFormData({
+                    ...formData,
+                    asset: '',
+                    asset_details: null,
+                    r2_object_key: '',
+                  });
+                }}
+              />
+
+              {/* Advanced direct storage key fallback */}
+              <details className="text-xs text-slate-400 group">
+                <summary className="cursor-pointer hover:text-slate-300 font-medium flex items-center gap-1 select-none py-1">
+                  <span>Advanced: Paste Direct Storage Key or External URL</span>
+                </summary>
+                <div className="pt-2">
+                  <input
+                    type="text"
+                    value={formData.r2_object_key}
+                    onChange={(e) => setFormData({ ...formData, r2_object_key: e.target.value })}
+                    placeholder="e.g. materials/physics/rotational-dynamics.pdf or https://..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+              </details>
 
               <div className="flex items-center gap-2 pt-2">
                 <input

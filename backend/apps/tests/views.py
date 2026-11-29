@@ -21,7 +21,7 @@ from .models import (
     TestSeries,
     TestCohortStats,
 )
-from apps.academics.models import Enrollment
+from apps.academics.models import Enrollment, Course
 from apps.payments.models import Entitlement
 from apps.progress.models import DPPAttempt
 from .serializers import (
@@ -876,8 +876,9 @@ class QuestionTagUpdateView(APIView):
 class TestSeriesListView(APIView):
     """
     Lists test series inside a course for students.
-    Students see a series only if they are actively enrolled in the course
-    or have an active Entitlement for the series' linked course_addon.
+    Entitled/enrolled students receive full series and test cards with states.
+    Non-entitled students receive LOCKED series:
+    title, price, course_addon_id, tests_count only; no test details.
     """
     permission_classes = [IsAuthenticated]
 
@@ -886,30 +887,93 @@ class TestSeriesListView(APIView):
         if not course_id:
             return Response({'error': 'course query parameter is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        is_enrolled = Enrollment.objects.filter(
-            user=request.user, course_id=course_id, status='ACTIVE'
+        # 1. Fetch published course
+        course = Course.objects.filter(
+            models.Q(id=course_id) | models.Q(slug=course_id),
+            is_published=True
+        ).first()
+        if not course:
+            return Response({'error': 'Course not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        is_admin = getattr(request.user, 'role', '') == 'ADMIN' or request.user.is_staff
+        is_course_enrolled = is_admin or Enrollment.objects.filter(
+            user=request.user, course=course, status='ACTIVE'
         ).exists()
 
-        series_qs = TestSeries.objects.filter(course_id=course_id, is_published=True).select_related('course_addon')
+        entitled_addon_ids = set()
+        if not is_course_enrolled:
+            entitled_addon_ids = set(
+                Entitlement.objects.filter(
+                    user=request.user, course=course
+                ).values_list('course_addon_id', flat=True)
+            )
 
-        if not is_enrolled:
-            entitled_addon_ids = Entitlement.objects.filter(
-                user=request.user, course_id=course_id
-            ).values_list('course_addon_id', flat=True)
-            series_qs = series_qs.filter(course_addon_id__in=entitled_addon_ids)
+        # 2. Fetch published test series with tests prefetched
+        series_qs = TestSeries.objects.filter(
+            course=course,
+            is_published=True
+        ).select_related('course_addon').prefetch_related(
+            models.Prefetch(
+                'tests',
+                queryset=Test.objects.filter(is_published=True).select_related('exam').order_by('priority', '-start_time', '-created_at')
+            )
+        ).order_by('order', 'created_at')
 
+        # 3. Collect tests for entitled series to prefetch attempts in 1 query
+        entitled_tests = []
+        for s in series_qs:
+            is_entitled = is_course_enrolled or (s.course_addon_id and s.course_addon_id in entitled_addon_ids)
+            if is_entitled:
+                entitled_tests.extend(list(s.tests.all()))
+
+        test_ids = [t.id for t in entitled_tests]
+        attempt_by_test_id = {}
+        if test_ids:
+            attempts = TestAttempt.objects.filter(
+                user=request.user,
+                test_id__in=test_ids
+            ).order_by('-created_at')
+            for att in attempts:
+                if att.test_id not in attempt_by_test_id:
+                    attempt_by_test_id[att.test_id] = att
+
+        now = timezone.now()
         data = []
         for s in series_qs:
-            tests_qs = s.tests.filter(is_published=True).order_by('priority', '-start_time', '-created_at')
-            data.append({
-                'id': str(s.id),
-                'title': s.title,
-                'description': s.description,
-                'order': s.order,
-                'price': str(s.price) if s.price else None,
-                'tests_count': tests_qs.count(),
-                'tests': [
-                    {
+            is_entitled = is_course_enrolled or (s.course_addon_id and s.course_addon_id in entitled_addon_ids)
+            tests_list = list(s.tests.all())
+            tests_count = len(tests_list)
+
+            if not is_entitled:
+                data.append({
+                    'id': str(s.id),
+                    'title': s.title,
+                    'description': s.description,
+                    'order': s.order,
+                    'price': str(s.price) if s.price else None,
+                    'course_addon_id': str(s.course_addon_id) if s.course_addon_id else None,
+                    'tests_count': tests_count,
+                    'is_locked': True,
+                    'lock_reason': 'not_enrolled',
+                    'tests': [],
+                })
+            else:
+                tests_data = []
+                for t in tests_list:
+                    att = attempt_by_test_id.get(t.id)
+                    is_submitted = att and att.status in [TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED]
+                    is_in_progress = att and att.status == TestAttempt.Status.IN_PROGRESS
+
+                    if is_submitted:
+                        state = 'View Result'
+                    elif t.start_time and t.start_time > now:
+                        state = 'Starts in'
+                    elif t.end_time and t.end_time < now:
+                        state = 'Expired'
+                    else:
+                        state = 'Resume' if is_in_progress else 'Start'
+
+                    tests_data.append({
                         'id': str(t.id),
                         'title': t.title,
                         'test_type': t.test_type,
@@ -917,10 +981,31 @@ class TestSeriesListView(APIView):
                         'total_marks': t.total_marks,
                         'start_time': t.start_time.isoformat() if t.start_time else None,
                         'end_time': t.end_time.isoformat() if t.end_time else None,
-                    }
-                    for t in tests_qs
-                ]
-            })
+                        'state': state,
+                        'priority': t.priority,
+                        'exam_name': t.exam.name if t.exam else None,
+                        'attempt': {
+                            'id': str(att.id),
+                            'status': att.status,
+                            'score': float(att.score),
+                            'rank': att.rank,
+                            'percentile': float(att.percentile) if att.percentile is not None else None,
+                        } if att else None,
+                    })
+
+                data.append({
+                    'id': str(s.id),
+                    'title': s.title,
+                    'description': s.description,
+                    'order': s.order,
+                    'price': str(s.price) if s.price else None,
+                    'course_addon_id': str(s.course_addon_id) if s.course_addon_id else None,
+                    'tests_count': tests_count,
+                    'is_locked': False,
+                    'lock_reason': None,
+                    'tests': tests_data,
+                })
+
         return Response(data)
 
 

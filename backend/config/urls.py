@@ -23,14 +23,16 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     
     # System & Health
+    # Uptime & DB Health check (checks database, returns {"status": "ok"} or 503)
+    path('api/health', health_check, name='api-health-no-slash'),
+    path('api/health/', health_check, name='api-health'),
+
     # Lightweight checks (200 OK without DB/Redis load, accepts GET & HEAD)
     path('', healthz, name='root'),
     path('healthz', healthz, name='healthz-no-slash'),
     path('healthz/', healthz, name='healthz'),
     path('health', healthz, name='health-no-slash'),
     path('health/', healthz, name='health'),
-    path('api/health', healthz, name='api-health-no-slash'),
-    path('api/health/', healthz, name='api-health'),
     path('api/healthz', healthz, name='api-healthz-no-slash'),
     path('api/healthz/', healthz, name='api-healthz'),
 

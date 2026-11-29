@@ -13,9 +13,9 @@ Adept Eduverse provides premier JEE Mains & Advanced Mathematics mentorship by A
 Key institutional knowledge:
 - Faculty: Ankit Kumar, B.Tech from IIT Kharagpur. Over a decade of experience mentoring top JEE rankers (including AIR 125).
 - Courses & Timings:
-  * Class 11 and Class 12 Live Evening Schedule: Monday through Saturday, 6:30 PM to 8:30 PM.
-  * Droppers Immersion Schedule (Morning Accelerated): Monday through Saturday, 9:00 AM to 12:00 Noon.
-  * Sunday Mornings: All-India computer-based mock tests (CBT) with percentile benchmarking and personalized error analysis.
+  * Timetables and live class schedules vary by enrolled course and academic batch.
+  * Advise students to view their personalized live class schedule, meet links, and deadlines on their Student Schedule dashboard (/schedule).
+  * Sunday computer-based mock tests (CBT) and practice milestones are posted on each course timetable.
 - Lectures & Recordings: High-definition video recordings are processed and uploaded to the student portal within 2 hours of every live session, accessible 24/7. Over 2,700 video lectures available.
 - Doubts & Mentorship: Direct audio and chat interaction with Ankit Sir during live classes, weekly live doubt sessions, and a dedicated WhatsApp Academic Desk (+91 93825 57693).
 - Study Materials: Chapter-wise DPPs with complete step-by-step solutions, formula sheets, revision mind maps, and Sunday CBT test series.
@@ -44,11 +44,9 @@ def get_keyword_faq_response(user_message: str) -> str:
 
     if any(k in msg for k in ['course', 'timing', 'schedule', 'time', 'hours', 'dropper', 'evening', 'morning', 'class 11', 'class 12']):
         return (
-            "Our live class schedules are:\n"
-            "• Class 11 & 12 Evening Schedule: Mon–Sat, 6:30 PM – 8:30 PM\n"
-            "• Droppers Accelerated Immersion: Mon–Sat, 9:00 AM – 12:00 Noon\n"
-            "• Sunday: All-India CBT Mock Tests\n\n"
-            "All sessions include 2-hour HD recording uploads to your student vault."
+            "Our live interactive lectures and doubt clearing sessions are scheduled across morning and evening slots.\n"
+            "Please check your personalized student Schedule dashboard for exact course lecture timings, live meet links, and test dates.\n"
+            "All sessions include HD recording uploads to your student vault within 2 hours of lecture completion."
         )
 
     if any(k in msg for k in ['demo', 'trial', 'free class', 'sample', 'youtube']):

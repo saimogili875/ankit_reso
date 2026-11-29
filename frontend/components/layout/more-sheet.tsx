@@ -14,6 +14,7 @@ import {
   LogOut,
   ChevronRight,
   BookOpen,
+  Layers,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
@@ -33,6 +34,7 @@ export const MoreSheet: React.FC<MoreSheetProps> = ({ isOpen, onClose }) => {
   };
 
   const menuItems = [
+    { label: 'Modules & Notes', href: '/study', icon: Layers, desc: 'Curated course modules, formula sheets & PDFs' },
     { label: 'Official Bookstore', href: '/books', icon: BookOpen, desc: 'Class 10 & JEE question banks, digital & print' },
     { label: 'Schedule & Timetable', href: '/schedule', icon: CalendarDays, desc: 'Live classes, exams & deadlines' },
     { label: 'Performance Analysis', href: '/analysis', icon: BarChart3, desc: 'Rank predictor, accuracy & test metrics' },

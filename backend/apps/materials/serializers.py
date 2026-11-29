@@ -11,14 +11,15 @@ class StudyMaterialSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'description', 'material_type',
             'subject', 'subject_name', 'chapter', 'chapter_name',
-            'r2_object_key', 'file_size_bytes', 'download_url', 'created_at'
+            'file_size_bytes', 'download_url', 'created_at'
         ]
 
     def get_download_url(self, obj):
-        if obj.r2_object_key:
+        key = (obj.effective_r2_key or '').strip()
+        if key:
             try:
                 from storage.service import storage_service
-                return storage_service.get_material_download_url(obj.r2_object_key)
+                return storage_service.get_material_download_url(key)
             except Exception:
-                return f"/api/content/download/?key={obj.r2_object_key}"
+                return f"/api/content/download/?key={key}"
         return ""

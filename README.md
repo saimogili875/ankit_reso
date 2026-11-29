@@ -14,7 +14,7 @@ A production-ready EdTech platform for **JEE Main** and **JEE Advanced** prepara
 - **API Client**: Axios HTTP Wrapper
 
 ### Backend
-- **Framework**: Python 3.11 / Django 4.2 & Django REST Framework (DRF)
+- **Framework**: Python 3.11 / Django 5.1 & Django REST Framework (DRF)
 - **Architecture**: Modular Monolith (`apps/accounts`, `apps/academics`, `apps/content`, `apps/questions`, `apps/tests`, `apps/progress`, `apps/materials`, `apps/analytics`, `apps/core`)
 - **API Documentation**: OpenAPI 3.0 / Swagger UI (`drf-spectacular`)
 
@@ -47,10 +47,15 @@ adepteduverse/
 │   ├── config/               # Project settings (base.py, dev.py, prod.py, urls.py, celery.py)
 │   ├── apps/                 # Modular domain applications
 │   │   ├── accounts/         # Custom User model & StudentProfile
-│   │   ├── academics/        # Exam, Subject, Category, Chapter, Topic
-│   │   ├── content/          # Video model (YouTube & Cloud R2 integration)
-│   │   ├── questions/        # Question, QuestionOption, PYQ
-│   │   ├── tests/            # Test, TestQuestion, TestAttempt
+│   │   ├── academics/        # Exam, AcademicClass, Subject, Category, Chapter, Topic, Course
+│   │   ├── adminpanel/       # Unified admin CRUD endpoints and RBAC controls
+│   │   ├── banners/          # Platform promotional and announcement banners
+│   │   ├── books/            # Physical & Digital book catalog and order processing
+│   │   ├── content/          # Video model, ScheduleEvent (Live Classes & Timetable), Notifications
+│   │   ├── coursecontent/    # CourseSections, ContentItems, Secure PDF Viewer & Watermarking
+│   │   ├── payments/         # Razorpay checkout, Webhooks, Payments, Entitlements
+│   │   ├── questions/        # Question, QuestionOption, PYQ, DPP
+│   │   ├── tests/            # Test, TestSeries, TestQuestion, TestAttempt
 │   │   ├── progress/         # VideoProgress, QuestionAttempt, StudentProgress
 │   │   ├── materials/        # StudyMaterial (PDFs, Revision Notes)
 │   │   ├── analytics/        # Analytics summaries
@@ -118,6 +123,9 @@ adepteduverse/
    ```bash
    python manage.py check
    python manage.py migrate
+   # Backfill or initialize academic hierarchy (safe & idempotent):
+   python manage.py migrate_academic_hierarchy
+   ```
    ```
 5. Start development server:
    ```bash
@@ -231,6 +239,36 @@ R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
 R2_BUCKET_NAME=your_r2_bucket_name
 R2_PUBLIC_URL=https://pub-xxxxxx.r2.dev # or custom CDN domain
 ```
+
+---
+
+## 🛡 Safe Academic Hierarchy Migration Procedure
+
+The platform uses a strict hierarchy: **Exam -> AcademicClass -> Subject -> Chapter**.
+To apply data migrations (such as `0011_academic_hierarchy_data` and `0012_academic_hierarchy_constraints`) safely on live production:
+
+1. **Take a full production database dump**:
+   ```bash
+   pg_dump -Fc --no-acl --no-owner -h <db_host> -U <db_user> -d <db_name> > prod_backup_$(date +%Y%m%d_%H%M%S).dump
+   ```
+2. **Restore the dump into an isolated scratch database**:
+   ```bash
+   createdb scratch_db
+   pg_restore -d scratch_db prod_backup_*.dump
+   ```
+3. **Run migrations in the scratch environment**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate
+   ```
+4. **Execute the read-only verification command**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate_academic_hierarchy
+   ```
+   *Confirm the command prints the per-class hierarchy and reports zero anomalies (`VERIFICATION PASSED`).*
+5. **Only then apply on production**:
+   ```bash
+   python manage.py migrate
+   ```
 
 ---
 
