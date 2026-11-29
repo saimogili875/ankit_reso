@@ -891,6 +891,101 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.status, 'INACTIVE')
 
+    def test_admin_viewsets_course_filtering_and_lens_validation(self):
+        """Viewsets filter by ?course=<id> and enforce course lens constraints."""
+        self.client.force_authenticate(user=self.admin)
+
+        lecture_a = Lecture.objects.create(chapter=self.chapter, title='Physics Intro', lecture_number=1)
+        dpp_a = DPP.objects.create(chapter=self.chapter, title='Physics DPP 1', dpp_number=1)
+
+        class_b = AcademicClass.objects.create(name='Class 12 Scope', slug='class-12-scope', code='12S', exam=self.exam)
+        subject_b = Subject.objects.create(name='Chemistry Scope', slug='chem-scope', academic_class=class_b)
+        chapter_b = Chapter.objects.create(subject=subject_b, name='Organic Chem Scope', slug='organic-chem-scope', order=1)
+        lecture_b = Lecture.objects.create(chapter=chapter_b, title='Organic Intro', lecture_number=1)
+        dpp_b = DPP.objects.create(chapter=chapter_b, title='Organic DPP 1', dpp_number=1)
+
+        course_a = Course.objects.create(title='Course A Scoped', slug='course-a-scoped', exam=self.exam, price=100)
+        course_a.classes.add(self.academic_class)
+        course_a.subjects.add(self.subject)
+
+        course_b = Course.objects.create(title='Course B Scoped', slug='course-b-scoped', exam=self.exam, price=200)
+        course_b.classes.add(class_b)
+        course_b.subjects.add(subject_b)
+
+        # 1. Chapters scoped by course A
+        res_ch = self.client.get(f'/api/admin-panel/chapters/?course={course_a.id}')
+        self.assertEqual(res_ch.status_code, status.HTTP_200_OK)
+        ch_names = [c['name'] for c in res_ch.data.get('results', res_ch.data)]
+        self.assertIn(self.chapter.name, ch_names)
+        self.assertNotIn(chapter_b.name, ch_names)
+
+        # 2. Lectures scoped by course A
+        res_lec = self.client.get(f'/api/admin-panel/lectures/?course={course_a.id}')
+        self.assertEqual(res_lec.status_code, status.HTTP_200_OK)
+        lec_titles = [l['title'] for l in res_lec.data.get('results', res_lec.data)]
+        self.assertIn(lecture_a.title, lec_titles)
+        self.assertNotIn(lecture_b.title, lec_titles)
+
+        # 3. DPPs scoped by course B
+        res_dpp = self.client.get(f'/api/admin-panel/dpps/?course={course_b.id}')
+        self.assertEqual(res_dpp.status_code, status.HTTP_200_OK)
+        dpp_titles = [d['title'] for d in res_dpp.data.get('results', res_dpp.data)]
+        self.assertIn(dpp_b.title, dpp_titles)
+        self.assertNotIn(dpp_a.title, dpp_titles)
+
+        # 4. Lens creation validation: creating chapter in course A lens with subject B fails
+        res_post = self.client.post(f'/api/admin-panel/chapters/?course={course_a.id}', {
+            'subject': subject_b.id,
+            'name': 'Invalid Scope Chapter',
+            'order': 10
+        })
+        self.assertEqual(res_post.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('subject', str(res_post.data))
+
+    def test_schedule_event_course_required_and_filtering(self):
+        """ScheduleEvent requires a course and can be filtered by ?course=<id>."""
+        self.client.force_authenticate(user=self.admin)
+        course_1 = Course.objects.create(title='Schedule Course 1', slug='sched-course-1', exam=self.exam, price=100)
+        course_2 = Course.objects.create(title='Schedule Course 2', slug='sched-course-2', exam=self.exam, price=100)
+
+        now = timezone.now()
+        event_1 = ScheduleEvent.objects.create(
+            course=course_1,
+            title='Course 1 Live Class',
+            start_time=now + timedelta(days=1),
+            event_type='RECORDED_CLASS'
+        )
+        event_2 = ScheduleEvent.objects.create(
+            course=course_2,
+            title='Course 2 Mock Test',
+            start_time=now + timedelta(days=2),
+            event_type='EXAM'
+        )
+
+        # Filter by course 1
+        res1 = self.client.get(f'/api/admin-panel/schedule/?course={course_1.id}')
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        titles1 = [e['title'] for e in res1.data.get('results', res1.data)]
+        self.assertIn('Course 1 Live Class', titles1)
+        self.assertNotIn('Course 2 Mock Test', titles1)
+
+        # Filter by course 2
+        res2 = self.client.get(f'/api/admin-panel/schedule/?course={course_2.id}')
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        titles2 = [e['title'] for e in res2.data.get('results', res2.data)]
+        self.assertIn('Course 2 Mock Test', titles2)
+        self.assertNotIn('Course 1 Live Class', titles2)
+
+        # Creation without course must fail with 400
+        res_no_course = self.client.post('/api/admin-panel/schedule/', {
+            'title': 'Orphan Event',
+            'start_time': now.isoformat(),
+            'event_type': 'OTHER'
+        })
+        self.assertEqual(res_no_course.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('course', str(res_no_course.data))
+
+
 
 
 

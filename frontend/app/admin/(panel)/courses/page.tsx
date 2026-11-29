@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
@@ -20,6 +21,8 @@ import {
   Unlock,
   UserPlus,
   UserMinus,
+  Layers,
+  BookOpen,
 } from 'lucide-react';
 
 interface CourseItem {
@@ -564,21 +567,56 @@ export default function AdminCoursesPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                  <Link href={`/admin/course-content?course=${course.id}`}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-slate-800 text-xs text-amber-400 hover:bg-amber-500/10"
+                    >
+                      <Layers className="w-3.5 h-3.5 mr-1" />
+                      Content
+                    </Button>
+                  </Link>
+
+                  <Link href={`/admin/schedule?course=${course.id}`}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-slate-800 text-xs text-blue-400 hover:bg-blue-500/10"
+                    >
+                      <Calendar className="w-3.5 h-3.5 mr-1" />
+                      Schedule
+                    </Button>
+                  </Link>
+
+                  <Link href={`/admin/course-content?course=${course.id}&tab=TEST_SERIES`}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-slate-800 text-xs text-purple-400 hover:bg-purple-500/10"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 mr-1" />
+                      Test series
+                    </Button>
+                  </Link>
+
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => openStudentsModal(course)}
                     className="border-slate-800 text-xs text-brand-400 hover:bg-brand-500/10"
                   >
-                    <Users className="w-3.5 h-3.5 mr-1.5" />
+                    <Users className="w-3.5 h-3.5 mr-1" />
                     Students ({course.enrolled_count})
                   </Button>
+
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => openEditModal(course)}
                     className="h-8 w-8 p-0 text-slate-400 hover:text-slate-100"
+                    title="Edit course"
                   >
                     <Edit2 className="w-4 h-4" />
                   </Button>
@@ -587,6 +625,7 @@ export default function AdminCoursesPage() {
                     size="sm"
                     onClick={() => handleDelete(course.id)}
                     className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+                    title="Delete course"
                   >
                     <Trash2 className="w-4 h-4" />
                   </Button>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, Suspense } from 'react';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 
 import { AcademicPicker } from '@/components/admin/AcademicPicker';
+import { useAdminCourse, CourseHeader } from '@/components/admin';
 
 interface SubjectOption {
   id: number;
@@ -131,7 +132,9 @@ interface DeleteItem {
 
 type TabType = 'chapters' | 'lectures' | 'dpps';
 
-export default function AdminModulesPage() {
+function AdminModulesContent() {
+  const { courseId, course, clear } = useAdminCourse();
+  const [lensMode, setLensMode] = useState<'COURSE' | 'ALL'>('COURSE');
   const [activeTab, setActiveTab] = useState<TabType>('chapters');
 
   // Scope filter state
@@ -194,15 +197,28 @@ export default function AdminModulesPage() {
   const [dppSelectedQuestionIds, setDppSelectedQuestionIds] = useState<string[]>([]);
   const [dppQuestionSearch, setDppQuestionSearch] = useState('');
 
+  // Available subjects inside course lens
+  const availableSubjects = useMemo(() => {
+    if (courseId && lensMode === 'COURSE' && course) {
+      return subjects.filter((sub) => {
+        const matchSub = course.subjects && course.subjects.includes(sub.id);
+        const matchCls = sub.academic_class_id && course.classes && course.classes.includes(sub.academic_class_id);
+        return matchSub || matchCls;
+      });
+    }
+    return subjects;
+  }, [subjects, courseId, lensMode, course]);
+
   // Fetch all modules data
-  const fetchAllData = async () => {
+  const fetchAllData = useCallback(async () => {
     setIsLoading(true);
     try {
+      const courseQuery = courseId && lensMode === 'COURSE' ? `?course=${courseId}` : '';
       const [optRes, chRes, lecRes, dppRes, qRes] = await Promise.all([
-        apiClient.get<{ categories: CategoryOption[]; classes: ClassOption[]; subjects?: SubjectOption[] }>('/admin-panel/options/'),
-        apiClient.get<{ results?: ChapterItem[] } | ChapterItem[]>('/admin-panel/chapters/'),
-        apiClient.get<{ results?: LectureItem[] } | LectureItem[]>('/admin-panel/lectures/'),
-        apiClient.get<{ results?: DPPItem[] } | DPPItem[]>('/admin-panel/dpps/'),
+        apiClient.get<{ categories: CategoryOption[]; classes: ClassOption[]; subjects?: SubjectOption[] }>(`/admin-panel/options/${courseQuery}`),
+        apiClient.get<{ results?: ChapterItem[] } | ChapterItem[]>(`/admin-panel/chapters/${courseQuery}`),
+        apiClient.get<{ results?: LectureItem[] } | LectureItem[]>(`/admin-panel/lectures/${courseQuery}`),
+        apiClient.get<{ results?: DPPItem[] } | DPPItem[]>(`/admin-panel/dpps/${courseQuery}`),
         apiClient.get<{ results?: QuestionLookupItem[] } | QuestionLookupItem[]>('/admin-panel/questions/'),
       ]);
 
@@ -219,16 +235,17 @@ export default function AdminModulesPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [courseId, lensMode]);
 
   useEffect(() => {
     fetchAllData();
-  }, []);
+  }, [fetchAllData]);
 
   // Chapter Handlers
   const openNewChapter = () => {
     setChapterEditId(null);
-    setChapterSubject(scopeSubject ? String(scopeSubject) : (subjects.length > 0 ? String(subjects[0].id) : ''));
+    const defaultSub = scopeSubject ? String(scopeSubject) : (availableSubjects.length > 0 ? String(availableSubjects[0].id) : '');
+    setChapterSubject(defaultSub);
     setChapterCategory('');
     setChapterClass(scopeClass ? String(scopeClass) : '');
     setChapterName('');
@@ -273,11 +290,12 @@ export default function AdminModulesPage() {
         description: chapterDescription.trim(),
       };
 
+      const courseQuery = courseId && lensMode === 'COURSE' ? `?course=${courseId}` : '';
       if (chapterEditId) {
-        await apiClient.put(`/admin-panel/chapters/${chapterEditId}/`, payload);
+        await apiClient.put(`/admin-panel/chapters/${chapterEditId}/${courseQuery}`, payload);
         setFormSuccess('Chapter updated successfully!');
       } else {
-        await apiClient.post('/admin-panel/chapters/', payload);
+        await apiClient.post(`/admin-panel/chapters/${courseQuery}`, payload);
         setFormSuccess('Chapter created successfully!');
       }
 
@@ -533,6 +551,48 @@ export default function AdminModulesPage() {
         </div>
       </div>
 
+      {/* Course Header & Library Lens Toggle */}
+      {courseId && course && (
+        <CourseHeader
+          course={course}
+          onBack={clear}
+          subtitle={
+            lensMode === 'COURSE'
+              ? 'Course Lens Active: Displaying curriculum modules and subjects belonging to this course.'
+              : 'Whole Library Mode: Browsing entire catalog across all exams and classes.'
+          }
+          action={
+            <div className="flex items-center gap-1.5 bg-slate-950/90 p-1 rounded-lg border border-slate-800">
+              <span className="text-[11px] font-semibold text-slate-400 px-2 uppercase tracking-wider">
+                Lens:
+              </span>
+              <button
+                type="button"
+                onClick={() => setLensMode('COURSE')}
+                className={`px-3 py-1 rounded text-xs font-semibold transition-all ${
+                  lensMode === 'COURSE'
+                    ? 'bg-indigo-600 text-white shadow shadow-indigo-500/20'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                This course only
+              </button>
+              <button
+                type="button"
+                onClick={() => setLensMode('ALL')}
+                className={`px-3 py-1 rounded text-xs font-semibold transition-all ${
+                  lensMode === 'ALL'
+                    ? 'bg-indigo-600 text-white shadow shadow-indigo-500/20'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Whole library
+              </button>
+            </div>
+          }
+        />
+      )}
+
       {/* Cascading Scope Bar */}
       <div className="p-4 bg-slate-900/60 border border-slate-800 rounded-xl space-y-2">
         <div className="flex items-center justify-between">
@@ -649,7 +709,7 @@ export default function AdminModulesPage() {
                   required
                 >
                   <option value="">Select Subject...</option>
-                  {subjects.map((sub) => (
+                  {availableSubjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.subject_label || (sub.class_name ? `${sub.class_name} · ${sub.name}` : sub.name)}
                     </option>
@@ -1349,5 +1409,13 @@ export default function AdminModulesPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AdminModulesPage() {
+  return (
+    <Suspense fallback={<div className="p-16 text-center text-slate-400">Loading modules...</div>}>
+      <AdminModulesContent />
+    </Suspense>
   );
 }

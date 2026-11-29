@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, Suspense } from 'react';
 import {
   Calendar,
   Plus,
@@ -17,6 +17,7 @@ import { asList } from '@/lib/api-utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { useAdminCourse, CourseHeader } from '@/components/admin';
 
 interface CourseOption {
   id: string;
@@ -78,7 +79,8 @@ interface ScheduleEventItem {
   created_at: string;
 }
 
-export default function AdminSchedulePage() {
+function AdminScheduleContent() {
+  const { courseId, course, courses: adminCourses, clear, setCourse } = useAdminCourse();
   const [events, setEvents] = useState<ScheduleEventItem[]>([]);
 
   // Options
@@ -112,11 +114,12 @@ export default function AdminSchedulePage() {
     is_published: true,
   });
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
+      const query = courseId ? `?course=${courseId}` : '';
       const [evRes, optRes] = await Promise.all([
-        apiClient.get<ScheduleEventItem[]>('/admin-panel/schedule/'),
+        apiClient.get<ScheduleEventItem[]>(`/admin-panel/schedule/${query}`),
         apiClient.get<{
           courses: CourseOption[];
           subjects: SubjectOption[];
@@ -124,7 +127,7 @@ export default function AdminSchedulePage() {
           tests: TestOption[];
           dpps: DPPOption[];
           lectures: LectureOption[];
-        }>('/admin-panel/options/'),
+        }>(`/admin-panel/options/${query}`),
       ]);
 
       setEvents(asList<ScheduleEventItem>(evRes));
@@ -141,11 +144,11 @@ export default function AdminSchedulePage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [courseId]);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const toLocalInputDateTime = (d?: string | Date) => {
     const dt = d ? new Date(d) : new Date();
@@ -157,7 +160,7 @@ export default function AdminSchedulePage() {
     setEditingEventId(null);
     const now = new Date();
     setEventFormData({
-      course: courses.length > 0 ? courses[0].id : '',
+      course: courseId || (courses.length > 0 ? courses[0].id : ''),
       event_type: 'OTHER',
       title: '',
       description: '',
@@ -284,6 +287,53 @@ export default function AdminSchedulePage() {
           </button>
         </div>
       )}
+
+      {/* Course Filter Chips & Course Header */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+          <button
+            type="button"
+            onClick={() => clear()}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+              !courseId
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow'
+                : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
+            }`}
+          >
+            All Courses
+          </button>
+          {adminCourses.map((c) => {
+            const isSelected = courseId === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCourse(c)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                  isSelected
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow'
+                    : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                <span>{c.title}</span>
+                {c.exam_name && (
+                  <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-300">
+                    {c.exam_name}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {courseId && course && (
+          <CourseHeader
+            course={course}
+            onBack={clear}
+            subtitle="Showing scheduled events, test dates, and deadlines for this course."
+          />
+        )}
+      </div>
 
       {/* SCHEDULE EVENTS CARD */}
       <Card className="bg-slate-900/50 border-slate-800 overflow-hidden">
@@ -611,5 +661,13 @@ export default function AdminSchedulePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AdminSchedulePage() {
+  return (
+    <Suspense fallback={<div className="p-16 text-center text-slate-400">Loading schedule...</div>}>
+      <AdminScheduleContent />
+    </Suspense>
   );
 }

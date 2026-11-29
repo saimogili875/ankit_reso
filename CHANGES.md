@@ -1,5 +1,53 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 — Step 1.3: Course-First Admin Pages & Scoped Library Lens
+
+### Summary of Major Deliverables
+1. **Course Picker & State Synchronization (`useAdminCourse`)**:
+   - Built reusable `useAdminCourse()` hook in `frontend/components/admin/CoursePicker.tsx` that manages active course selection across admin pages.
+   - Preserves active selection in URL query parameter (`?course=<id>`) and remembers the last selected course in `localStorage` under key `admin:lastCourse`.
+   - Built `<CoursePicker />`: Responsive grid of course cards with live search (filtering by title, exam, classes, or status), cover thumbnail, exam badges, class chips, student count, and draft/published indicators.
+   - Built `<CourseHeader />`: Unified persistent header across all course-scoped workspaces showing active course name, exam badge, status badge, class list, student enrollment count, and an "All courses" back button.
+
+2. **Course Content Workspace (`/admin/course-content`)**:
+   - Integrated `useAdminCourse()`. When no course is selected, renders `<CoursePicker />`.
+   - When a course is selected, loads the workspace exclusively for that course, keeping `?course=` in the URL.
+   - Section-type tabs with live counts: `ALL`, `MODULES`, `PRACTICE`, `SHORT_NOTES`, `TEST_SERIES`, `ADVANCED_TEST_SERIES`.
+   - Section CRUD and Item CRUD automatically associate newly created sections and content items with the selected course.
+
+3. **Curriculum Modules Library Lens (`/admin/modules`)**:
+   - Integrated `useAdminCourse()`. When a course is active, renders `<CourseHeader />` with a persistent lens toggle: `"This course only / Whole library"` (defaults to "This course only").
+   - Course Lens Mode (`COURSE`):
+     - Scopes chapter, lecture, and DPP requests via `?course=<id>`.
+     - Dynamically restricts available subjects in the chapter creation modal to subjects belonging to the course's classes and subjects.
+     - Enforces backend validation preventing chapter creation under an out-of-scope subject.
+   - Whole Library Mode (`ALL`):
+     - Displays full shared catalog across all exams, classes, and subjects.
+
+4. **Schedule Timetable Management (`/admin/schedule`)**:
+   - Added horizontal course filter chips with an "All courses" chip and pills for each course.
+   - Integrated `useAdminCourse()` and deep-linking with `?course=<id>`.
+   - Automatically pre-fills selected course in the Create Event modal.
+   - Required course selection validation preventing orphan schedule events without a course.
+
+5. **Courses Management Deep-Links (`/admin/courses`)**:
+   - Added quick links on each course card deep-linking directly with `?course=<id>`:
+     - `Content` &rarr; `/admin/course-content?course=${course.id}`
+     - `Schedule` &rarr; `/admin/schedule?course=${course.id}`
+     - `Test series` &rarr; `/admin/course-content?course=${course.id}&tab=TEST_SERIES`
+     - `Students` &rarr; opens enrolled students modal for the course
+
+6. **Backend Course Filtering & Safeguards**:
+   - `ChapterViewSet.get_queryset()`: accepts `?course=<id>` and filters by course classes and subjects.
+   - `ChapterViewSet.perform_create()` and `perform_update()`: validates that inside course lens, chapter's subject belongs to the course.
+   - `LectureViewSet.get_queryset()`: accepts `?course=<id>` and filters by course chapters.
+   - `DPPViewSet.get_queryset()`: accepts `?course=<id>` and filters by course chapters.
+   - `ScheduleEventViewSet.get_queryset()`: accepts `?course=<id>` and filters by course.
+   - `AdminScheduleEventSerializer.validate()`: enforces that `course` is strictly required.
+   - Added automated tests in `backend/apps/adminpanel/tests.py` verifying course scoping and validation.
+
+---
+
 ## Phase 1 — Step 1.2: Exam > Class > Subject Hierarchy Refinements & Course Feature/Addon Differential Sync
 
 ### Summary of Major Deliverables

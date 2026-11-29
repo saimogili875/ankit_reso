@@ -1162,6 +1162,12 @@ class AdminScheduleEventSerializer(serializers.ModelSerializer):
             'is_published', 'created_at', 'updated_at'
         ]
 
+    def validate(self, attrs):
+        course = attrs.get('course') or (self.instance and self.instance.course)
+        if not course:
+            raise serializers.ValidationError({"course": "A course is required to create a schedule event."})
+        return attrs
+
     def get_subject_label(self, obj):
         if obj.subject and obj.subject.academic_class:
             return f"{obj.subject.academic_class.name} · {obj.subject.name}"

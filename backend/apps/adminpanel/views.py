@@ -177,6 +177,7 @@ class OptionsView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request):
+        course_id = request.query_params.get('course')
         exam_id = request.query_params.get('exam')
         class_id = request.query_params.get('class') or request.query_params.get('academic_class')
         subject_id = request.query_params.get('subject')
@@ -186,12 +187,23 @@ class OptionsView(APIView):
             exams_qs = exams_qs.filter(id=exam_id)
 
         classes_qs = AcademicClass.objects.select_related('exam').all().order_by('order', 'name')
+        if course_id:
+            classes_qs = classes_qs.filter(courses__id=course_id)
         if exam_id:
             classes_qs = classes_qs.filter(exam_id=exam_id)
         if class_id:
             classes_qs = classes_qs.filter(id=class_id)
 
         subjects_qs = Subject.objects.select_related('academic_class__exam').all().order_by('order', 'name')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                subjects_qs = subjects_qs.filter(
+                    Q(id__in=course.subjects.all()) |
+                    Q(academic_class__in=course.classes.all())
+                ).distinct()
+            else:
+                subjects_qs = subjects_qs.none()
         if exam_id:
             subjects_qs = subjects_qs.filter(academic_class__exam_id=exam_id)
         if class_id:
@@ -200,6 +212,15 @@ class OptionsView(APIView):
             subjects_qs = subjects_qs.filter(id=subject_id)
 
         chapters_qs = Chapter.objects.select_related('subject__academic_class__exam', 'category').all().order_by('subject__name', 'order', 'name')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                chapters_qs = chapters_qs.filter(
+                    Q(subject__in=course.subjects.all()) |
+                    Q(subject__academic_class__in=course.classes.all())
+                ).distinct()
+            else:
+                chapters_qs = chapters_qs.none()
         if exam_id:
             chapters_qs = chapters_qs.filter(subject__academic_class__exam_id=exam_id)
         if class_id:
@@ -826,6 +847,17 @@ class ChapterViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                qs = qs.filter(
+                    Q(subject__in=course.subjects.all()) |
+                    Q(subject__academic_class__in=course.classes.all())
+                ).distinct()
+            else:
+                qs = qs.none()
+
         subject_id = self.request.query_params.get('subject')
         class_id = self.request.query_params.get('academic_class') or self.request.query_params.get('class')
         exam_id = self.request.query_params.get('exam')
@@ -837,6 +869,34 @@ class ChapterViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(subject__academic_class__exam_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        course_id = self.request.query_params.get('course') or self.request.data.get('course')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                subject = serializer.validated_data.get('subject')
+                if subject and not (
+                    course.subjects.filter(id=subject.id).exists() or
+                    (subject.academic_class_id and course.classes.filter(id=subject.academic_class_id).exists())
+                ):
+                    from rest_framework.exceptions import ValidationError
+                    raise ValidationError({"subject": f"Subject '{subject.name}' does not belong to the selected course."})
+        serializer.save()
+
+    def perform_update(self, serializer):
+        course_id = self.request.query_params.get('course') or self.request.data.get('course')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                subject = serializer.validated_data.get('subject') or serializer.instance.subject
+                if subject and not (
+                    course.subjects.filter(id=subject.id).exists() or
+                    (subject.academic_class_id and course.classes.filter(id=subject.academic_class_id).exists())
+                ):
+                    from rest_framework.exceptions import ValidationError
+                    raise ValidationError({"subject": f"Subject '{subject.name}' does not belong to the selected course."})
+        serializer.save()
 
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
@@ -890,6 +950,17 @@ class LectureViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                qs = qs.filter(
+                    Q(chapter__subject__in=course.subjects.all()) |
+                    Q(chapter__subject__academic_class__in=course.classes.all())
+                ).distinct()
+            else:
+                qs = qs.none()
+
         chapter_id = self.request.query_params.get('chapter')
         if chapter_id:
             qs = qs.filter(chapter_id=chapter_id)
@@ -935,6 +1006,17 @@ class DPPViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                qs = qs.filter(
+                    Q(chapter__subject__in=course.subjects.all()) |
+                    Q(chapter__subject__academic_class__in=course.classes.all())
+                ).distinct()
+            else:
+                qs = qs.none()
+
         chapter_id = self.request.query_params.get('chapter')
         if chapter_id:
             qs = qs.filter(chapter_id=chapter_id)
@@ -1181,6 +1263,13 @@ class ScheduleEventViewSet(viewsets.ModelViewSet):
     queryset = ScheduleEvent.objects.select_related('course', 'subject', 'chapter', 'test', 'dpp', 'lecture').all().order_by('-start_time')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'description', 'course__title', 'subject__name']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            qs = qs.filter(course_id=course_id)
+        return qs
 
     def perform_create(self, serializer):
         event = serializer.save()
