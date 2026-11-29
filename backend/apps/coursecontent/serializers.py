@@ -1,5 +1,7 @@
 from rest_framework import serializers
+from django.db.models import Q
 from django.utils import timezone
+import uuid
 from apps.content.models import Video
 from apps.tests.models import Test
 from .models import CourseSection, ContentItem, Asset, resolve_pdf_key
@@ -120,7 +122,18 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
         else:
             # Check if it's an existing Video ID or Cloudflare R2 object key
             try:
-                existing_video = Video.objects.filter(id=cleaned).first()
+                existing_video = None
+                try:
+                    uuid.UUID(cleaned)
+                    existing_video = Video.objects.filter(id=cleaned).first()
+                except (ValueError, TypeError):
+                    pass
+
+                if not existing_video:
+                    existing_video = Video.objects.filter(
+                        Q(r2_object_key=cleaned) | Q(original_key=cleaned)
+                    ).first()
+
                 if existing_video:
                     item.video = existing_video
                     item.save(update_fields=['video'])

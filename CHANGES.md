@@ -1,5 +1,38 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 2 — Course Content Device Video Upload & Shared useVideoUpload Hook
+
+### Problem Solved
+- Course Content item editor (`frontend/app/admin/(panel)/course-content/page.tsx`) previously only offered a text input for manually pasting YouTube URLs or pre-existing R2 Video IDs. Admins could not upload lecture or solution video files directly from their device inside the content item modal.
+- Multipart R2 video upload logic was duplicated/embedded in the standalone videos page (`videos/page.tsx`).
+
+### Implemented Fixes
+1. **Shared `useVideoUpload` Hook (`frontend/hooks/use-video-upload.ts`)**:
+   - Extracted complete multipart Cloudflare R2 upload flow into a reusable, type-safe React hook:
+     - Step 1: `/content/videos/upload/initiate/` allocates the R2 multipart session, generating unique keys and creating the backend `Video` model in `UPLOADED` state.
+     - Step 2: Sequential chunked streaming (10 MB chunks) using presigned PUT URLs via `/content/videos/upload/part-url/` with automatic exponential retry and ETag capture.
+     - Step 3: `/content/videos/upload/complete/` finalizes the R2 multipart upload and enqueues Celery HLS transcoding.
+     - Abort & Error Cleanup: Automatic `/content/videos/upload/abort/` on error or cancellation, with `AbortController` cancellation support.
+     - Provides clean state tracking: `progressPercent`, `uploadedBytes`, `totalBytes`, `currentPart`, `totalParts`, `statusText`, and error reporting.
+2. **Integrated into Item Form (`frontend/app/admin/(panel)/course-content/page.tsx`)**:
+   - Added an **"Upload from device"** button next to the YouTube URL / R2 Video ID input.
+   - Wired to file selector (`video/mp4`, `video/quicktime`, `video/webm`, `video/mkv`).
+   - Displays real-time upload progress with animated gradient bar, percentage, chunk counter (e.g., `Chunk 2 of 5 (10 MB chunks)`), and byte size counter.
+   - Includes a **"Cancel"** button during upload.
+   - If an upload fails or is canceled, all other item fields (`title`, `description`, `pdf_asset`, `is_published`, etc.) are completely preserved without form data loss.
+   - On completion, attaches the new `Video` ID to `editingItem.video_input` and displays a confirmation badge.
+3. **Backend Support (`backend/apps/coursecontent/serializers.py`)**:
+   - Enhanced `_handle_video_input` in `ContentItemAdminSerializer` to resolve videos by UUID `id`, `r2_object_key`, or `original_key`, ensuring seamless linking whether a UUID or R2 key is provided.
+4. **Automated Unit Tests**:
+   - Added `CourseContentItemVideoTestCase` in `backend/apps/coursecontent/tests.py`:
+     - `test_attach_video_via_uuid_string`: Verifies attaching an uploaded video to a course content item via UUID string.
+     - `test_attach_video_via_r2_key_string`: Verifies attaching an uploaded video to a course content item via R2 object key.
+5. **Verification**:
+   - Backend tests: 32 tests passed (`apps.coursecontent` and `apps.content`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
 ## Step 1 — Courses Page Reliability & Backend Query Optimization
 
 ### Problem Solved

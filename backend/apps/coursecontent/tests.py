@@ -806,3 +806,60 @@ class StudentSidePagesAndSecurityTests(TestCase):
         self.assertFalse(res_now_entitled.data[0]['is_locked'])
         self.assertEqual(len(res_now_entitled.data[0]['tests']), 1)
 
+
+class CourseContentItemVideoTestCase(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            username='video_admin',
+            email='video_admin@example.com',
+            password='AdminPassword123!',
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.course = Course.objects.create(
+            title='Video Test Course',
+            slug='video-test-course',
+            price=1999,
+            is_published=True,
+        )
+        self.section = CourseSection.objects.create(
+            course=self.course,
+            section_type=CourseSection.SectionType.MODULES,
+            title='Lectures',
+            order=1,
+            is_published=True,
+        )
+        self.video = Video.objects.create(
+            title='Uploaded Masterclass',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            r2_object_key='originals/test_video.mp4',
+            status=Video.Status.READY,
+            is_published=True,
+        )
+
+    def test_attach_video_via_uuid_string(self):
+        res = self.client.post('/api/course-content/admin/items/', {
+            'section': str(self.section.id),
+            'title': 'Lecture 1',
+            'video_input': str(self.video.id),
+            'order': 10,
+        })
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        item = ContentItem.objects.get(id=res.data['id'])
+        self.assertEqual(item.video_id, self.video.id)
+
+    def test_attach_video_via_r2_key_string(self):
+        res = self.client.post('/api/course-content/admin/items/', {
+            'section': str(self.section.id),
+            'title': 'Lecture 2',
+            'video_input': 'originals/test_video.mp4',
+            'order': 20,
+        })
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        item = ContentItem.objects.get(id=res.data['id'])
+        self.assertEqual(item.video_id, self.video.id)
+
+
