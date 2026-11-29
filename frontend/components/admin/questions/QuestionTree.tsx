@@ -69,14 +69,16 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
     try {
       const name = newItemName.trim();
       const slug = slugify(name);
+      const code = slug.replace(/-/g, '').slice(0, 20);
 
       if (creatingUnder.type === 'EXAM') {
         await apiClient.post('/admin-panel/exams/', { name, slug });
       } else if (creatingUnder.type === 'CLASS') {
-        await apiClient.post('/admin-panel/academic-classes/', {
+        await apiClient.post('/admin-panel/classes/', {
           exam: creatingUnder.parentId,
           name,
           slug,
+          code,
         });
       } else if (creatingUnder.type === 'SUBJECT') {
         await apiClient.post('/admin-panel/subjects/', {
@@ -96,7 +98,26 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
       setNewItemName('');
       await onRefreshTree();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to create item.';
+      let msg = 'Failed to create item.';
+      if (err && typeof err === 'object') {
+        const errorObj = err as Record<string, unknown>;
+        if (typeof errorObj.message === 'string') {
+          msg = errorObj.message;
+        }
+        if (errorObj.data && typeof errorObj.data === 'object') {
+          const fieldErrors = Object.entries(errorObj.data as Record<string, unknown>)
+            .map(([field, errVal]) => {
+              const strVal = Array.isArray(errVal) ? errVal.join(' ') : String(errVal);
+              return `${field}: ${strVal}`;
+            })
+            .join(' | ');
+          if (fieldErrors) {
+            msg = fieldErrors;
+          }
+        }
+      } else if (err instanceof Error) {
+        msg = err.message;
+      }
       setInlineError(msg);
     } finally {
       setIsSubmitting(false);

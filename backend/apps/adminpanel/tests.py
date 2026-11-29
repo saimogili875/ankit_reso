@@ -1060,6 +1060,55 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
             self.assertEqual(res_upload.data['image_url'], 'https://pub-r2.example.com/images/courses/test.webp')
             self.assertTrue(mock_upload.called)
 
+    def test_admin_create_academic_class_auto_generates_code(self):
+        """Creating an academic class with only exam and name succeeds and automatically generates unique code."""
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/classes/'
+
+        # 1. Create with only exam and name
+        res1 = self.client.post(url, {
+            'exam': self.exam.id,
+            'name': 'Class 9 Foundation',
+        })
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED, res1.data)
+        self.assertEqual(res1.data['name'], 'Class 9 Foundation')
+        self.assertEqual(res1.data['code'], 'class9foundation')
+        self.assertEqual(res1.data['slug'], 'class-9-foundation')
+
+        # 2. Create another with same base code name should generate unique code suffix (e.g. -2)
+        res2 = self.client.post(url, {
+            'exam': self.exam.id,
+            'name': 'Class 9 Foundation Advanced',
+            'code': 'class9foundation', # purposely supply existing code to see error
+        })
+        self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already exists', str(res2.data))
+
+        # 3. Create another with identical name should be blocked by case-insensitive name validation
+        res3 = self.client.post(url, {
+            'exam': self.exam.id,
+            'name': '   class 9 foundation   ',
+        })
+        self.assertEqual(res3.status_code, status.HTTP_400_BAD_REQUEST) # Name already exists
+
+        # 4. Another class whose base code clashes gets unique suffix automatically
+        # Pre-occupy code 'class9foundation2' to test increment to 'class9foundation3' or '-2'
+        res4 = self.client.post(url, {
+            'exam': self.exam.id,
+            'name': 'Class 9 Foundation-Alt',
+            'code': 'class9foundationalt',
+        })
+        self.assertEqual(res4.status_code, status.HTTP_201_CREATED, res4.data)
+
+        # Now create one without code whose slugified base matches 'class9foundationalt'
+        res5 = self.client.post(url, {
+            'exam': self.exam.id,
+            'name': 'Class-9-Foundation-Alt',
+        })
+        self.assertEqual(res5.status_code, status.HTTP_201_CREATED, res5.data)
+        self.assertEqual(res5.data['code'], 'class9foundational-2')
+
+
 
 
 

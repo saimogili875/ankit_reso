@@ -653,6 +653,7 @@ class AdminExamSerializer(serializers.ModelSerializer):
 
 class AdminAcademicClassSerializer(serializers.ModelSerializer):
     slug = serializers.SlugField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
     exam_id = serializers.UUIDField(source='exam.id', read_only=True)
     exam_name = serializers.CharField(source='exam.name', read_only=True)
     subjects_count = serializers.SerializerMethodField()
@@ -698,6 +699,22 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
                 qs_code = qs_code.exclude(pk=self.instance.pk)
             if qs_code.exists():
                 raise serializers.ValidationError({"code": f"Class code '{code}' already exists in exam '{exam.name}'."})
+        else:
+            # Generate code when missing (slugified name without hyphens or slug-based, unique within exam)
+            clean_code = slugify(name).replace('-', '') or 'class'
+            candidate_code = clean_code[:20]
+            counter = 2
+            qs_code = AcademicClass.objects.filter(exam=exam, code=candidate_code)
+            if self.instance:
+                qs_code = qs_code.exclude(pk=self.instance.pk)
+            while qs_code.exists():
+                suffix = f"-{counter}"
+                candidate_code = f"{clean_code[:20 - len(suffix)]}{suffix}"
+                counter += 1
+                qs_code = AcademicClass.objects.filter(exam=exam, code=candidate_code)
+                if self.instance:
+                    qs_code = qs_code.exclude(pk=self.instance.pk)
+            data['code'] = candidate_code
 
         if not data.get('slug'):
             base_slug = slugify(name) or 'class'

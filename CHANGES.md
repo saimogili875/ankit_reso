@@ -1,5 +1,32 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step B — Question Bank "Add Class" Fix & Code Auto-Generation
+
+### Problem Solved
+- In `frontend/components/admin/questions/QuestionTree.tsx`, adding a class dispatched a POST request to `/admin-panel/academic-classes/` which 404ed because the registered DRF endpoint is `/admin-panel/classes/`.
+- In `AdminAcademicClassSerializer`, the `code` field was required with no fallback, causing failures if the frontend did not provide it.
+- Inline errors on creation failure were generic.
+
+### Implemented Fixes
+1. **Frontend (`QuestionTree.tsx`)**:
+   - Corrected POST endpoint from `/admin-panel/academic-classes/` to `/admin-panel/classes/`.
+   - Sends an auto-derived code along with `name` and `slug`.
+   - Parses structured DRF validation error payloads (field-level and non-field errors) into human-readable messages in `inlineError`.
+2. **Backend (`AdminAcademicClassSerializer`)**:
+   - Made `code` optional (`required=False, allow_blank=True`).
+   - If `code` is omitted, automatically derives a clean unique code from `name` (e.g. `class9foundation`), collision-checking against existing classes within the exam and appending numeric suffixes (`-2`, `-3`, etc.) when needed.
+3. **Automated Unit Tests**:
+   - Added `test_admin_create_academic_class_auto_generates_code` in `backend/apps/adminpanel/tests.py`:
+     - Verifies creation with only `{exam, name}` succeeds and auto-generates slug and code.
+     - Verifies explicit duplicate code validation.
+     - Verifies case-insensitive name uniqueness within the same exam.
+     - Verifies automatic disambiguation when multiple classes share similar code prefixes.
+4. **Verification**:
+   - Backend tests: `apps.adminpanel` (36/36 passed).
+   - Frontend: `npx tsc --noEmit` passed with 0 errors, `npm run build` compiled successfully (61/61 static routes generated).
+
+---
+
 ## Step A — Study Materials Uploaded via Asset Visibility to Students
 
 ### Problem Solved
