@@ -1,6 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
-from rest_framework import generics, status, permissions
+from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -12,21 +12,19 @@ from .serializers import (
 
 class CourseListView(generics.ListAPIView):
     serializer_class = CourseSerializer
-    permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
-        return Course.objects.filter(is_published=True)
+        return Course.objects.filter(is_published=True).order_by('display_order', 'title')
 
 class CourseDetailView(generics.RetrieveAPIView):
     serializer_class = CourseSerializer
-    permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
         user = self.request.user
         is_admin = user.is_authenticated and (getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser)
         if is_admin:
-            return Course.objects.all()
-        return Course.objects.filter(is_published=True)
+            return Course.objects.all().order_by('display_order', 'title')
+        return Course.objects.filter(is_published=True).order_by('display_order', 'title')
 
     def get_object(self):
         queryset = self.filter_queryset(self.get_queryset())
@@ -42,8 +40,6 @@ class CourseDetailView(generics.RetrieveAPIView):
         return obj
 
 class CourseClassesView(APIView):
-    permission_classes = [permissions.AllowAny]
-
     def get(self, request, pk):
         user = request.user
         is_admin = user.is_authenticated and (getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser)

@@ -406,10 +406,10 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
             is_published=False
         )
 
-        # 1. Anonymous & Student cannot get detail
+        # 1. Anonymous gets 401 & Student gets 404
         self.client.logout()
         res_anon = self.client.get(f'/api/academics/courses/{draft_course.slug}/')
-        self.assertEqual(res_anon.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
 
         self.client.force_authenticate(user=self.student)
         res_stud = self.client.get(f'/api/academics/courses/{draft_course.slug}/')

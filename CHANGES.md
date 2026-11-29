@@ -1,5 +1,28 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## CI Fix — Course Views Authentication & Queryset Ordering
+
+### Problem Solved
+- CI test failure in `apps.accounts.tests.test_auth_loop.test_anonymous_get_protected_returns_401_with_session_header` (`AssertionError: 200 != 401`).
+- Root cause: `AllowAny` was previously placed on `CourseListView`, `CourseDetailView`, and `CourseClassesView` in `backend/apps/academics/views.py`, allowing anonymous requests to `/api/courses/` and `/api/academics/courses/` when the platform requires authentication for those endpoints.
+- Additionally, `CourseListView` triggered an `UnorderedObjectListWarning` due to missing deterministic ordering.
+
+### Implemented Fix
+1. **Reverted `AllowAny` in Academics Views**:
+   - Removed `permission_classes = [permissions.AllowAny]` from `CourseListView`, `CourseDetailView`, and `CourseClassesView` in `backend/apps/academics/views.py`.
+   - Removed unused `permissions` import from DRF.
+   - Preserved draft course filtering (admins see all courses, non-admins see only published courses).
+2. **Added Stable Ordering**:
+   - Added `.order_by('display_order', 'title')` to `CourseListView` and `CourseDetailView` querysets to guarantee deterministic pagination without warnings.
+3. **Updated Academic Tests**:
+   - In `backend/apps/academics/tests/test_academics.py` (`test_draft_course_hidden_from_students`), updated the anonymous detail endpoint assertion to expect `401 Unauthorized` instead of `404 Not Found`. Preserved `404 Not Found` for student and `200 OK` for admin.
+   - Kept `apps.accounts.tests.test_auth_loop.py` completely untouched.
+4. **Verification**:
+   - Full backend test suite (`python manage.py test`): all **216/216 passed** (`Ran 216 tests in 140.961s, OK`).
+   - Frontend: ESLint passed (0 errors), TypeScript typecheck passed (0 errors), Next.js production build succeeded (61/61 static routes generated).
+
+---
+
 ## Step B — Question Bank "Add Class" Fix & Code Auto-Generation
 
 ### Problem Solved
