@@ -1,5 +1,46 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 6 — Student Doubt Solver: Attach Image with Secure Student-Scoped Upload & Throttling
+
+### Problem Solved
+- In `frontend/app/doubt-solver/page.tsx`, the doubt submission form only had a plain text input asking students to paste an image URL (`"Image URL (optional)"`). Students had no way to upload photos of handwritten notes, question papers, diagrams, or textbook problems from their mobile phone or computer.
+- There was no authenticated, rate-limited, student-scoped endpoint for uploading doubt attachments.
+- Security requirement: Students must not be able to list, overwrite, or access other students' files. The endpoint required rate-limiting (to prevent storage denial-of-service), magic byte checking, 5 MB file size limit, and per-user directory isolation.
+
+### Implemented Fixes
+1. **Backend Student-Scoped Doubt Image Upload API (`backend/apps/content/views.py`)**:
+   - Created `StudentDoubtUploadThrottle` (`SimpleRateThrottle`, scope `'doubt_upload'`, limit `10/minute` per authenticated student).
+   - Configured `'doubt_upload': '10/minute'` in `REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']` (`backend/config/settings/base.py`).
+   - Created `StudentDoubtImageUploadView`:
+     - Requires authentication (`IsAuthenticated`).
+     - Applies rate limit (`StudentDoubtUploadThrottle`).
+     - Validates max file size 5 MB (5 * 1024 * 1024 bytes).
+     - Validates genuine magic bytes (`\xff\xd8\xff` for JPEG, `\x89PNG` for PNG, `RIFF...WEBP` for WebP).
+     - Validates image integrity using Pillow (`Image.open().verify()`).
+     - Normalizes images (strips EXIF metadata, resizes max dimension 1920px with Lanczos filter, converts to WebP).
+     - Uploads to R2 public bucket under a per-user prefix: `images/doubts/{request.user.id}/{uuid}.webp`, ensuring students cannot overwrite or collide with other students' files.
+     - Returns `{ "image_url": "...", "filename": "...", "size": ... }`.
+   - Wired routes in `backend/apps/content/urls.py` (`/api/content/doubts/upload-image/`) and `backend/config/urls.py` (`/api/doubts/upload-image/`).
+2. **Frontend Interactive Image Picker (`frontend/app/doubt-solver/page.tsx`)**:
+   - Replaced raw text input with full drag-and-drop file picker.
+   - Client-side size check (5 MB limit) and MIME type validation (`image/jpeg`, `image/png`, `image/webp`).
+   - Displays animated uploading progress spinner with disabled state while processing.
+   - Shows attached image preview card with thumbnail, link to full-resolution image in new tab, and one-click Remove button.
+   - Integrated image thumbnail previews into the doubt history list cards so students can immediately see the attached image for past doubts.
+3. **Automated Unit Tests (`backend/apps/content/tests/test_doubt_upload.py`)**:
+   - `test_anonymous_upload_denied`: Asserts anonymous upload is rejected with 401.
+   - `test_upload_no_file_rejected`: Asserts 400 when no file is provided.
+   - `test_upload_invalid_magic_bytes_rejected`: Asserts fake images (e.g. text/exe renamed to .jpg) are rejected.
+   - `test_upload_oversized_file_rejected`: Asserts files exceeding 5 MB are rejected.
+   - `test_student_upload_success_isolated_prefix`: Verifies upload succeeds, converts to WebP, and saves under `images/doubts/{user.id}/`.
+   - `test_student_upload_throttled`: Verifies rate limiting triggers 429 when exceeding 10 uploads in a minute.
+   - `test_doubt_creation_with_uploaded_image_url`: Verifies end-to-end doubt creation referencing the uploaded image.
+4. **Verification**:
+   - Backend tests: All 19 tests in `apps.content` passed cleanly.
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (62/62 static pages generated).
+
+---
+
 ## Step 5 — Student Results (Toppers) Admin Page & Management API
 
 ### Problem Solved

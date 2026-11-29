@@ -1,4 +1,7 @@
 from django.core.exceptions import ValidationError
+from django.conf import settings
+import io
+import tempfile
 import os
 import re
 import math
@@ -9,6 +12,8 @@ from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.throttling import SimpleRateThrottle
 from django.utils import timezone
 from django.db.models import Q
 from storage.service import storage_service
@@ -417,6 +422,141 @@ class StudentDoubtListView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         serializer.save(student=self.request.user)
+
+
+class StudentDoubtUploadThrottle(SimpleRateThrottle):
+    """
+    Throttles student image uploads to 10 per minute per authenticated user,
+    preventing storage abuse, image flooding, and denial-of-service.
+    """
+    scope = 'doubt_upload'
+    rate = '10/minute'
+
+    def get_rate(self):
+        rates = getattr(settings, 'REST_FRAMEWORK', {}).get('DEFAULT_THROTTLE_RATES', {})
+        return rates.get(self.scope, self.rate)
+
+    def get_cache_key(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return None
+        return self.cache_format % {'scope': self.scope, 'ident': f"user_{request.user.pk}"}
+
+
+class StudentDoubtImageUploadView(APIView):
+    """
+    Student-scoped endpoint to upload an image/diagram for a doubt.
+    - Requires authenticated student user.
+    - Rate limited via StudentDoubtUploadThrottle (10 requests/minute).
+    - Enforces 5 MB max size check.
+    - Validates genuine magic bytes (JPG, PNG, WebP) and Pillow verification.
+    - Converts to WebP quality 85.
+    - Stored under a per-user prefix: 'images/doubts/{user.id}/{uuid}.webp'
+    - Returns {'image_url': permanent_url, 'success': True}
+    - Ensures students cannot overwrite or list other users' files.
+    """
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [StudentDoubtUploadThrottle]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        uploaded_file = request.FILES.get('image') or request.FILES.get('file')
+        if not uploaded_file:
+            return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 1. File size check (5 MB)
+        MAX_SIZE = 5 * 1024 * 1024
+        file_size = getattr(uploaded_file, 'size', None)
+        if file_size is None:
+            try:
+                uploaded_file.seek(0, io.SEEK_END)
+                file_size = uploaded_file.tell()
+                uploaded_file.seek(0)
+            except Exception:
+                file_size = 0
+        if file_size > MAX_SIZE:
+            return Response(
+                {'error': f'Image file size cannot exceed 5 MB ({file_size / (1024*1024):.2f} MB).'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 2. Magic byte check
+        header = uploaded_file.read(16)
+        uploaded_file.seek(0)
+        is_jpeg = header.startswith(b'\xff\xd8\xff')
+        is_png = header.startswith(b'\x89PNG\r\n\x1a\n')
+        is_webp = header.startswith(b'RIFF') and b'WEBP' in header[:16]
+        if not (is_jpeg or is_png or is_webp):
+            return Response(
+                {'error': 'Invalid image format. Allowed formats are JPG, PNG, and WebP with valid magic bytes.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. Pillow verification & format check
+        try:
+            from PIL import Image
+            uploaded_file.seek(0)
+            img = Image.open(uploaded_file)
+            img.verify()
+            uploaded_file.seek(0)
+            img = Image.open(uploaded_file)
+        except Exception as e:
+            logger.warning("Invalid doubt image upload: %s", e)
+            return Response({'error': 'Uploaded file is not a valid or readable image.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        allowed_formats = {'JPEG', 'PNG', 'WEBP'}
+        img_format = (img.format or '').upper()
+        if img_format not in allowed_formats:
+            return Response({'error': f'Unsupported image format: {img_format}. Allowed: JPG, PNG, WebP.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 4. Resize to max 1600px width with Lanczos
+        if img.width > 1600:
+            ratio = 1600.0 / float(img.width)
+            new_height = max(1, int(round(float(img.height) * ratio)))
+            img = img.resize((1600, new_height), Image.Resampling.LANCZOS)
+
+        # 5. Convert to WebP & strip EXIF
+        if img.mode in ('RGBA', 'LA'):
+            converted_img = img
+        elif img.mode != 'RGB':
+            converted_img = img.convert('RGB')
+        else:
+            converted_img = img
+
+        buffer = io.BytesIO()
+        converted_img.save(buffer, format='WEBP', quality=85, method=6)
+        webp_bytes = buffer.getvalue()
+
+        # 6. Per-user prefix storage: images/doubts/{user.id}/{uuid}.webp
+        unique_name = f"{uuid.uuid4().hex}.webp"
+        user_prefix = str(request.user.id)
+        object_key = f"images/doubts/{user_prefix}/{unique_name}"
+
+        with tempfile.NamedTemporaryFile(suffix=".webp", delete=True) as temp_dest:
+            temp_dest.write(webp_bytes)
+            temp_dest.flush()
+
+            uploaded = storage_service.upload_public_file(temp_dest.name, object_key, content_type="image/webp")
+            if not uploaded:
+                if not settings.DEBUG:
+                    logger.error("R2 upload failed for doubt image %s in production", object_key)
+                    return Response({'error': 'File storage (R2) is not configured. Add the R2_* environment variables.'}, status=status.HTTP_400_BAD_REQUEST)
+                # Local dev fallback
+                media_doubts_dir = os.path.join(settings.MEDIA_ROOT, 'doubts', user_prefix)
+                os.makedirs(media_doubts_dir, exist_ok=True)
+                local_path = os.path.join(media_doubts_dir, unique_name)
+                with open(local_path, "wb") as f:
+                    f.write(webp_bytes)
+                image_url = f"{settings.MEDIA_URL.rstrip('/')}/doubts/{user_prefix}/{unique_name}"
+                return Response({'image_url': image_url, 'success': True}, status=status.HTTP_200_OK)
+
+        r2_public_url = getattr(settings, 'R2_PUBLIC_URL', '').rstrip('/')
+        if r2_public_url:
+            image_url = f"{r2_public_url}/{object_key}"
+        else:
+            public_bucket = getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or getattr(settings, 'R2_BUCKET_NAME', 'adepteduverse-storage')
+            image_url = f"https://{public_bucket}.r2.cloudflarestorage.com/{object_key}"
+
+        return Response({'image_url': image_url, 'success': True}, status=status.HTTP_200_OK)
 
 
 class UploadPresignedUrlView(APIView):
