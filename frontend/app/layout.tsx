@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import { ClerkProvider } from '@clerk/nextjs';
 import './globals.css';
 import './landing.css';
+import 'katex/dist/katex.min.css';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { AuthProvider } from '@/hooks/use-auth';
 import { ThemeProvider } from '@/providers/theme-provider';

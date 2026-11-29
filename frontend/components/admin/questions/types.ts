@@ -1,6 +1,8 @@
 export interface QuestionOptionData {
   id?: string;
   option_text: string;
+  image_url?: string;
+  option_image?: string | null;
   is_correct: boolean;
 }
 
@@ -27,7 +29,11 @@ export interface QuestionItem {
   topic?: string;
   topic_name?: string;
   question_text: string;
+  question_image?: string | null;
+  question_image_url?: string;
   solution_text?: string;
+  solution_image?: string | null;
+  solution_image_url?: string;
   solution_video_url?: string;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   question_type: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';

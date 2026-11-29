@@ -1108,6 +1108,75 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res5.status_code, status.HTTP_201_CREATED, res5.data)
         self.assertEqual(res5.data['code'], 'class9foundational-2')
 
+    def test_admin_question_creation_with_image_and_maths(self):
+        """Admin can create a question with LaTeX math notation and associated image URLs."""
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/questions/'
+        payload = {
+            'chapter': str(self.chapter.id),
+            'subject': self.subject.id,
+            'question_text': r'Evaluate $\int_0^{\pi/2} \sin(x) dx$',
+            'question_image_url': 'https://pub-cdn.adepteduverse.com/assets/images/integral_graph.webp',
+            'solution_text': r'$$\left[-\cos(x)\right]_0^{\pi/2} = -0 - (-1) = 1$$',
+            'solution_image_url': 'https://pub-cdn.adepteduverse.com/assets/images/integral_sol.webp',
+            'difficulty': 'MEDIUM',
+            'question_type': 'SINGLE',
+            'options': [
+                {
+                    'option_text': r'$1$',
+                    'image_url': 'https://pub-cdn.adepteduverse.com/assets/images/opt_one.webp',
+                    'is_correct': True,
+                },
+                {
+                    'option_text': r'$0$',
+                    'image_url': '',
+                    'is_correct': False,
+                },
+            ]
+        }
+        res = self.client.post(url, payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        q_id = res.data['id']
+        q = Question.objects.get(id=q_id)
+        self.assertEqual(q.question_text, r'Evaluate $\int_0^{\pi/2} \sin(x) dx$')
+        self.assertEqual(q.question_image_url, 'https://pub-cdn.adepteduverse.com/assets/images/integral_graph.webp')
+        self.assertEqual(q.solution_text, r'$$\left[-\cos(x)\right]_0^{\pi/2} = -0 - (-1) = 1$$')
+        self.assertEqual(q.solution_image_url, 'https://pub-cdn.adepteduverse.com/assets/images/integral_sol.webp')
+        opts = list(q.options.all().order_by('created_at'))
+        self.assertEqual(len(opts), 2)
+        self.assertTrue(opts[0].is_correct)
+        self.assertEqual(opts[0].option_text, r'$1$')
+        self.assertEqual(opts[0].image_url, 'https://pub-cdn.adepteduverse.com/assets/images/opt_one.webp')
+
+    def test_admin_question_upload_image_magic_bytes(self):
+        """Image upload verifies magic bytes (rejects fake files) and uploads valid images."""
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/questions/upload-image/'
+
+        # 1. Reject file with invalid magic bytes (e.g. plain text masquerading as PNG)
+        fake_file = SimpleUploadedFile('fake.png', b'This is not an image at all', content_type='image/png')
+        res_fake = self.client.post(url, {'file': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('magic bytes', res_fake.data['error'])
+
+        # 2. Accept valid PNG with genuine magic bytes
+        from unittest.mock import patch
+        img = Image.new('RGB', (100, 100), color='blue')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('valid_diagram.png', buf.getvalue(), content_type='image/png')
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/questions/valid.webp', 'images/questions/valid.webp')
+            res_valid = self.client.post(url, {'file': valid_file}, format='multipart')
+            self.assertEqual(res_valid.status_code, status.HTTP_200_OK, res_valid.data)
+            self.assertEqual(res_valid.data['image_url'], 'https://pub-r2.example.com/images/questions/valid.webp')
+            self.assertIn('asset_id', res_valid.data)
+
 
 
 

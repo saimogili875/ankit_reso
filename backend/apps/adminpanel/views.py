@@ -788,6 +788,56 @@ class QuestionViewSet(viewsets.ModelViewSet):
     filter_backends = [filters.SearchFilter]
     search_fields = ['question_text', 'chapter__name', 'subject__name']
 
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    def upload_image(self, request):
+        uploaded_file = request.FILES.get('file') or request.FILES.get('image')
+        if not uploaded_file:
+            return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Max 5 MB check
+        MAX_SIZE = 5 * 1024 * 1024
+        if uploaded_file.size > MAX_SIZE:
+            return Response({'error': f'Image exceeds maximum allowed size of 5 MB ({uploaded_file.size / (1024*1024):.2f} MB).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Magic byte check
+        header = uploaded_file.read(16)
+        uploaded_file.seek(0)
+        is_jpeg = header.startswith(b'\xff\xd8\xff')
+        is_png = header.startswith(b'\x89PNG\r\n\x1a\n')
+        is_webp = header.startswith(b'RIFF') and b'WEBP' in header[:16]
+
+        if not (is_jpeg or is_png or is_webp):
+            return Response({'error': 'Invalid image format. Allowed formats are JPG, PNG, and WebP with valid magic bytes.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            image_url, object_key = process_and_upload_course_image(uploaded_file, filename_hint="question")
+
+            import hashlib
+            uploaded_file.seek(0)
+            sha256 = hashlib.sha256(uploaded_file.read()).hexdigest()
+
+            asset, _ = Asset.objects.get_or_create(
+                kind=Asset.Kind.IMAGE,
+                sha256=sha256,
+                defaults={
+                    'r2_key': object_key,
+                    'original_filename': getattr(uploaded_file, 'name', 'image.webp'),
+                    'size_bytes': uploaded_file.size,
+                    'content_type': 'image/webp',
+                    'uploaded_by': request.user if request.user.is_authenticated else None,
+                }
+            )
+
+            return Response({
+                'asset_id': str(asset.id),
+                'image_url': image_url,
+                'public_url': image_url,
+                'r2_key': object_key,
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception("Question image upload failed: %s", e)
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     def apply_filters(self, qs, exclude_fields=None):
         exclude_fields = exclude_fields or set()
         params = self.request.query_params
@@ -1938,9 +1988,9 @@ class AssetUploadInitView(APIView):
         elif kind == 'IMAGE':
             if content_type not in ['image/jpeg', 'image/png', 'image/webp', 'image/jpg']:
                 return Response({'error': 'Image assets must be JPEG, PNG, or WebP'}, status=status.HTTP_400_BAD_REQUEST)
-            max_size = getattr(settings, 'ASSET_MAX_IMAGE_MB', 10) * 1024 * 1024
+            max_size = 5 * 1024 * 1024  # Max 5 MB
             if size_bytes > max_size:
-                return Response({'error': f'Image exceeds maximum allowed size of {getattr(settings, "ASSET_MAX_IMAGE_MB", 10)} MB'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'Image exceeds maximum allowed size of 5 MB'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Deduplication check
         existing = Asset.objects.filter(kind=kind, sha256=sha256).first()
@@ -1951,14 +2001,20 @@ class AssetUploadInitView(APIView):
                 'asset': AdminAssetSerializer(existing).data
             }, status=status.HTTP_200_OK)
 
-        clean_name = slugify(filename.rsplit('.', 1)[0]) or 'file'
+        clean_name = slugify(filename.rsplit('.', 1)[0]) or ('pdf_file' if kind == 'PDF' else 'image_file')
         ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ('pdf' if kind == 'PDF' else 'jpg')
+        if ext not in ['jpg', 'jpeg', 'png', 'webp', 'pdf']:
+            ext = 'jpg' if kind == 'IMAGE' else 'pdf'
         key = f"assets/{kind.lower()}/{uuid.uuid4().hex}_{clean_name}.{ext}"
+
+        public_bucket = getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or storage_service.provider.public_bucket_name or storage_service.provider.bucket_name
+        target_bucket = public_bucket if kind == 'IMAGE' else storage_service.provider.bucket_name
 
         upload_url = storage_service.provider.generate_presigned_url(
             key,
             expiration=900,
-            client_method='put_object'
+            client_method='put_object',
+            bucket=target_bucket
         )
         if not upload_url:
             if settings.DEBUG or not (storage_service.provider.access_key_id and storage_service.provider.secret_access_key):

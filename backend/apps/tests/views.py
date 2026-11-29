@@ -154,6 +154,7 @@ class TestStartView(APIView):
                     {
                         'id': str(opt.id),
                         'text': opt.option_text,
+                        'image_url': opt.effective_image_url,
                     }
                     for opt in q.options.all()
                 ]
@@ -164,6 +165,7 @@ class TestStartView(APIView):
                     'section_id': str(tq.section_id) if tq.section_id else (sections_data[0]['id'] if sections_data else None),
                     'order': tq.order,
                     'question_text': q.question_text,
+                    'question_image_url': q.effective_question_image_url,
                     'question_type': q.question_type,
                     'difficulty': q.difficulty,
                     'positive_marks': float(tq.positive_marks),
@@ -568,6 +570,7 @@ class TestQuestionsReviewView(APIView):
                 {
                     'id': str(opt.id),
                     'option_text': opt.option_text,
+                    'image_url': opt.effective_image_url,
                     'is_correct': opt.is_correct,
                 }
                 for opt in q.options.all()
@@ -583,6 +586,7 @@ class TestQuestionsReviewView(APIView):
                 'order': log.test_question.order if log.test_question else 0,
                 'section_id': str(log.test_question.section_id) if log.test_question and log.test_question.section_id else None,
                 'question_text': q.question_text,
+                'question_image_url': q.effective_question_image_url,
                 'question_type': q.question_type,
                 'difficulty': q.difficulty,
                 'subject_name': q.subject.name if q.subject else '',
@@ -601,6 +605,7 @@ class TestQuestionsReviewView(APIView):
                 'is_bookmarked': log.is_bookmarked,
                 'is_revised': log.is_revised,
                 'solution_text': q.solution_text,
+                'solution_image_url': q.effective_solution_image_url,
                 'options': options,
             })
 

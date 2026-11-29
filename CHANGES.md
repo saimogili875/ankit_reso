@@ -1,5 +1,48 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 3 — Question Images and KaTeX Math Rendering
+
+### Problem Solved
+- Questions, options, and solutions previously only supported plain text strings without inline/block mathematical notation or image attachments.
+- Math equations like `$x^2 - 4 = 0$` or `$$\implies x = \pm 2$$` were rendered as raw ASCII strings rather than properly formatted mathematical typesetting.
+- Neither admin previews nor student exam/result screens supported rich math rendering or attached diagrams/curves.
+
+### Implemented Fixes
+1. **KaTeX Integration & Safe MathText Component (`frontend/components/ui/math-text.tsx`)**:
+   - Installed `katex` and `@types/katex` in `frontend/`.
+   - Imported `katex/dist/katex.min.css` in root `app/layout.tsx`.
+   - Created safe `MathText` component that parses `$$...$$` (display math) and `$...$` (inline math) via `katex.renderToString({ displayMode, throwOnError: false })`.
+   - Renders non-math text as pure React text nodes (preventing raw HTML/XSS injection).
+   - Renders associated images within responsive bounds (`max-h-72 max-w-full object-contain rounded-lg border border-border/50`).
+2. **Backend Models & Storage (`backend/apps/questions/models.py`)**:
+   - Added `question_image`, `question_image_url`, `solution_image`, `solution_image_url` to `Question`.
+   - Added `option_image`, `image_url` to `QuestionOption`.
+   - Added model properties `effective_question_image_url`, `effective_solution_image_url`, and `effective_image_url` resolving to R2 public CDN URLs.
+   - Generated and ran migration `0005_question_question_image_question_question_image_url_and_more.py`.
+3. **Backend Image Upload Endpoint & Magic-Byte Validation (`backend/apps/adminpanel/views.py`)**:
+   - Added `@action(detail=False, methods=['post'], url_path='upload-image')` to `QuestionViewSet`.
+   - Validates file size (max 5 MB) and magic bytes (JPEG `\xff\xd8\xff`, PNG `\x89PNG`, WebP `RIFF...WEBP`).
+   - Converts uploaded image to optimized WebP format via Pillow and uploads to Cloudflare R2 public bucket.
+4. **Serializers & Student Views (`backend/apps/questions/`, `apps/adminpanel/`, `apps/tests/`)**:
+   - Updated `AdminQuestionSerializer` and `AdminQuestionOptionSerializer` in `apps/adminpanel/serializers.py` to accept and serialize images and Asset FKs.
+   - Updated `QuestionSerializer` and `QuestionOptionSerializer` in `apps/questions/serializers.py`.
+   - Updated `CBTQuestionSerializer`, `CBTQuestionOptionSerializer`, and `QuestionReviewSerializer` in `apps/tests/serializers.py` to expose `question_image_url`, `solution_image_url`, and option `image_url`.
+   - Updated `TestStartView` and `TestQuestionsReviewView` in `apps/tests/views.py`.
+5. **Frontend Admin & Student Interfaces**:
+   - Added image attachment pickers to Problem Statement, Options A-D, and Solution in `frontend/components/admin/questions/QuestionFormModal.tsx`.
+   - Added live KaTeX Math & Image Preview tab in `QuestionFormModal.tsx`.
+   - Rendered question text, options, and solutions with `MathText` in `QuestionList.tsx`.
+   - Rendered student test questions and options with `MathText` in `frontend/app/tests/[id]/attempt/page.tsx`.
+   - Rendered student test questions, options, and verified solutions with `MathText` in `frontend/app/tests/[id]/result/page.tsx`.
+6. **Automated Unit Tests**:
+   - Added `test_admin_question_creation_with_image_and_maths` and `test_admin_question_upload_image_magic_bytes` in `backend/apps/adminpanel/tests.py`.
+   - Added `test_student_attempt_and_result_screen_shows_maths_and_solution_image` in `backend/apps/tests/tests/test_cbt_submit_c4.py`.
+7. **Verification**:
+   - Backend tests: 3 unit tests passed (`apps.adminpanel` and `apps.tests`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
 ## Step 2 — Course Content Device Video Upload & Shared useVideoUpload Hook
 
 ### Problem Solved

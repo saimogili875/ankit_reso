@@ -53,10 +53,14 @@ def extract_youtube_id(value: str) -> str:
 
 class AdminQuestionOptionSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(required=False)
+    image_url = serializers.CharField(required=False, allow_blank=True, default='')
+    option_image = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = QuestionOption
-        fields = ['id', 'option_text', 'is_correct']
+        fields = ['id', 'option_text', 'image_url', 'option_image', 'is_correct']
 
 
 class AdminPYQSerializer(serializers.ModelSerializer):
@@ -70,6 +74,15 @@ class AdminPYQSerializer(serializers.ModelSerializer):
 class AdminQuestionSerializer(serializers.ModelSerializer):
     options = AdminQuestionOptionSerializer(many=True, required=False)
     pyq_meta = AdminPYQSerializer(read_only=True)
+
+    question_image = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    question_image_url = serializers.CharField(required=False, allow_blank=True, default='')
+    solution_image = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    solution_image_url = serializers.CharField(required=False, allow_blank=True, default='')
 
     # Optional PYQ write fields
     pyq_exam = serializers.PrimaryKeyRelatedField(
@@ -95,7 +108,8 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'topic', 'topic_name', 'subject', 'subject_id', 'subject_name', 'subject_label',
             'class_id', 'class_name', 'exam_id', 'exam_name',
-            'chapter', 'chapter_name', 'question_text', 'solution_text',
+            'chapter', 'chapter_name', 'question_text', 'question_image', 'question_image_url',
+            'solution_text', 'solution_image', 'solution_image_url',
             'solution_video_url', 'difficulty', 'question_type',
             'numerical_lower_bound', 'numerical_upper_bound',
             'options', 'pyq_meta', 'pyq_exam', 'pyq_year', 'pyq_shift_or_paper',
@@ -192,9 +206,13 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
 
         # Create nested options
         for opt in options_data:
+            opt_image = opt.get('option_image')
+            opt_image_obj = opt_image if isinstance(opt_image, Asset) else (Asset.objects.filter(id=opt_image).first() if opt_image else None)
             QuestionOption.objects.create(
                 question=question,
                 option_text=opt.get('option_text', '').strip(),
+                image_url=opt.get('image_url', '').strip(),
+                option_image=opt_image_obj,
                 is_correct=bool(opt.get('is_correct', False))
             )
 
@@ -226,9 +244,13 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
         if options_data is not None:
             instance.options.all().delete()
             for opt in options_data:
+                opt_image = opt.get('option_image')
+                opt_image_obj = opt_image if isinstance(opt_image, Asset) else (Asset.objects.filter(id=opt_image).first() if opt_image else None)
                 QuestionOption.objects.create(
                     question=instance,
                     option_text=opt.get('option_text', '').strip(),
+                    image_url=opt.get('image_url', '').strip(),
+                    option_image=opt_image_obj,
                     is_correct=bool(opt.get('is_correct', False))
                 )
 
@@ -401,15 +423,20 @@ class AdminLectureSerializer(serializers.ModelSerializer):
 class AdminAssetSerializer(serializers.ModelSerializer):
     uploaded_by_email = serializers.CharField(source='uploaded_by.email', read_only=True, default='')
     used_in = serializers.SerializerMethodField()
+    public_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Asset
         fields = [
             'id', 'kind', 'r2_key', 'original_filename', 'size_bytes',
             'content_type', 'sha256', 'uploaded_by', 'uploaded_by_email',
-            'used_in', 'created_at', 'updated_at'
+            'used_in', 'public_url', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_public_url(self, obj):
+        from storage.service import storage_service
+        return storage_service.get_public_url(obj.r2_key)
 
     def get_used_in(self, obj):
         res = []

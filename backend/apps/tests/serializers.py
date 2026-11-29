@@ -61,9 +61,11 @@ class TestListSerializer(serializers.ModelSerializer):
 
 
 class CBTQuestionOptionSerializer(serializers.ModelSerializer):
+    image_url = serializers.CharField(source='effective_image_url', read_only=True)
+
     class Meta:
         model = QuestionOption
-        fields = ['id', 'option_text']
+        fields = ['id', 'option_text', 'image_url']
 
 
 class CBTQuestionSerializer(serializers.ModelSerializer):
@@ -74,6 +76,7 @@ class CBTQuestionSerializer(serializers.ModelSerializer):
     positive_marks = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)
     negative_marks = serializers.DecimalField(max_digits=5, decimal_places=2, read_only=True)
     question_text = serializers.CharField(source='question.question_text', read_only=True)
+    question_image_url = serializers.CharField(source='question.effective_question_image_url', read_only=True)
     question_type = serializers.CharField(source='question.question_type', read_only=True)
     difficulty = serializers.CharField(source='question.difficulty', read_only=True)
 
@@ -82,15 +85,17 @@ class CBTQuestionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'order', 'section_id', 'section_name', 'subject_name',
             'positive_marks', 'negative_marks', 'question_id',
-            'question_text', 'question_type', 'difficulty', 'options'
+            'question_text', 'question_image_url', 'question_type', 'difficulty', 'options'
         ]
 
 
 class QuestionReviewSerializer(serializers.ModelSerializer):
     question_text = serializers.CharField(source='question.question_text', read_only=True)
+    question_image_url = serializers.CharField(source='question.effective_question_image_url', read_only=True)
     question_type = serializers.CharField(source='question.question_type', read_only=True)
     difficulty = serializers.CharField(source='question.difficulty', read_only=True)
     solution_text = serializers.CharField(source='question.solution_text', read_only=True)
+    solution_image_url = serializers.CharField(source='question.effective_solution_image_url', read_only=True)
     subject_name = serializers.CharField(source='question.subject.name', read_only=True)
     chapter_name = serializers.CharField(source='question.chapter.name', read_only=True)
     options = serializers.SerializerMethodField()
@@ -99,11 +104,11 @@ class QuestionReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = QuestionAttemptLog
         fields = [
-            'id', 'question_id', 'question_text', 'question_type', 'difficulty',
+            'id', 'question_id', 'question_text', 'question_image_url', 'question_type', 'difficulty',
             'subject_name', 'chapter_name', 'selected_answer', 'is_correct',
             'status', 'time_spent_seconds', 'visit_count', 'answer_change_count',
             'marks_awarded', 'student_reason_tag', 'is_bookmarked', 'is_revised',
-            'options', 'correct_answer', 'solution_text'
+            'options', 'correct_answer', 'solution_text', 'solution_image_url'
         ]
 
     def get_options(self, obj):
@@ -111,6 +116,7 @@ class QuestionReviewSerializer(serializers.ModelSerializer):
             {
                 'id': str(opt.id),
                 'option_text': opt.option_text,
+                'image_url': opt.effective_image_url,
                 'is_correct': opt.is_correct,
             }
             for opt in obj.question.options.all()

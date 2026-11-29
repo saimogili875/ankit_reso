@@ -14,12 +14,14 @@ import {
 import { apiClient } from '@/lib/api-client';
 import { LoadingState } from '@/components/ui/loading-state';
 import { ErrorState } from '@/components/ui/error-state';
+import { MathText } from '@/components/ui/math-text';
 
 type PaletteState = 'NOT_VISITED' | 'NOT_ANSWERED' | 'ANSWERED' | 'MARKED_REVIEW' | 'ANSWERED_AND_MARKED';
 
 interface TestOption {
   id: string;
   text: string;
+  image_url?: string;
 }
 
 interface CBTQuestion {
@@ -28,6 +30,7 @@ interface CBTQuestion {
   section_id: string;
   order: number;
   question_text: string;
+  question_image_url?: string;
   question_type: string;
   difficulty: string;
   positive_marks: number;
@@ -479,9 +482,9 @@ export default function CBTAttemptPage() {
               </div>
             </div>
 
-            {/* Question Text */}
-            <div className="text-sm sm:text-base text-slate-100 font-medium leading-relaxed whitespace-pre-wrap bg-slate-900/50 p-4 sm:p-6 rounded-2xl border border-slate-800">
-              {currentQuestion.question_text}
+            {/* Question Text with KaTeX Math & Image */}
+            <div className="text-sm sm:text-base text-slate-100 font-medium leading-relaxed bg-slate-900/50 p-4 sm:p-6 rounded-2xl border border-slate-800">
+              <MathText content={currentQuestion.question_text} imageUrl={currentQuestion.question_image_url} />
             </div>
 
             {/* Options List */}
@@ -509,7 +512,9 @@ export default function CBTAttemptPage() {
                     >
                       {letter}
                     </div>
-                    <span className="text-sm font-medium leading-relaxed">{opt.text}</span>
+                    <div className="flex-1 min-w-0 text-sm font-medium leading-relaxed">
+                      <MathText content={opt.text} imageUrl={opt.image_url} />
+                    </div>
                   </div>
                 );
               })}
