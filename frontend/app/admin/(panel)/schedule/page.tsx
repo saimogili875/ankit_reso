@@ -203,7 +203,7 @@ export default function AdminSchedulePage() {
         event_type: eventFormData.event_type,
         title: eventFormData.title.trim(),
         description: eventFormData.description.trim(),
-        subject: eventFormData.subject ? Number(eventFormData.subject) : null,
+        subject: eventFormData.subject || null,
         chapter: eventFormData.chapter || null,
         start_time: new Date(eventFormData.start_time).toISOString(),
         end_time: eventFormData.end_time ? new Date(eventFormData.end_time).toISOString() : null,

@@ -145,7 +145,7 @@ export default function AdminMaterialsPage() {
         title: formData.title.trim(),
         description: formData.description.trim(),
         material_type: formData.material_type,
-        subject: Number(formData.subject),
+        subject: formData.subject,
         chapter: formData.chapter || null,
         r2_object_key: formData.r2_object_key.trim(),
         file_size_bytes: Number(formData.file_size_bytes) || 0,
