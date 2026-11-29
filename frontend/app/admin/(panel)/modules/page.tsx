@@ -240,8 +240,8 @@ export default function AdminModulesPage() {
 
     try {
       const payload: Record<string, unknown> = {
-        category: Number(chapterCategory),
-        academic_class: chapterClass ? Number(chapterClass) : null,
+        category: chapterCategory,
+        academic_class: chapterClass || null,
         name: chapterName.trim(),
         order: Number(chapterOrder),
         description: chapterDescription.trim(),

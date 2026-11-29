@@ -332,7 +332,7 @@ export default function AdminQuestionsPage() {
         solution_video_url: formSolutionVideoUrl.trim() || null,
       };
 
-      if (formSubject) payload.subject = Number(formSubject);
+      if (formSubject) payload.subject = formSubject;
       if (formChapter) payload.chapter = formChapter;
 
       if (formQuestionType === 'NUMERICAL') {

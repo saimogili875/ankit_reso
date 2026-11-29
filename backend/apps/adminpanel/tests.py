@@ -1,6 +1,12 @@
 from django.urls import reverse
+from unittest.mock import patch
+import io
+from PIL import Image
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.conf import settings
 from rest_framework import status
 from rest_framework.test import APITestCase
+from apps.core.exceptions import R2StorageNotConfiguredError
 from apps.accounts.models import User
 from apps.academics.models import (
     Exam, Subject, Category, Chapter, Lecture, AcademicClass,
@@ -623,6 +629,161 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         res_cls = self.client.delete(f'/api/admin-panel/classes/{ac_class.id}/')
         self.assertEqual(res_cls.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(AcademicClass.objects.filter(id=ac_class.id).exists())
+
+
+class AdminCourseCreationAndImageUploadTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username='course_admin',
+            email='course_admin@example.com',
+            password='AdminPassword123!',
+            role=User.Role.ADMIN,
+            is_staff=True
+        )
+        self.student = User.objects.create_user(
+            username='course_student',
+            email='course_student@example.com',
+            password='StudentPassword123!',
+            role=User.Role.STUDENT
+        )
+        self.academic_class = AcademicClass.objects.create(name='Class 11', slug='class-11', code='11')
+        self.subject = Subject.objects.create(name='Physics', slug='physics')
+
+    def _create_sample_image(self, format='PNG'):
+        file_obj = io.BytesIO()
+        img = Image.new('RGB', (100, 100), color=(73, 109, 137))
+        img.save(file_obj, format=format)
+        file_obj.seek(0)
+        return file_obj
+
+    def test_course_creation_with_uuid_classes_and_subjects(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Successful course creation with valid UUIDs
+        payload = {
+            'title': 'JEE 2026 Ultimate Booster',
+            'classes': [str(self.academic_class.id)],
+            'subjects': [str(self.subject.id)],
+            'price': 4999,
+            'original_price': 9999,
+            'exam_type': 'BOTH',
+            'thumbnail_url': '/images/hero/slide-1.jpg'
+        }
+        res = self.client.post('/api/admin-panel/courses/', payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        created_course = Course.objects.get(id=res.data['id'])
+        self.assertEqual(list(created_course.classes.all()), [self.academic_class])
+        self.assertEqual(list(created_course.subjects.all()), [self.subject])
+
+        # 2. Invalid UUID returns 400 with a readable field message
+        bad_payload = {
+            'title': 'Course with Invalid UUIDs',
+            'classes': ['not-a-valid-uuid'],
+            'subjects': [str(self.subject.id)],
+        }
+        res_bad = self.client.post('/api/admin-panel/courses/', bad_payload, format='json')
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('classes', res_bad.data)
+        classes_err = str(res_bad.data['classes'])
+        self.assertTrue('Classes: please select valid classes' in classes_err or 'not a valid UUID' in classes_err or 'object does not exist' in classes_err)
+
+    def test_course_image_upload_standalone_endpoint(self):
+        url = '/api/admin-panel/courses/upload-image/'
+
+        # 1. Anonymous -> 401
+        res_anon = self.client.post(url, {})
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # 2. Student -> 403
+        self.client.force_authenticate(user=self.student)
+        res_stud = self.client.post(url, {})
+        self.assertEqual(res_stud.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Admin with no file -> 400
+        self.client.force_authenticate(user=self.admin)
+        res_nofile = self.client.post(url, {})
+        self.assertEqual(res_nofile.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('No image file provided', res_nofile.data.get('error', ''))
+
+        # 4. Valid PNG image upload -> 200 with image_url (mock R2)
+        sample_img = self._create_sample_image('PNG')
+        uploaded = SimpleUploadedFile('test.png', sample_img.read(), content_type='image/png')
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.test/images/courses/test.webp', 'images/courses/test.webp')
+            res_success = self.client.post(url, {'image': uploaded}, format='multipart')
+            self.assertEqual(res_success.status_code, status.HTTP_200_OK)
+            self.assertTrue(res_success.data.get('success'))
+            self.assertEqual(res_success.data.get('image_url'), 'https://pub-r2.test/images/courses/test.webp')
+
+        # 5. Non-image file (e.g. text/pdf) -> 400
+        bad_file = SimpleUploadedFile('sample.pdf', b'%PDF-1.4 sample content', content_type='application/pdf')
+        res_bad = self.client.post(url, {'image': bad_file}, format='multipart')
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 6. File > 5 MB -> 400
+        large_content = b'A' * (5 * 1024 * 1024 + 1024)
+        large_uploaded = SimpleUploadedFile('large.jpg', large_content, content_type='image/jpeg')
+        res_large = self.client.post(url, {'image': large_uploaded}, format='multipart')
+        self.assertEqual(res_large.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('5 MB', res_large.data.get('error', ''))
+
+        # 7. R2 not configured -> 503
+        sample_img = self._create_sample_image('PNG')
+        uploaded_r2_err = SimpleUploadedFile('test2.png', sample_img.read(), content_type='image/png')
+        with patch('apps.adminpanel.views.process_and_upload_course_image', side_effect=R2StorageNotConfiguredError("Missing R2")):
+            res_r2_err = self.client.post(url, {'image': uploaded_r2_err}, format='multipart')
+            self.assertEqual(res_r2_err.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+            self.assertIn('File storage (R2) is not configured', res_r2_err.data.get('error', ''))
+
+    def test_course_thumbnail_url_validation_and_sync(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Insecure URLs rejected
+        insecure_urls = [
+            'javascript:alert(1)',
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA',
+            'http://insecure.example.com/banner.jpg',
+            'ftp://files.example.com/image.png'
+        ]
+        for bad_url in insecure_urls:
+            payload = {'title': f'Bad URL Course {bad_url[:10]}', 'thumbnail_url': bad_url}
+            res = self.client.post('/api/admin-panel/courses/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn('thumbnail_url', res.data)
+
+        # 2. Accepted URLs
+        r2_base = getattr(settings, 'R2_PUBLIC_URL', 'https://pub-r2.test').rstrip('/')
+        good_urls = [
+            '/images/hero/slide-1.jpg',
+            'https://images.unsplash.com/photo-sample.jpg',
+            f"{r2_base}/images/courses/sample.webp"
+        ]
+        for idx, good_url in enumerate(good_urls):
+            payload = {'title': f'Good URL Course {idx}', 'thumbnail_url': good_url}
+            res = self.client.post('/api/admin-panel/courses/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            # Image should stay in sync with thumbnail_url
+            c = Course.objects.get(id=res.data['id'])
+            self.assertEqual(c.thumbnail_url, good_url)
+            self.assertEqual(c.image, good_url)
+
+    def test_course_detail_upload_image_action_still_works(self):
+        self.client.force_authenticate(user=self.admin)
+        course = Course.objects.create(title='Existing Course for Upload', price=1000)
+
+        sample_img = self._create_sample_image('PNG')
+        uploaded = SimpleUploadedFile('cover.png', sample_img.read(), content_type='image/png')
+
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.test/images/courses/detail.webp', 'images/courses/detail.webp')
+            res = self.client.post(f'/api/admin-panel/courses/{course.id}/upload-image/', {'image': uploaded}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data.get('image_url'), 'https://pub-r2.test/images/courses/detail.webp')
+
+            course.refresh_from_db()
+            self.assertEqual(course.image, 'https://pub-r2.test/images/courses/detail.webp')
+            self.assertEqual(course.thumbnail_url, 'https://pub-r2.test/images/courses/detail.webp')
+
 
 
 
