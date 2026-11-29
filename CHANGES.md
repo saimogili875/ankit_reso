@@ -1,5 +1,39 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 1 — Courses Page Reliability & Backend Query Optimization
+
+### Problem Solved
+1. **Generic Failure Handling**: On `frontend/app/courses/page.tsx`, every fetch failure was masked behind `"Failed to load courses from database"`, without real HTTP status mapping, retry capability, or error reporting. On error, existing courses were wiped from the screen.
+2. **Silent Truncation**: `CourseListView` paginated to `PAGE_SIZE = 20`, while `asList()` only extracted the first 20 results, discarding subsequent pages.
+3. **Auth Race Condition & Skeletons**: Courses fetch began before Clerk/Django auth resolution was complete, and loading only displayed a simple spinner rather than responsive course card skeletons.
+4. **N+1 Database Queries**: `CourseSerializer` executed individual queries for `addons`, `course_features`, and `is_enrolled` (checking `Enrollment.objects.filter(...)` per course).
+5. **Uptime Monitoring**: Lacked a standard `/api/health/` probe checking database connectivity returning 200/503.
+
+### Implemented Fixes
+1. **Frontend (`app/courses/page.tsx` & `lib/api-utils.ts`)**:
+   - Added `fetchAllPages<T>()` in `frontend/lib/api-utils.ts` to follow `next` pagination links automatically, requesting `page_size=100` and ensuring no course is truncated.
+   - Enhanced `courses/page.tsx` with specific error mapping (401: "Please sign in again...", 403: "No permission...", 429: "Too many requests...", 5xx: "Server problem...", network/timeout: "Cannot reach the server...").
+   - Added a **Retry** button in error feedback and preserved previously loaded courses on screen if a refresh fails.
+   - Logged endpoint and status to `console.error` and captured errors via `@sentry/nextjs`.
+   - Integrated `useAuth()` to await auth readiness before fetching; added responsive 4-card animated skeleton loading placeholders.
+2. **Backend (`apps/academics` & `apps/core`)**:
+   - In `CourseListView` (`apps/academics/views.py`), added `select_related('exam', 'category', 'academic_class')` and `prefetch_related` with `Prefetch` for `classes`, `subjects__academic_class`, published `course_features`, category features, and published `addons`.
+   - In `CourseListView.get_serializer_context()`, prefetched the authenticated student's active enrolled course IDs once into `enrolled_course_ids` set.
+   - In `CourseSerializer` (`apps/academics/serializers.py`), resolved `is_enrolled`, `addons`, and `features_list` from prefetched caches, completely eliminating per-course queries.
+   - Configured `CoursePagination` supporting `page_size_query_param = 'page_size'` up to `max_page_size = 100`.
+   - Added `GET /api/health/` in `apps/core/views.py` (`health_check`) pinging the primary database with `SELECT 1` (returns `{"status": "ok"}` on success, `503` if DB fails).
+3. **Automated Unit Tests**:
+   - Added `test_course_list_view_query_count_and_pagination` in `apps/academics/tests/test_academics.py`:
+     - Creates 25 courses with features and addons; verifies retrieval with `assertNumQueries(7)` (constant query count).
+     - Verifies default page size of 20 and second page reachability via `next`.
+     - Verifies `is_enrolled` accuracy across all courses without extra queries.
+   - Added `test_health_check_endpoint` in `apps/core/tests/test_connections.py` verifying `/api/health/` DB ping and `{"status": "ok"}` response.
+4. **Verification**:
+   - Backend tests: all passed cleanly (`apps.academics.tests.test_academics` and `apps.core.tests.test_connections`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), Next.js `npm run build` completed successfully (61/61 static routes generated).
+
+---
+
 ## CI Fix — Course Views Authentication & Queryset Ordering
 
 ### Problem Solved

@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import * as Sentry from '@sentry/nextjs';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,13 +14,14 @@ import {
   Lock,
   ArrowRight,
   BookOpen,
-  Loader2,
   AlertCircle,
   CreditCard,
   Check,
+  RefreshCw,
 } from 'lucide-react';
-import { apiClient } from '@/lib/api-client';
-import { asList } from '@/lib/api-utils';
+import { ApiError } from '@/lib/api-client';
+import { fetchAllPages } from '@/lib/api-utils';
+import { useAuth } from '@/hooks/use-auth';
 import { EnrollmentModal } from '@/components/home/enrollment-modal';
 import { BookCatalogSection } from '@/components/books/BookCatalogSection';
 
@@ -47,6 +49,7 @@ interface CourseData {
 type FilterChip = 'all' | 'books' | 'enrolled' | 'free' | 'paid';
 
 export default function CoursesCatalogPage() {
+  const { isLoading: isAuthLoading } = useAuth();
   const [courses, setCourses] = useState<CourseData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -58,18 +61,62 @@ export default function CoursesCatalogPage() {
   const fetchCourses = async () => {
     setIsLoading(true);
     try {
-      const data = await apiClient.get<CourseData[]>('/courses/');
-      setCourses(asList<CourseData>(data));
-    } catch {
-      setFeedback({ type: 'error', message: 'Failed to load courses from database.' });
+      // Query page_size=100 and follow pagination until complete
+      const data = await fetchAllPages<CourseData>('/courses/?page_size=100');
+      setCourses(data);
+      setFeedback(null);
+    } catch (err: unknown) {
+      let friendlyMessage = 'Failed to load courses from database.';
+      let statusCode = 0;
+
+      if (err instanceof ApiError) {
+        statusCode = err.status;
+        if (err.status === 401) {
+          friendlyMessage = 'Please sign in again to view your courses.';
+        } else if (err.status === 403) {
+          friendlyMessage = 'You do not have permission to access course programs.';
+        } else if (err.status === 429) {
+          friendlyMessage = 'Too many requests. Please try again in a minute.';
+        } else if (err.status >= 500) {
+          friendlyMessage = 'Server problem encountered. Our team has been notified.';
+        }
+      } else if (err instanceof Error) {
+        const lower = err.message.toLowerCase();
+        if (lower.includes('network') || lower.includes('timeout') || lower.includes('failed to fetch')) {
+          friendlyMessage = 'Cannot reach the server. Please check your internet connection.';
+        }
+      }
+
+      console.error('[Courses] GET /api/courses/ error:', {
+        status: statusCode,
+        endpoint: '/api/courses/',
+        error: err,
+      });
+
+      try {
+        Sentry.captureException(err, {
+          tags: {
+            endpoint: '/api/courses/',
+            status: statusCode,
+          },
+        });
+      } catch {
+        // Safe fallback if Sentry client is not initialized
+      }
+
+      setFeedback({ type: 'error', message: friendlyMessage });
+      // Note: we keep previous courses state visible on failure!
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchCourses();
-  }, []);
+    // Wait until auth is ready before fetching courses
+    if (!isAuthLoading) {
+      fetchCourses();
+    }
+  }, [isAuthLoading]);
 
   const filteredCourses = useMemo(() => {
     return courses.filter((c) => {
@@ -137,12 +184,28 @@ export default function CoursesCatalogPage() {
           }`}
         >
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4" />
-            {feedback.message}
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-xs uppercase opacity-70 hover:opacity-100 min-h-[44px] px-2 flex items-center">
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2">
+            {feedback.type === 'error' && (
+              <button
+                type="button"
+                onClick={fetchCourses}
+                disabled={isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
+            )}
+            <button
+              onClick={() => setFeedback(null)}
+              className="text-xs uppercase opacity-70 hover:opacity-100 min-h-[32px] px-2 flex items-center"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -164,9 +227,20 @@ export default function CoursesCatalogPage() {
           )}
 
           {isLoading ? (
-            <div className="p-16 flex flex-col items-center justify-center text-slate-400 gap-3">
-              <Loader2 className="w-8 h-8 animate-spin text-[#2B2FB8]" />
-              <p className="text-sm">Loading course programs...</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 pt-4">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-pulse"
+                >
+                  <div className="aspect-video w-full bg-slate-200 dark:bg-slate-800" />
+                  <div className="p-5 sm:p-6 space-y-3">
+                    <div className="h-6 w-3/4 bg-slate-200 dark:bg-slate-800 rounded-lg" />
+                    <div className="h-4 w-1/2 bg-slate-200 dark:bg-slate-800 rounded-lg" />
+                    <div className="h-10 w-full bg-slate-200 dark:bg-slate-800 rounded-xl mt-4" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : filteredCourses.length === 0 ? (
             <Card className="p-10 text-center bg-white dark:bg-slate-900 border-[#E3E7EE] dark:border-slate-800 space-y-3">

@@ -67,15 +67,38 @@ class CourseSerializer(serializers.ModelSerializer):
         ]
 
     def get_features_list(self, obj):
-        feats = obj.course_features.all().order_by('order')
-        if not feats.exists() and obj.category:
-            feats = obj.category.features.all().order_by('order')
+        # Use prefetched course_features if available to avoid N+1 query
+        if hasattr(obj, '_prefetched_features'):
+            feats = obj._prefetched_features
+        elif hasattr(obj, '_prefetched_objects_cache') and 'course_features' in obj._prefetched_objects_cache:
+            feats = sorted(obj.course_features.all(), key=lambda f: f.order)
+        else:
+            feats = obj.course_features.all().order_by('order')
+
+        if not feats and obj.category:
+            if hasattr(obj.category, '_prefetched_objects_cache') and 'features' in obj.category._prefetched_objects_cache:
+                feats = sorted(obj.category.features.all(), key=lambda f: f.order)
+            else:
+                feats = obj.category.features.all().order_by('order')
         return CourseFeaturePublicSerializer(feats, many=True).data
 
     def get_addons(self, obj):
+        # Use prefetched addons if available to avoid N+1 query
+        if hasattr(obj, '_prefetched_objects_cache') and 'addons' in obj._prefetched_objects_cache:
+            addons = [a for a in obj.addons.all() if a.is_published]
+            addons.sort(key=lambda a: (a.order, a.price))
+            return CourseAddonPublicSerializer(addons, many=True).data
         return CourseAddonPublicSerializer(obj.addons.filter(is_published=True).order_by('order', 'price'), many=True).data
 
     def get_is_enrolled(self, obj):
+        # 1. Annotated boolean or pre-calculated set from serializer context
+        if hasattr(obj, 'user_is_enrolled'):
+            return bool(obj.user_is_enrolled)
+
+        enrolled_course_ids = self.context.get('enrolled_course_ids')
+        if enrolled_course_ids is not None:
+            return obj.id in enrolled_course_ids
+
         request = self.context.get('request')
         if not request or not request.user or not request.user.is_authenticated:
             return False

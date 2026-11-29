@@ -1,20 +1,64 @@
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
+from django.db.models import Prefetch
 from rest_framework import generics, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Exam, AcademicClass, Subject, Course, Category, Chapter, Topic, Lecture, Enrollment
+from .models import (
+    Exam, AcademicClass, Subject, Course, CourseFeature, CourseAddon,
+    Category, Chapter, Topic, Lecture, Enrollment
+)
 from .serializers import (
     AcademicClassSerializer, SubjectSerializer, CourseSerializer,
     ChapterSerializer, LectureSerializer, EnrollmentSerializer
 )
 
+
+class CoursePagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
 class CourseListView(generics.ListAPIView):
     serializer_class = CourseSerializer
+    pagination_class = CoursePagination
 
     def get_queryset(self):
-        return Course.objects.filter(is_published=True).order_by('display_order', 'title')
+        qs = Course.objects.filter(is_published=True).select_related(
+            'exam', 'category', 'academic_class'
+        ).prefetch_related(
+            'classes',
+            'subjects__academic_class',
+            Prefetch(
+                'course_features',
+                queryset=CourseFeature.objects.all().order_by('order')
+            ),
+            Prefetch(
+                'category__features',
+                queryset=CourseFeature.objects.all().order_by('order')
+            ),
+            Prefetch(
+                'addons',
+                queryset=CourseAddon.objects.filter(is_published=True).order_by('order', 'price')
+            )
+        ).order_by('display_order', 'title')
+
+        return qs
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        user = self.request.user
+        if user and user.is_authenticated:
+            # Prefetch active enrolled course IDs once for all serialized courses
+            context['enrolled_course_ids'] = set(
+                Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
+            )
+        else:
+            context['enrolled_course_ids'] = set()
+        return context
 
 class CourseDetailView(generics.RetrieveAPIView):
     serializer_class = CourseSerializer

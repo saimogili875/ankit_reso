@@ -14,6 +14,26 @@ logger = logging.getLogger(__name__)
 
 @csrf_exempt
 @require_http_methods(["GET", "HEAD"])
+def health_check(request):
+    """
+    Uptime and DB health check.
+    Pings the primary database with 'SELECT 1'.
+    Returns:
+      - 200 {"status": "ok"} when database responds
+      - 503 {"status": "unhealthy", "error": str(e)} when database check fails
+    """
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        return JsonResponse({'status': 'ok'}, status=200)
+    except Exception as e:
+        logger.error(f"Health check DB ping failed: {e}")
+        return JsonResponse({'status': 'unhealthy', 'error': 'Database unavailable'}, status=503)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "HEAD"])
 def healthz(request):
     """
     Lightweight health probe that returns {"status": "ok"} immediately without

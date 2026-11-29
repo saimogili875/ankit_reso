@@ -463,6 +463,59 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
         self.assertEqual(subj_data['class_name'], self.class_jee_11.name)
         self.assertEqual(subj_data['exam_name'], self.exam_jee.name)
 
+    def test_course_list_view_query_count_and_pagination(self):
+        """CourseListView returns paginated/unpaginated results with small constant query count and max_page_size=100."""
+        from apps.academics.models import CourseFeature, CourseAddon
+
+        # Create 25 published courses with features and addons
+        courses = []
+        for i in range(25):
+            c = Course.objects.create(
+                title=f'Performance Course {i:02d}',
+                slug=f'perf-course-{i:02d}',
+                exam=self.exam_jee,
+                price=i * 100,
+                is_published=True,
+                display_order=i,
+            )
+            CourseFeature.objects.create(course=c, text=f'Feature for course {i}', order=1)
+            CourseAddon.objects.create(course=c, title=f'Addon for course {i}', addon_type='MENTORSHIP', price=500, order=1, is_published=True)
+            courses.append(c)
+
+        # Enroll student in 5 courses
+        for c in courses[:5]:
+            Enrollment.objects.create(user=self.student, course=c, status='ACTIVE')
+
+        self.client.force_authenticate(user=self.student)
+
+        # 1. Query count check for 25 courses with ?page_size=100
+        # Exactly 7 queries: count, courses (with joins), classes, subjects, features, addons, user enrollments
+        with self.assertNumQueries(7):
+            res = self.client.get('/api/courses/?page_size=100')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            results = res.data['results'] if isinstance(res.data, dict) and 'results' in res.data else res.data
+            self.assertGreaterEqual(len(results), 25)
+
+        # 2. Check all courses reachable via pagination
+        res_default = self.client.get('/api/courses/')
+        self.assertEqual(res_default.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_default.data['results']), 20)
+        self.assertIsNotNone(res_default.data['next'])
+
+        res_p2 = self.client.get(res_default.data['next'])
+        self.assertEqual(res_p2.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res_p2.data['results']), 5)
+
+        # 3. Check is_enrolled accuracy without per-course queries
+        res_all = self.client.get('/api/courses/?page_size=100')
+        all_results = res_all.data['results']
+        enrolled_ids = {str(c.id) for c in courses[:5]}
+        for item in all_results:
+            if item['id'] in enrolled_ids:
+                self.assertTrue(item['is_enrolled'])
+            elif item['slug'].startswith('perf-course-'):
+                self.assertFalse(item['is_enrolled'])
+
 
 
 
