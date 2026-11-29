@@ -32,6 +32,10 @@ from .views import (
     LandingBannerViewSet,
     LandingBannerSettingsView,
     StorageStatusView,
+    AssetUploadInitView,
+    AssetUploadCompleteView,
+    AssetUploadAbortView,
+    AssetViewSet,
 )
 from apps.academics.pricing_views import (
     CourseCategoryAdminViewSet,
@@ -73,8 +77,12 @@ router.register('schedule', ScheduleEventViewSet, basename='admin-schedule-event
 router.register('notifications', NotificationViewSet, basename='admin-notifications')
 router.register('settings', SettingsViewSet, basename='admin-settings')
 router.register('admins', AdminUserViewSet, basename='admin-users')
+router.register('assets', AssetViewSet, basename='admin-assets')
 
 urlpatterns = [
+    path('assets/init/', AssetUploadInitView.as_view(), name='admin-assets-init'),
+    path('assets/complete/', AssetUploadCompleteView.as_view(), name='admin-assets-complete'),
+    path('assets/abort/', AssetUploadAbortView.as_view(), name='admin-assets-abort'),
     path('storage-status/', StorageStatusView.as_view(), name='admin-storage-status'),
     path('landing-banner-settings/', LandingBannerSettingsView.as_view(), name='admin-landing-banner-settings'),
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),

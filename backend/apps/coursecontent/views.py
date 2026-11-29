@@ -3,12 +3,13 @@ from rest_framework import viewsets, generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
-from django.db import models
+from django.db import models, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from apps.accounts.permissions import IsAdminRole
 from apps.academics.models import Course, Enrollment
-from .models import CourseSection, ContentItem
+from apps.tests.models import Test, TestSection, TestQuestion, TestSeries
+from .models import CourseSection, ContentItem, Asset, resolve_pdf_key
 from .serializers import (
     CourseSectionAdminSerializer,
     ContentItemAdminSerializer,
@@ -170,7 +171,7 @@ class SecureItemPagesMetaView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        target_pdf = item.solution_pdf if is_solution else item.pdf
+        target_pdf = resolve_pdf_key(item, solution=is_solution)
         if not target_pdf:
             return Response({'error': 'No document available for this item.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -237,7 +238,7 @@ class SecurePageImageView(APIView):
         student_name = (user.get_full_name() or user.username) if user and user.is_authenticated else 'Visitor'
         student_id = (user.email or user.phone or 'Student ID') if user and user.is_authenticated else 'Guest Preview'
 
-        target_pdf = item.solution_pdf if is_solution else item.pdf
+        target_pdf = resolve_pdf_key(item, solution=is_solution)
 
         # Render watermarked JPEG
         jpeg_data = render_pdf_page_to_jpeg(
@@ -252,3 +253,329 @@ class SecurePageImageView(APIView):
         response['Cache-Control'] = 'private, no-store, max-age=300'
         response['X-Content-Type-Options'] = 'nosniff'
         return response
+
+
+def clone_test_for_course(original_test: Test, target_course: Course) -> Test:
+    """Clones a Test along with its sections and question entries for target_course without attempts."""
+    new_test = Test.objects.create(
+        title=f"{original_test.title} (Copy)",
+        description=original_test.description,
+        test_type=original_test.test_type,
+        duration_minutes=original_test.duration_minutes,
+        total_marks=original_test.total_marks,
+        cutoff_score=original_test.cutoff_score,
+        publish_results_immediately=original_test.publish_results_immediately,
+        is_published=False,
+        exam=target_course.exam or original_test.exam,
+        course=target_course,
+    )
+    for sec in original_test.sections.all():
+        new_sec = TestSection.objects.create(
+            test=new_test,
+            name=sec.name,
+            order=sec.order,
+            instructions=sec.instructions,
+            subject=sec.subject
+        )
+        for tq in sec.test_questions.all():
+            TestQuestion.objects.create(
+                test=new_test,
+                section=new_sec,
+                question=tq.question,
+                order=tq.order,
+                positive_marks=getattr(tq, 'positive_marks', 4),
+                negative_marks=getattr(tq, 'negative_marks', 1),
+            )
+    return new_test
+
+
+class AdminSharePreviewView(APIView):
+    """
+    GET /api/course-content/admin/share-preview/?course=<id>
+    Returns all sections, content items, and test series in the source course
+    to populate the share selection tree.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        course_id = request.query_params.get('course')
+        if not course_id:
+            return Response({'error': 'course query parameter is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        course = Course.objects.filter(models.Q(id=course_id) | models.Q(slug=course_id)).first()
+        if not course:
+            return Response({'error': 'Course not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        sections = CourseSection.objects.filter(course=course).prefetch_related(
+            'items__video',
+            'items__exam',
+            'items__pdf_asset',
+            'items__solution_pdf_asset',
+            'items__subject',
+            'items__chapter'
+        ).order_by('order', 'created_at')
+
+        sections_data = []
+        for sec in sections:
+            items_data = []
+            for it in sec.items.all().order_by('order', 'created_at'):
+                items_data.append({
+                    'id': str(it.id),
+                    'title': it.title,
+                    'order': it.order,
+                    'is_published': it.is_published,
+                    'is_free_preview': it.is_free_preview,
+                    'has_pdf': bool(resolve_pdf_key(it)),
+                    'has_solution': bool(resolve_pdf_key(it, solution=True)),
+                    'has_video': bool(it.video_id),
+                    'video_title': it.video.title if it.video else None,
+                    'has_exam': bool(it.exam_id),
+                    'exam_title': it.exam.title if it.exam else None,
+                    'source_item_id': str(it.source_item_id) if it.source_item_id else None,
+                    'subject_name': it.subject.name if it.subject else None,
+                    'chapter_name': it.chapter.name if it.chapter else None,
+                })
+            sections_data.append({
+                'id': str(sec.id),
+                'title': sec.title,
+                'section_type': sec.section_type,
+                'order': sec.order,
+                'items_count': len(items_data),
+                'items': items_data,
+            })
+
+        test_series = TestSeries.objects.filter(course=course).prefetch_related('tests').order_by('order', 'created_at')
+        series_data = []
+        for ts in test_series:
+            tests_data = []
+            for t in ts.tests.all():
+                tests_data.append({
+                    'id': str(t.id),
+                    'title': t.title,
+                    'test_type': t.test_type,
+                    'duration_minutes': t.duration_minutes,
+                    'total_marks': t.total_marks,
+                })
+            series_data.append({
+                'id': str(ts.id),
+                'title': ts.title,
+                'price': str(ts.price),
+                'tests_count': len(tests_data),
+                'tests': tests_data,
+            })
+
+        return Response({
+            'course': {
+                'id': str(course.id),
+                'title': course.title,
+            },
+            'sections': sections_data,
+            'test_series': series_data,
+        }, status=status.HTTP_200_OK)
+
+
+class AdminShareView(APIView):
+    """
+    POST /api/course-content/admin/share/
+    Shares or clones content items and test series from a source course to one or more target courses.
+    Modes:
+    - 'link': Reuses references to existing Video, Asset, and Test objects.
+    - 'copy': Reuses Video, duplicates Asset records referencing the same R2 key, deep-clones Tests.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        source_course_id = request.data.get('source_course')
+        target_course_ids = request.data.get('target_courses', [])
+        mode = str(request.data.get('mode', 'link')).strip().lower()
+        section_ids = request.data.get('section_ids', [])
+        item_ids = request.data.get('item_ids', [])
+        series_ids = request.data.get('series_ids', [])
+        test_ids = request.data.get('test_ids', [])
+
+        if not source_course_id:
+            return Response({'error': 'source_course is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not target_course_ids or not isinstance(target_course_ids, list):
+            return Response({'error': 'target_courses must be a non-empty list of course IDs.'}, status=status.HTTP_400_BAD_REQUEST)
+        if mode not in ['link', 'copy']:
+            return Response({'error': "mode must be either 'link' or 'copy'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        source_course = Course.objects.filter(models.Q(id=source_course_id) | models.Q(slug=source_course_id)).first()
+        if not source_course:
+            return Response({'error': 'Source course not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        target_courses = Course.objects.filter(id__in=target_course_ids).exclude(id=source_course.id)
+        if not target_courses.exists():
+            return Response({'error': 'No valid target courses found (target cannot be source).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Collect source items
+        selected_items = list(ContentItem.objects.filter(
+            section__course=source_course,
+            id__in=item_ids
+        ).select_related('section', 'video', 'exam', 'pdf_asset', 'solution_pdf_asset', 'subject', 'chapter'))
+
+        if section_ids:
+            sec_items = ContentItem.objects.filter(
+                section__course=source_course,
+                section_id__in=section_ids
+            ).select_related('section', 'video', 'exam', 'pdf_asset', 'solution_pdf_asset', 'subject', 'chapter')
+            seen_item_ids = {it.id for it in selected_items}
+            for it in sec_items:
+                if it.id not in seen_item_ids:
+                    selected_items.append(it)
+                    seen_item_ids.add(it.id)
+
+        # Collect source series
+        selected_series = list(TestSeries.objects.filter(
+            course=source_course,
+            id__in=series_ids
+        ).prefetch_related('tests__sections__test_questions'))
+
+        if not selected_items and not selected_series and not test_ids:
+            return Response({'error': 'Please select at least one item, section, or test series to share.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        total_created = 0
+        total_skipped = 0
+        per_course_summary = []
+
+        for target in target_courses:
+            with transaction.atomic():
+                course_created = 0
+                course_skipped = 0
+
+                # 1. Share/clone Content Items
+                for s_item in selected_items:
+                    already_shared = ContentItem.objects.filter(
+                        section__course=target,
+                        source_item=s_item
+                    ).exists()
+                    if already_shared:
+                        course_skipped += 1
+                        continue
+
+                    target_sec, _ = CourseSection.objects.get_or_create(
+                        course=target,
+                        section_type=s_item.section.section_type,
+                        title=s_item.section.title,
+                        defaults={
+                            'order': s_item.section.order,
+                            'is_published': s_item.section.is_published,
+                        }
+                    )
+
+                    if mode == 'link':
+                        ContentItem.objects.create(
+                            section=target_sec,
+                            title=s_item.title,
+                            description=s_item.description,
+                            order=s_item.order,
+                            is_published=s_item.is_published,
+                            is_free_preview=s_item.is_free_preview,
+                            viewer_mode=s_item.viewer_mode,
+                            subject=s_item.subject,
+                            chapter=s_item.chapter,
+                            year=s_item.year,
+                            group_label=s_item.group_label,
+                            pdf=s_item.pdf,
+                            solution_pdf=s_item.solution_pdf,
+                            pdf_asset=s_item.pdf_asset,
+                            solution_pdf_asset=s_item.solution_pdf_asset,
+                            video=s_item.video,
+                            exam=s_item.exam,
+                            is_exam=s_item.is_exam,
+                            release_at=s_item.release_at,
+                            solution_release_at=s_item.solution_release_at,
+                            source_item=s_item,
+                        )
+                        course_created += 1
+                    else:  # mode == 'copy'
+                        pdf_asset_copy = None
+                        if s_item.pdf_asset:
+                            pdf_asset_copy = Asset.objects.create(
+                                kind=s_item.pdf_asset.kind,
+                                r2_key=s_item.pdf_asset.r2_key,
+                                original_filename=s_item.pdf_asset.original_filename,
+                                size_bytes=s_item.pdf_asset.size_bytes,
+                                content_type=s_item.pdf_asset.content_type,
+                                sha256=s_item.pdf_asset.sha256,
+                                uploaded_by=request.user,
+                            )
+
+                        sol_asset_copy = None
+                        if s_item.solution_pdf_asset:
+                            sol_asset_copy = Asset.objects.create(
+                                kind=s_item.solution_pdf_asset.kind,
+                                r2_key=s_item.solution_pdf_asset.r2_key,
+                                original_filename=s_item.solution_pdf_asset.original_filename,
+                                size_bytes=s_item.solution_pdf_asset.size_bytes,
+                                content_type=s_item.solution_pdf_asset.content_type,
+                                sha256=s_item.solution_pdf_asset.sha256,
+                                uploaded_by=request.user,
+                            )
+
+                        cloned_exam = None
+                        if s_item.exam:
+                            cloned_exam = clone_test_for_course(s_item.exam, target)
+
+                        ContentItem.objects.create(
+                            section=target_sec,
+                            title=s_item.title,
+                            description=s_item.description,
+                            order=s_item.order,
+                            is_published=s_item.is_published,
+                            is_free_preview=s_item.is_free_preview,
+                            viewer_mode=s_item.viewer_mode,
+                            subject=s_item.subject,
+                            chapter=s_item.chapter,
+                            year=s_item.year,
+                            group_label=s_item.group_label,
+                            pdf=s_item.pdf,
+                            solution_pdf=s_item.solution_pdf,
+                            pdf_asset=pdf_asset_copy or s_item.pdf_asset,
+                            solution_pdf_asset=sol_asset_copy or s_item.solution_pdf_asset,
+                            video=s_item.video,
+                            exam=cloned_exam or s_item.exam,
+                            is_exam=s_item.is_exam,
+                            release_at=s_item.release_at,
+                            solution_release_at=s_item.solution_release_at,
+                            source_item=s_item,
+                        )
+                        course_created += 1
+
+                # 2. Share/clone Test Series
+                for s_series in selected_series:
+                    target_series, _ = TestSeries.objects.get_or_create(
+                        course=target,
+                        title=s_series.title,
+                        defaults={
+                            'description': s_series.description,
+                            'price': s_series.price,
+                            'order': s_series.order,
+                        }
+                    )
+                    for t in s_series.tests.all():
+                        if mode == 'copy':
+                            cloned_test = clone_test_for_course(t, target)
+                            cloned_test.test_series = target_series
+                            cloned_test.save(update_fields=['test_series'])
+                        else:
+                            if not t.test_series_id:
+                                t.test_series = target_series
+                                t.save(update_fields=['test_series'])
+
+                total_created += course_created
+                total_skipped += course_skipped
+                per_course_summary.append({
+                    'course_id': str(target.id),
+                    'course_title': target.title,
+                    'created': course_created,
+                    'skipped': course_skipped,
+                })
+
+        return Response({
+            'message': f"Successfully shared content across {len(target_courses)} course(s).",
+            'mode': mode,
+            'total_created': total_created,
+            'total_skipped': total_skipped,
+            'courses': per_course_summary,
+        }, status=status.HTTP_200_OK)

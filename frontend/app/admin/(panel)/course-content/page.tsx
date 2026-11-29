@@ -12,6 +12,10 @@ import {
   useAdminCourse,
   CoursePicker,
   CourseHeader,
+  FileUploader,
+  AssetDetails,
+  ShareModal,
+  AcademicPicker,
 } from '@/components/admin';
 import {
   Plus,
@@ -28,6 +32,7 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  Share2,
 } from 'lucide-react';
 
 interface TestOption {
@@ -53,6 +58,11 @@ interface ContentItem {
   group_label: string;
   pdf: string;
   solution_pdf: string;
+  pdf_asset?: string | null;
+  solution_pdf_asset?: string | null;
+  pdf_asset_details?: AssetDetails | null;
+  solution_pdf_asset_details?: AssetDetails | null;
+  source_item?: string | null;
   video?: string | null;
   video_title?: string;
   video_source_type?: string;
@@ -104,6 +114,9 @@ function CourseContentAdminContent() {
   // Item Modal
   const [isItemModalOpen, setIsItemModalOpen] = useState<boolean>(false);
   const [editingItem, setEditingItem] = useState<Partial<ContentItem> & { video_input?: string } | null>(null);
+
+  // Share Modal
+  const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
 
   // Expanded section state
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
@@ -248,6 +261,12 @@ function CourseContentAdminContent() {
       year: null,
       pdf: '',
       solution_pdf: '',
+      pdf_asset: null,
+      solution_pdf_asset: null,
+      pdf_asset_details: null,
+      solution_pdf_asset_details: null,
+      subject: null,
+      chapter: null,
       video_input: '',
       exam: null,
       is_exam: isTestType,
@@ -260,6 +279,12 @@ function CourseContentAdminContent() {
   const handleOpenEditItem = (item: ContentItem) => {
     setEditingItem({
       ...item,
+      pdf_asset: item.pdf_asset || null,
+      solution_pdf_asset: item.solution_pdf_asset || null,
+      pdf_asset_details: item.pdf_asset_details || null,
+      solution_pdf_asset_details: item.solution_pdf_asset_details || null,
+      subject: item.subject || null,
+      chapter: item.chapter || null,
       video_input: item.youtube_video_id
         ? `https://www.youtube.com/watch?v=${item.youtube_video_id}`
         : item.video || '',
@@ -285,6 +310,10 @@ function CourseContentAdminContent() {
         year: editingItem.year ? Number(editingItem.year) : null,
         pdf: editingItem.pdf || '',
         solution_pdf: editingItem.solution_pdf || '',
+        pdf_asset: editingItem.pdf_asset || null,
+        solution_pdf_asset: editingItem.solution_pdf_asset || null,
+        subject: editingItem.subject || null,
+        chapter: editingItem.chapter || null,
         video_input: editingItem.video_input || '',
         exam: editingItem.exam || null,
         is_exam: !!editingItem.is_exam,
@@ -380,6 +409,15 @@ function CourseContentAdminContent() {
             subtitle="Managing curriculum sections, practice modules, and test series for this course."
             action={
               <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={() => setIsShareModalOpen(true)}
+                  variant="outline"
+                  size="sm"
+                  className="border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
+                >
+                  <Share2 className="w-4 h-4 mr-1.5" />
+                  Share Content
+                </Button>
                 <Link href="/admin/tests?create=true">
                   <Button variant="outline" size="sm" className="border-purple-500/30 text-purple-300 hover:bg-purple-950/30">
                     <Plus className="w-4 h-4 mr-1.5" />
@@ -850,36 +888,106 @@ function CourseContentAdminContent() {
                 </p>
               </div>
 
-              {/* View-Only PDF & Solution PDF */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-amber-400" />
-                    View-Only PDF (R2 Key)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. materials/maths/ch1-theory.pdf"
-                    value={editingItem.pdf || ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, pdf: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                    Solution PDF (R2 Key)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. materials/maths/ch1-solutions.pdf"
-                    value={editingItem.solution_pdf || ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, solution_pdf: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
+              {/* Academic Syllabus Mapping (Subject & Chapter) */}
+              <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-lg space-y-2">
+                <label className="block text-xs font-semibold text-slate-200">
+                  Academic Syllabus Mapping (Optional)
+                </label>
+                <AcademicPicker
+                  subjectId={editingItem.subject ? Number(editingItem.subject) : undefined}
+                  chapterId={editingItem.chapter ? String(editingItem.chapter) : undefined}
+                  onChange={(val) => {
+                    setEditingItem({
+                      ...editingItem,
+                      subject: val.subjectId ?? null,
+                      chapter: val.chapterId ? Number(val.chapterId) : null,
+                    });
+                  }}
+                  size="sm"
+                />
               </div>
+
+              {/* View-Only PDF & Solution PDF Uploaders */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FileUploader
+                  kind="PDF"
+                  label="View-Only PDF Document"
+                  currentAsset={editingItem.pdf_asset_details || null}
+                  legacyKey={editingItem.pdf || undefined}
+                  onSuccess={(asset) => {
+                    setEditingItem({
+                      ...editingItem,
+                      pdf_asset: asset.id,
+                      pdf_asset_details: asset,
+                      pdf: asset.r2_key,
+                    });
+                  }}
+                  onClear={() => {
+                    setEditingItem({
+                      ...editingItem,
+                      pdf_asset: null,
+                      pdf_asset_details: null,
+                      pdf: '',
+                    });
+                  }}
+                />
+
+                <FileUploader
+                  kind="PDF"
+                  label="Solution PDF Document"
+                  currentAsset={editingItem.solution_pdf_asset_details || null}
+                  legacyKey={editingItem.solution_pdf || undefined}
+                  onSuccess={(asset) => {
+                    setEditingItem({
+                      ...editingItem,
+                      solution_pdf_asset: asset.id,
+                      solution_pdf_asset_details: asset,
+                      solution_pdf: asset.r2_key,
+                    });
+                  }}
+                  onClear={() => {
+                    setEditingItem({
+                      ...editingItem,
+                      solution_pdf_asset: null,
+                      solution_pdf_asset_details: null,
+                      solution_pdf: '',
+                    });
+                  }}
+                />
+              </div>
+
+              {/* Advanced Collapsible Accordion: Direct Legacy R2 Keys */}
+              <details className="text-xs text-slate-400 group">
+                <summary className="cursor-pointer hover:text-slate-300 font-medium flex items-center gap-1 select-none py-1">
+                  <span>Advanced: Paste Direct R2 Storage Keys (Legacy)</span>
+                </summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Direct PDF R2 Key
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. materials/maths/ch1-theory.pdf"
+                      value={editingItem.pdf || ''}
+                      onChange={(e) => setEditingItem({ ...editingItem, pdf: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Direct Solution PDF R2 Key
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. materials/maths/ch1-solutions.pdf"
+                      value={editingItem.solution_pdf || ''}
+                      onChange={(e) => setEditingItem({ ...editingItem, solution_pdf: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 font-mono"
+                    />
+                  </div>
+                </div>
+              </details>
 
               {/* CBT Online Exam Link */}
               <div className="p-3 bg-purple-950/20 border border-purple-500/20 rounded-lg space-y-2">
@@ -1010,6 +1118,19 @@ function CourseContentAdminContent() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Share Modal */}
+      {course && (
+        <ShareModal
+          isOpen={isShareModalOpen}
+          onClose={() => setIsShareModalOpen(false)}
+          sourceCourse={{ id: course.id, title: course.title }}
+          courses={courses}
+          onSuccess={() => {
+            if (selectedCourseId) fetchSections(selectedCourseId);
+          }}
+        />
       )}
         </>
       )}

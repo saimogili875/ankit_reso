@@ -49,6 +49,7 @@ interface TestItem {
   exam_name?: string;
   questions_count: number;
   attempts_count: number;
+  used_in?: Array<{ course_id: string; course_title: string; section_title: string; item_title: string }>;
   test_questions?: Array<{ question: string }>;
 }
 
@@ -177,7 +178,16 @@ export default function AdminTestsPage() {
       setFeedback({ type: 'success', message: 'Test deleted successfully.' });
       fetchTests();
     } catch (err: unknown) {
-      setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Delete failed' });
+      if (err instanceof ApiError && err.status === 409) {
+        const usedIn = (err.data as { used_in?: Array<{ course_title: string; section_title: string }> })?.used_in || [];
+        const courseNames = Array.from(new Set(usedIn.map((u) => u.course_title))).join(', ');
+        setFeedback({
+          type: 'error',
+          message: `Cannot delete test: it is currently used in courses or test series (${courseNames || 'active courses'}). Remove it from those courses first.`,
+        });
+      } else {
+        setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Delete failed' });
+      }
     }
   };
 
@@ -243,9 +253,16 @@ export default function AdminTestsPage() {
           {tests.map((test) => (
             <Card key={test.id} className="p-5 bg-slate-900 border-slate-800 space-y-4 hover:border-slate-700">
               <div className="flex items-start justify-between">
-                <Badge variant={test.is_published ? 'blue' : 'slate'}>
-                  {test.is_published ? 'Published to Students' : 'Draft'}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={test.is_published ? 'blue' : 'slate'}>
+                    {test.is_published ? 'Published to Students' : 'Draft'}
+                  </Badge>
+                  {test.used_in && test.used_in.length > 0 && (
+                    <Badge variant="outline" className="border-purple-500/30 text-purple-300 bg-purple-950/20 text-[10px]">
+                      Used in {test.used_in.length} Course{test.used_in.length !== 1 ? 's' : ''}
+                    </Badge>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5">
                   <Button
                     variant="outline"

@@ -14,10 +14,21 @@ class StudyMaterial(TimeStampedModel):
     subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='materials', null=True, blank=True)
     chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='materials', null=True, blank=True)
 
-    # Cloudflare R2 object reference key for stored PDF/document
-    r2_object_key = models.CharField(max_length=500)
+    # Cloudflare R2 object reference key or direct Asset FK
+    asset = models.ForeignKey(
+        'coursecontent.Asset',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='study_materials'
+    )
+    r2_object_key = models.CharField(max_length=500, blank=True, default='')
     file_size_bytes = models.BigIntegerField(default=0)
     is_published = models.BooleanField(default=True)
+
+    @property
+    def effective_r2_key(self) -> str:
+        return self.asset.r2_key if self.asset else self.r2_object_key
 
     class Meta:
         ordering = ['-created_at']

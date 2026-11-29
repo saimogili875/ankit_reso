@@ -592,7 +592,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Question.objects.filter(id=q.id).exists())
 
-    def test_delete_video_used_in_course_content_returns_204(self):
+    def test_delete_video_used_in_course_content_returns_409_conflict(self):
         self.client.force_authenticate(user=self.admin)
         video = Video.objects.create(
             title='Vector Basics',
@@ -601,10 +601,18 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         )
         course = Course.objects.create(title='Course for Video Test', price=500)
         section = CourseSection.objects.create(course=course, title='Section 1')
-        ContentItem.objects.create(section=section, title='Lecture 1 Video', video=video)
+        item = ContentItem.objects.create(section=section, title='Lecture 1 Video', video=video)
 
         res = self.client.delete(f'/api/admin-panel/videos/{video.id}/')
-        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn('used_in', res.data)
+        self.assertEqual(len(res.data['used_in']), 1)
+        self.assertTrue(Video.objects.filter(id=video.id).exists())
+
+        # When not used in course content, deletion succeeds with 204
+        item.delete()
+        res_unused = self.client.delete(f'/api/admin-panel/videos/{video.id}/')
+        self.assertEqual(res_unused.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Video.objects.filter(id=video.id).exists())
 
     def test_delete_subject_and_academic_class_with_chapters_returns_204(self):

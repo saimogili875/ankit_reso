@@ -294,3 +294,215 @@ class SecureViewingTestCase(TestCase):
         res = self.client.get(bad_url)
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
+
+class Step14AssetAndSharingTestCase(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            username='asset_admin',
+            email='asset_admin@example.com',
+            password='AdminPassword123!',
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.source_course = Course.objects.create(
+            title='Source Course JEE 2026',
+            slug='source-jee-2026',
+            price=5000,
+            is_published=True
+        )
+        self.target_course = Course.objects.create(
+            title='Target Course Foundation 2026',
+            slug='target-found-2026',
+            price=4000,
+            is_published=True
+        )
+        self.section = CourseSection.objects.create(
+            course=self.source_course,
+            section_type='MODULES',
+            title='Calculus Modules',
+            order=1,
+            is_published=True
+        )
+
+    def test_asset_upload_init_and_complete_with_deduplication(self):
+        self.client.force_authenticate(user=self.admin)
+        sha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+
+        # 1. Init new PDF upload
+        res_init = self.client.post('/api/admin-panel/assets/init/', {
+            'filename': 'Calculus-Notes.pdf',
+            'content_type': 'application/pdf',
+            'size_bytes': 1024 * 1024,
+            'kind': 'PDF',
+            'sha256': sha
+        }, format='json')
+        self.assertEqual(res_init.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_init.data['reused'])
+        key = res_init.data['key']
+        self.assertTrue(key.startswith('assets/pdf/'))
+
+        # 2. Complete upload
+        res_complete = self.client.post('/api/admin-panel/assets/complete/', {
+            'key': key,
+            'original_filename': 'Calculus-Notes.pdf',
+            'content_type': 'application/pdf',
+            'size_bytes': 1024 * 1024,
+            'kind': 'PDF',
+            'sha256': sha
+        }, format='json')
+        self.assertEqual(res_complete.status_code, status.HTTP_201_CREATED)
+        asset_id = res_complete.data['id']
+
+        # 3. Init duplicate upload with same sha256
+        res_init_dup = self.client.post('/api/admin-panel/assets/init/', {
+            'filename': 'Calculus-Notes-Copy.pdf',
+            'content_type': 'application/pdf',
+            'size_bytes': 1024 * 1024,
+            'kind': 'PDF',
+            'sha256': sha
+        }, format='json')
+        self.assertEqual(res_init_dup.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_init_dup.data['reused'])
+        self.assertEqual(res_init_dup.data['asset_id'], asset_id)
+
+    def test_asset_deletion_safeguards_return_409(self):
+        self.client.force_authenticate(user=self.admin)
+        from apps.coursecontent.models import Asset
+        asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='assets/pdf/used_asset.pdf',
+            original_filename='used_asset.pdf',
+            size_bytes=5000,
+            content_type='application/pdf',
+            sha256='11' * 32,
+            uploaded_by=self.admin
+        )
+        item = ContentItem.objects.create(
+            section=self.section,
+            title='Asset Item',
+            pdf_asset=asset,
+            is_published=True
+        )
+
+        res_del = self.client.delete(f'/api/admin-panel/assets/{asset.id}/')
+        self.assertEqual(res_del.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn('used_in', res_del.data)
+        self.assertEqual(len(res_del.data['used_in']), 1)
+        self.assertTrue(Asset.objects.filter(id=asset.id).exists())
+
+        # When item unlinks asset, deletion succeeds
+        item.pdf_asset = None
+        item.save()
+        res_del_ok = self.client.delete(f'/api/admin-panel/assets/{asset.id}/')
+        self.assertEqual(res_del_ok.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Asset.objects.filter(id=asset.id).exists())
+
+    def test_resolve_pdf_key_priority(self):
+        from apps.coursecontent.models import Asset, resolve_pdf_key
+        asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='assets/pdf/new_asset.pdf',
+            original_filename='new_asset.pdf',
+            size_bytes=1000,
+            content_type='application/pdf',
+            sha256='22' * 32,
+        )
+        item = ContentItem.objects.create(
+            section=self.section,
+            title='Dual Key Item',
+            pdf='legacy/key.pdf',
+            pdf_asset=asset
+        )
+        # Prefers asset.r2_key
+        self.assertEqual(resolve_pdf_key(item), 'assets/pdf/new_asset.pdf')
+
+        # Falls back to legacy key when asset is None
+        item.pdf_asset = None
+        item.save()
+        self.assertEqual(resolve_pdf_key(item), 'legacy/key.pdf')
+
+    def test_sharing_link_mode_and_idempotency(self):
+        self.client.force_authenticate(user=self.admin)
+        test = Test.objects.create(title='Calculus Test', total_marks=100)
+        item = ContentItem.objects.create(
+            section=self.section,
+            title='Item To Share',
+            pdf='materials/test.pdf',
+            exam=test,
+            is_published=True
+        )
+
+        # 1. Preview
+        res_preview = self.client.get(f'/api/course-content/admin/share-preview/?course={self.source_course.id}')
+        self.assertEqual(res_preview.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_preview.data['sections']), 1)
+
+        # 2. Share LINK mode
+        res_share = self.client.post('/api/course-content/admin/share/', {
+            'source_course': str(self.source_course.id),
+            'target_courses': [str(self.target_course.id)],
+            'mode': 'link',
+            'section_ids': [str(self.section.id)],
+            'item_ids': [str(item.id)],
+        }, format='json')
+        self.assertEqual(res_share.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_share.data['total_created'], 1)
+        self.assertEqual(res_share.data['total_skipped'], 0)
+
+        # Verify linked item in target course points to same test
+        shared_item = ContentItem.objects.get(section__course=self.target_course)
+        self.assertEqual(shared_item.title, 'Item To Share')
+        self.assertEqual(shared_item.exam_id, test.id)
+        self.assertEqual(shared_item.source_item_id, item.id)
+
+        # 3. Share again -> Idempotent skip
+        res_share_dup = self.client.post('/api/course-content/admin/share/', {
+            'source_course': str(self.source_course.id),
+            'target_courses': [str(self.target_course.id)],
+            'mode': 'link',
+            'section_ids': [str(self.section.id)],
+            'item_ids': [str(item.id)],
+        }, format='json')
+        self.assertEqual(res_share_dup.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_share_dup.data['total_created'], 0)
+        self.assertEqual(res_share_dup.data['total_skipped'], 1)
+
+    def test_sharing_copy_mode_clones_tests_and_assets(self):
+        self.client.force_authenticate(user=self.admin)
+        from apps.coursecontent.models import Asset
+        asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='assets/pdf/source_doc.pdf',
+            original_filename='source_doc.pdf',
+            size_bytes=2048,
+            content_type='application/pdf',
+            sha256='33' * 32,
+        )
+        test = Test.objects.create(title='Original CBT Test', total_marks=100)
+        item = ContentItem.objects.create(
+            section=self.section,
+            title='Copy Mode Item',
+            pdf_asset=asset,
+            exam=test,
+            is_published=True
+        )
+
+        res_share = self.client.post('/api/course-content/admin/share/', {
+            'source_course': str(self.source_course.id),
+            'target_courses': [str(self.target_course.id)],
+            'mode': 'copy',
+            'item_ids': [str(item.id)],
+        }, format='json')
+        self.assertEqual(res_share.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_share.data['total_created'], 1)
+
+        target_item = ContentItem.objects.get(section__course=self.target_course, source_item=item)
+        # In copy mode, test is cloned (different ID, title ending with (Copy))
+        self.assertNotEqual(target_item.exam_id, test.id)
+        self.assertIn('Copy', target_item.exam.title)
+        # pdf_asset record is newly created pointing to same r2_key
+        self.assertNotEqual(target_item.pdf_asset_id, asset.id)
+        self.assertEqual(target_item.pdf_asset.r2_key, asset.r2_key)
+

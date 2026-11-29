@@ -1,5 +1,9 @@
 import csv
+import uuid
+import re
+from django.conf import settings
 from django.http import HttpResponse
+from django.utils.text import slugify
 from rest_framework import viewsets, status, filters, permissions
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -15,8 +19,10 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from datetime import timedelta
 
+from storage.service import storage_service
 from apps.accounts.models import User
 from apps.accounts.permissions import IsAdminRole
+from apps.coursecontent.models import Asset, ContentItem
 from apps.academics.models import (
     Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, Enrollment,
     CourseCategory, CourseFeature, CourseAddon
@@ -55,6 +61,7 @@ from .serializers import (
     AdminTestSeriesSerializer,
     AdminTestSerializer,
     AdminStudyMaterialSerializer,
+    AdminAssetSerializer,
     AdminAnnouncementSerializer,
     AdminDoubtSerializer,
     AdminStudentSerializer,
@@ -995,6 +1002,20 @@ class VideoViewSet(viewsets.ModelViewSet):
             qs = qs.filter(video_source_type=source_type)
         return qs
 
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        used_in = serializer.data.get('used_in', [])
+        if used_in:
+            return Response(
+                {
+                    'detail': f"Cannot delete video '{instance.title}'. It is currently used in {len(used_in)} course item(s).",
+                    'used_in': used_in,
+                },
+                status=status.HTTP_409_CONFLICT
+            )
+        return super().destroy(request, *args, **kwargs)
+
 
 class DPPViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
@@ -1102,6 +1123,20 @@ class TestViewSet(viewsets.ModelViewSet):
             'message': 'Test cloned successfully.',
             'test': serializer.data,
         }, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        used_in = serializer.data.get('used_in', [])
+        if used_in:
+            return Response(
+                {
+                    'detail': f"Cannot delete test '{instance.title}'. It is currently used in {len(used_in)} course item(s) or test series.",
+                    'used_in': used_in,
+                },
+                status=status.HTTP_409_CONFLICT
+            )
+        return super().destroy(request, *args, **kwargs)
 
 
 class StudyMaterialViewSet(viewsets.ModelViewSet):
@@ -1675,6 +1710,181 @@ class LandingBannerSettingsView(APIView):
             return Response({'display_count': settings_obj.display_count}, status=status.HTTP_200_OK)
         except (ValueError, TypeError):
             return Response({'error': 'A valid integer (1 or 2) is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class AssetUploadInitView(APIView):
+    """
+    POST /api/admin-panel/assets/init/
+    Initiates single-file asset upload (PDF or Image) to Cloudflare R2.
+    Checks SHA-256 for instant deduplication.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        filename = str(request.data.get('filename', '')).strip()
+        content_type = str(request.data.get('content_type', '')).strip().lower()
+        kind = str(request.data.get('kind', 'PDF')).strip().upper()
+        sha256 = str(request.data.get('sha256', '')).strip().lower()
+        size_bytes = request.data.get('size_bytes')
+
+        if not filename:
+            return Response({'error': 'filename is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if kind not in ['PDF', 'IMAGE']:
+            return Response({'error': 'kind must be PDF or IMAGE'}, status=status.HTTP_400_BAD_REQUEST)
+        if not sha256 or len(sha256) != 64 or not re.match(r'^[0-9a-f]{64}$', sha256):
+            return Response({'error': 'Valid 64-character hex sha256 is required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            size_bytes = int(size_bytes)
+            if size_bytes <= 0:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return Response({'error': 'size_bytes must be a positive integer'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validate content_type and size limit
+        if kind == 'PDF':
+            if content_type != 'application/pdf':
+                return Response({'error': 'PDF assets must have content_type application/pdf'}, status=status.HTTP_400_BAD_REQUEST)
+            max_size = getattr(settings, 'ASSET_MAX_PDF_MB', 100) * 1024 * 1024
+            if size_bytes > max_size:
+                return Response({'error': f'PDF file exceeds maximum allowed size of {getattr(settings, "ASSET_MAX_PDF_MB", 100)} MB'}, status=status.HTTP_400_BAD_REQUEST)
+        elif kind == 'IMAGE':
+            if content_type not in ['image/jpeg', 'image/png', 'image/webp', 'image/jpg']:
+                return Response({'error': 'Image assets must be JPEG, PNG, or WebP'}, status=status.HTTP_400_BAD_REQUEST)
+            max_size = getattr(settings, 'ASSET_MAX_IMAGE_MB', 10) * 1024 * 1024
+            if size_bytes > max_size:
+                return Response({'error': f'Image exceeds maximum allowed size of {getattr(settings, "ASSET_MAX_IMAGE_MB", 10)} MB'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Deduplication check
+        existing = Asset.objects.filter(kind=kind, sha256=sha256).first()
+        if existing:
+            return Response({
+                'reused': True,
+                'asset_id': str(existing.id),
+                'asset': AdminAssetSerializer(existing).data
+            }, status=status.HTTP_200_OK)
+
+        clean_name = slugify(filename.rsplit('.', 1)[0]) or 'file'
+        ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ('pdf' if kind == 'PDF' else 'jpg')
+        key = f"assets/{kind.lower()}/{uuid.uuid4().hex}_{clean_name}.{ext}"
+
+        upload_url = storage_service.provider.generate_presigned_url(
+            key,
+            expiration=900,
+            client_method='put_object'
+        )
+        if not upload_url:
+            if settings.DEBUG or not (storage_service.provider.access_key_id and storage_service.provider.secret_access_key):
+                upload_url = f"https://mock-r2.adepteduverse.local/{key}?signed=1"
+            else:
+                return Response({'error': 'Failed to generate R2 upload URL'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response({
+            'reused': False,
+            'key': key,
+            'kind': kind,
+            'upload_url': upload_url,
+        }, status=status.HTTP_200_OK)
+
+
+class AssetUploadCompleteView(APIView):
+    """
+    POST /api/admin-panel/assets/complete/
+    Registers the uploaded asset record in the database.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        key = str(request.data.get('key', '')).strip()
+        original_filename = str(request.data.get('original_filename', '')).strip()
+        content_type = str(request.data.get('content_type', '')).strip().lower()
+        kind = str(request.data.get('kind', 'PDF')).strip().upper()
+        sha256 = str(request.data.get('sha256', '')).strip().lower()
+        size_bytes = request.data.get('size_bytes')
+
+        if not key or not original_filename:
+            return Response({'error': 'key and original_filename are required'}, status=status.HTTP_400_BAD_REQUEST)
+        if kind not in ['PDF', 'IMAGE']:
+            return Response({'error': 'kind must be PDF or IMAGE'}, status=status.HTTP_400_BAD_REQUEST)
+        if not sha256 or len(sha256) != 64:
+            return Response({'error': 'Valid sha256 is required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            size_bytes = int(size_bytes)
+        except (TypeError, ValueError):
+            return Response({'error': 'size_bytes must be an integer'}, status=status.HTTP_400_BAD_REQUEST)
+
+        existing = Asset.objects.filter(kind=kind, sha256=sha256).first()
+        if existing:
+            return Response(AdminAssetSerializer(existing).data, status=status.HTTP_200_OK)
+
+        asset = Asset.objects.create(
+            kind=kind,
+            r2_key=key,
+            original_filename=original_filename,
+            size_bytes=size_bytes,
+            content_type=content_type,
+            sha256=sha256,
+            uploaded_by=request.user
+        )
+        return Response(AdminAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
+
+
+class AssetUploadAbortView(APIView):
+    """
+    POST /api/admin-panel/assets/abort/
+    Purges an uncommitted R2 object when an upload is cancelled.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        key = str(request.data.get('key', '')).strip()
+        if key and key.startswith('assets/'):
+            try:
+                storage_service.delete_object(key)
+            except Exception as e:
+                logger.warning(f"Error aborting asset upload {key}: {e}")
+        return Response({'status': 'aborted'}, status=status.HTTP_200_OK)
+
+
+class AssetViewSet(viewsets.ModelViewSet):
+    """
+    CRUD for Assets with conflict safeguards on deletion.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+    serializer_class = AdminAssetSerializer
+    pagination_class = AdminPagination
+    queryset = Asset.objects.all().order_by('-created_at')
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['original_filename', 'r2_key', 'sha256']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        kind = self.request.query_params.get('kind')
+        if kind:
+            qs = qs.filter(kind=kind.upper())
+        return qs
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        used_in = serializer.data.get('used_in', [])
+        if used_in:
+            return Response(
+                {
+                    'detail': f"Cannot delete asset '{instance.original_filename}'. It is currently used in {len(used_in)} item(s).",
+                    'used_in': used_in,
+                },
+                status=status.HTTP_409_CONFLICT
+            )
+        r2_key = instance.r2_key
+        response = super().destroy(request, *args, **kwargs)
+        other_assets = Asset.objects.filter(r2_key=r2_key).exists()
+        other_items = ContentItem.objects.filter(Q(pdf=r2_key) | Q(solution_pdf=r2_key)).exists()
+        if not other_assets and not other_items:
+            try:
+                storage_service.delete_object(r2_key)
+            except Exception as e:
+                logger.warning(f"Failed to delete R2 object {r2_key}: {e}")
+        return response
 
 
 class StorageStatusView(APIView):

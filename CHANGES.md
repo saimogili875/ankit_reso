@@ -1,5 +1,45 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 — Step 1.4: Assets, Presigned Deduplicated Uploads, Conflict Safeguards, and Cross-Course Sharing
+
+### Summary of Major Deliverables
+1. **Asset Model & Deduplication (`coursecontent.Asset`)**:
+   - Added `Asset` model with UUID primary key, `kind` (`PDF` | `IMAGE`), `r2_key`, `original_filename`, `size_bytes`, `content_type`, indexed `sha256`, and `uploaded_by`.
+   - Unique index on `['kind', 'sha256']`.
+   - Updated `ContentItem`: added `pdf_asset` (FK to `Asset`, `on_delete=SET_NULL`), `solution_pdf_asset` (FK to `Asset`, `on_delete=SET_NULL`), and `source_item` (self-referential FK for provenance tracking and sharing idempotency). Preserved legacy `pdf` and `solution_pdf` string keys.
+   - Added helper `resolve_pdf_key(item, solution=False) -> str` resolving from `Asset` FK first, falling back to legacy string keys.
+   - Updated `SecureItemPagesMetaView` and `SecurePageImageView` to call `resolve_pdf_key()` without modifying any watermark or cryptographic rendering logic.
+   - Updated `StudyMaterial`: added `asset` (FK to `Asset`, `on_delete=SET_NULL`), relaxed `r2_object_key` to optional, and added property `effective_r2_key`.
+   - Generated and verified database migrations:
+     - `coursecontent/0003_contentitem_source_item_asset_contentitem_pdf_asset_and_more.py`
+     - `materials/0003_studymaterial_asset_and_more.py`
+   - Created idempotent management command `backfill_assets` supporting `--dry-run` to populate initial `Asset` records from existing legacy keys.
+
+2. **Asset Upload Endpoints & Safeguards (`apps/adminpanel`)**:
+   - `POST /api/admin-panel/assets/init/`: Validates file size (PDF <= 100 MB, Image <= 10 MB) and MIME types. Checks SHA-256 for instant deduplication: if identical asset exists, returns `reused: true` with existing `Asset` data. Otherwise, generates a presigned PUT URL directly to Cloudflare R2 (`assets/{kind.lower()}/{uuid}_{slug}.{ext}`).
+   - `POST /api/admin-panel/assets/complete/`: Registers the completed asset record in the database.
+   - `POST /api/admin-panel/assets/abort/`: Purges uncommitted R2 objects if the client aborts upload.
+   - `AssetViewSet` with conflict safeguard on deletion: checks `used_in` references in `ContentItem` and `StudyMaterial`. Returns `409 Conflict` if the asset is in use. Only purges the underlying R2 object if no other asset or item references it.
+   - Updated `VideoViewSet.destroy()` & `TestViewSet.destroy()`: checks `used_in` references in `ContentItem` and `TestSeries`. Returns `409 Conflict` with the list of referencing courses when deletion is attempted on active content.
+
+3. **Cross-Course Sharing Engine (`apps/coursecontent`)**:
+   - `GET /api/course-content/admin/share-preview/?course=<id>`: Returns curriculum tree (sections -> items, test series -> tests) for source course.
+   - `POST /api/course-content/admin/share/`:
+     - Multi-course targeting (excludes source).
+     - Atomic per target course.
+     - Mode `link`: reuses exact same `Video`, `Asset`, and `Test` references in the target course's content items.
+     - Mode `copy`: creates new `Asset` records referencing the same R2 key (without re-uploading) and deep-clones `Test` (along with sections and questions, without copying student attempts).
+     - Idempotency: checks if an item was already shared from the same `source_item` and skips duplicates cleanly.
+
+4. **Frontend `<FileUploader />` & `<ShareModal />` Components**:
+   - Built `<FileUploader />`: Computes client-side SHA-256 using Web Crypto API. Direct presigned PUT upload to Cloudflare R2 with live progress bar and cancel support. Displays deduplication badge and legacy key support.
+   - Built `<ShareModal />`: Multi-course checklist, radio toggle between `link` and `copy` mode with clear explanations, hierarchical section/item selection tree with "Select All" support, and summary toasts.
+   - Integrated into `/admin/course-content`: Content items form now uses `<FileUploader />` for PDF and Solution PDF, `<AcademicPicker />` for syllabus mapping, legacy key accordion, and "Share Content" button in header.
+   - Integrated into `/admin/materials`: Study materials modal now uses `<AcademicPicker />` and `<FileUploader />`.
+   - Updated `/admin/videos` & `/admin/tests`: Displays "Used in N courses" badge and handles `409 Conflict` gracefully with descriptive alerts naming the referencing courses.
+
+---
+
 ## Phase 1 — Step 1.3: Course-First Admin Pages & Scoped Library Lens
 
 ### Summary of Major Deliverables

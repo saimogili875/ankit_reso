@@ -1,6 +1,7 @@
 import re
 from rest_framework import serializers
 from django.db import transaction
+from django.db.models import Q
 from django.utils.text import slugify
 
 from apps.academics.models import (
@@ -16,6 +17,7 @@ from apps.questions.models import (
 )
 from apps.materials.models import StudyMaterial
 from apps.tests.models import Test, TestQuestion, TestAttempt, TestSeries
+from apps.coursecontent.models import Asset, ContentItem
 from apps.accounts.models import User, StudentProfile
 from apps.progress.models import DPPAttempt, VideoProgress
 from apps.analytics.models import RankPredictor
@@ -387,10 +389,48 @@ class AdminLectureSerializer(serializers.ModelSerializer):
         return data
 
 
+class AdminAssetSerializer(serializers.ModelSerializer):
+    uploaded_by_email = serializers.CharField(source='uploaded_by.email', read_only=True, default='')
+    used_in = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Asset
+        fields = [
+            'id', 'kind', 'r2_key', 'original_filename', 'size_bytes',
+            'content_type', 'sha256', 'uploaded_by', 'uploaded_by_email',
+            'used_in', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_used_in(self, obj):
+        res = []
+        items = ContentItem.objects.filter(
+            Q(pdf_asset=obj) | Q(solution_pdf_asset=obj)
+        ).select_related('section__course')
+        for it in items:
+            if it.section and it.section.course:
+                res.append({
+                    'course_id': str(it.section.course.id),
+                    'course_title': it.section.course.title,
+                    'section_title': it.section.title,
+                    'item_title': it.title,
+                })
+        mats = StudyMaterial.objects.filter(asset=obj)
+        for m in mats:
+            res.append({
+                'course_id': '',
+                'course_title': 'Study Materials',
+                'section_title': m.title,
+                'item_title': m.title,
+            })
+        return res
+
+
 class AdminVideoSerializer(serializers.ModelSerializer):
     lecture_title = serializers.CharField(source='lecture.title', read_only=True)
     chapter_name = serializers.CharField(source='lecture.chapter.name', read_only=True)
     topic_name = serializers.CharField(source='topic.name', read_only=True)
+    used_in = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
@@ -401,8 +441,21 @@ class AdminVideoSerializer(serializers.ModelSerializer):
             'original_key', 'hls_manifest_key', 'poster_key', 'sprite_key', 'vtt_key',
             'source_width', 'source_height', 'source_fps', 'file_size', 'renditions',
             'youtube_video_id', 'r2_object_key', 'thumbnail_key',
-            'is_free_preview', 'is_published', 'processed_at', 'created_at', 'updated_at'
+            'is_free_preview', 'is_published', 'processed_at', 'used_in', 'created_at', 'updated_at'
         ]
+
+    def get_used_in(self, obj):
+        res = []
+        items = ContentItem.objects.filter(video=obj).select_related('section__course')
+        for it in items:
+            if it.section and it.section.course:
+                res.append({
+                    'course_id': str(it.section.course.id),
+                    'course_title': it.section.course.title,
+                    'section_title': it.section.title,
+                    'item_title': it.title,
+                })
+        return res
 
     def validate(self, data):
         lecture = data.get('lecture', getattr(self.instance, 'lecture', None))
@@ -954,6 +1007,7 @@ class AdminTestSerializer(serializers.ModelSerializer):
 
     course_title = serializers.CharField(source='course.title', read_only=True)
     test_series_title = serializers.CharField(source='test_series.title', read_only=True, default='')
+    used_in = serializers.SerializerMethodField()
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and 'test_type' in data:
@@ -993,8 +1047,28 @@ class AdminTestSerializer(serializers.ModelSerializer):
             'start_time', 'end_time', 'publish_results_immediately',
             'instructions', 'is_published', 'priority', 'rank_board_enabled', 'rank_publish_time',
             'questions_count', 'attempts_count', 'test_questions',
-            'question_ids', 'positive_marks', 'negative_marks', 'created_at', 'updated_at'
+            'question_ids', 'positive_marks', 'negative_marks', 'used_in', 'created_at', 'updated_at'
         ]
+
+    def get_used_in(self, obj):
+        res = []
+        items = ContentItem.objects.filter(exam=obj).select_related('section__course')
+        for it in items:
+            if it.section and it.section.course:
+                res.append({
+                    'course_id': str(it.section.course.id),
+                    'course_title': it.section.course.title,
+                    'section_title': it.section.title,
+                    'item_title': it.title,
+                })
+        if obj.test_series and obj.test_series.course:
+            res.append({
+                'course_id': str(obj.test_series.course.id),
+                'course_title': obj.test_series.course.title,
+                'section_title': obj.test_series.title,
+                'item_title': obj.title,
+            })
+        return res
 
     def get_questions_count(self, obj):
         return obj.test_questions.count()
@@ -1048,6 +1122,11 @@ class AdminStudyMaterialSerializer(serializers.ModelSerializer):
     exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
 
+    asset = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    asset_details = serializers.SerializerMethodField()
+
     class Meta:
         model = StudyMaterial
         fields = [
@@ -1055,8 +1134,20 @@ class AdminStudyMaterialSerializer(serializers.ModelSerializer):
             'subject', 'subject_id', 'subject_name', 'subject_label',
             'class_id', 'class_name', 'exam_id', 'exam_name',
             'chapter', 'chapter_name',
+            'asset', 'asset_details',
             'r2_object_key', 'file_size_bytes', 'is_published', 'created_at', 'updated_at'
         ]
+
+    def get_asset_details(self, obj):
+        if obj.asset:
+            return {
+                'id': str(obj.asset.id),
+                'original_filename': obj.asset.original_filename,
+                'size_bytes': obj.asset.size_bytes,
+                'r2_key': obj.asset.r2_key,
+                'content_type': obj.asset.content_type,
+            }
+        return None
 
     def get_subject_label(self, obj):
         if obj.subject and obj.subject.academic_class:

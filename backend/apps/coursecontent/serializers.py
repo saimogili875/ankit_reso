@@ -2,7 +2,7 @@ from rest_framework import serializers
 from django.utils import timezone
 from apps.content.models import Video
 from apps.tests.models import Test
-from .models import CourseSection, ContentItem
+from .models import CourseSection, ContentItem, Asset
 from .utils import extract_youtube_id
 
 
@@ -16,6 +16,15 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
     video_source_type = serializers.ReadOnlyField(source='video.video_source_type')
     youtube_video_id = serializers.ReadOnlyField(source='video.youtube_video_id')
     exam_title = serializers.ReadOnlyField(source='exam.title')
+
+    pdf_asset = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    solution_pdf_asset = serializers.PrimaryKeyRelatedField(
+        queryset=Asset.objects.all(), required=False, allow_null=True
+    )
+    pdf_asset_details = serializers.SerializerMethodField()
+    solution_pdf_asset_details = serializers.SerializerMethodField()
 
     class Meta:
         model = ContentItem
@@ -33,6 +42,11 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'group_label',
             'pdf',
             'solution_pdf',
+            'pdf_asset',
+            'solution_pdf_asset',
+            'pdf_asset_details',
+            'solution_pdf_asset_details',
+            'source_item',
             'viewer_mode',
             'video',
             'video_input',
@@ -47,6 +61,29 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+        read_only_fields = ['source_item', 'created_at', 'updated_at']
+
+    def get_pdf_asset_details(self, obj):
+        if obj.pdf_asset:
+            return {
+                'id': str(obj.pdf_asset.id),
+                'original_filename': obj.pdf_asset.original_filename,
+                'size_bytes': obj.pdf_asset.size_bytes,
+                'r2_key': obj.pdf_asset.r2_key,
+                'content_type': obj.pdf_asset.content_type,
+            }
+        return None
+
+    def get_solution_pdf_asset_details(self, obj):
+        if obj.solution_pdf_asset:
+            return {
+                'id': str(obj.solution_pdf_asset.id),
+                'original_filename': obj.solution_pdf_asset.original_filename,
+                'size_bytes': obj.solution_pdf_asset.size_bytes,
+                'r2_key': obj.solution_pdf_asset.r2_key,
+                'content_type': obj.solution_pdf_asset.content_type,
+            }
+        return None
 
     def create(self, validated_data):
         video_input = validated_data.pop('video_input', None)
