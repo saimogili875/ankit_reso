@@ -1,5 +1,39 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 4 — Home & Slides: Hero Slide Image Uploading & Shared ImageUploader
+
+### Problem Solved
+- In `frontend/app/admin/(panel)/home/page.tsx`, the Hero Slide creation modal forced a hardcoded local fallback image (`image_url: '/images/hero/slide-1.jpg'`).
+- The admin modal lacked an image upload component or preview to upload custom promotional banners.
+- Slide cards in the admin list lacked visual image previews.
+- In backend `HeroSlideViewSet` (`backend/apps/adminpanel/views.py`), image upload was only available as a detail action (`/api/admin-panel/hero-slides/<id>/upload-image/`), leaving no staging endpoint for slides that were not yet created.
+
+### Implemented Fixes
+1. **Generic Reusable `ImageUploader` Component (`frontend/components/admin/ImageUploader.tsx`)**:
+   - Extracted and generalized image upload flow into a modular React component.
+   - Validates client-side MIME types (`image/jpeg`, `image/png`, `image/webp`) and enforces max 5 MB size limit.
+   - Provides drag-and-drop file zone, visual upload spinner with state feedback, error messages, and success alerts.
+   - Displays real-time preview card with fallback handling, image URL badge, and Clear button.
+   - Includes manual URL input fallback for pre-existing assets or external CDN links.
+   - Refactored `CourseImageUploader.tsx` to wrap `ImageUploader`, eliminating code duplication while preserving full backwards compatibility.
+2. **Integrated into Admin Home Page (`frontend/app/admin/(panel)/home/page.tsx`)**:
+   - Removed hardcoded default image (`/images/hero/slide-1.jpg`) when creating a new slide.
+   - Wired `ImageUploader` to `/admin-panel/hero-slides/${editingSlide.id}/upload-image/` when editing an existing slide, and `/admin-panel/hero-slides/upload-image/` for staging new slides.
+   - Added banner thumbnail previews with fallback support directly inside the hero slide cards in the admin list.
+3. **Backend Hero Slide Upload Endpoints (`backend/apps/adminpanel/views.py`)**:
+   - Added collection-level staging action `@action(detail=False, methods=['post'], url_path='upload-image')` on `HeroSlideViewSet`.
+   - Updated detail action `@action(detail=True, methods=['post'], url_path='upload-image')` on `HeroSlideViewSet`.
+   - Validates genuine magic bytes (`\xff\xd8\xff`, `\x89PNG`, `RIFF...WEBP`) and max 5 MB size.
+   - Auto-resizes banners to max 1600px width with Lanczos resampling, strips EXIF metadata, converts to WebP, and uploads to R2 public bucket under `images/banners/`.
+4. **Automated Unit Tests**:
+   - Added `test_hero_slide_upload_image_standalone` in `backend/apps/adminpanel/tests.py`: verifies magic-byte rejection, missing image rejection, and successful staging upload returning `image_url`.
+   - Added `test_hero_slide_upload_image_detail` in `backend/apps/adminpanel/tests.py`: verifies magic-byte rejection and successful slide `image_url` update on database record.
+5. **Verification**:
+   - Backend tests: 40 tests in `apps.adminpanel` and 12 tests in `apps.content` passed (52/52 passed).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
 ## Step 3 — Question Images and KaTeX Math Rendering
 
 ### Problem Solved

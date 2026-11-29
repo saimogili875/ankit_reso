@@ -407,6 +407,32 @@ class HeroSlideViewSet(viewsets.ModelViewSet):
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'subtitle']
 
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    def upload_image_standalone(self, request):
+        uploaded_file = request.FILES.get('image') or request.FILES.get('file')
+        if not uploaded_file:
+            return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Magic byte check
+        header = uploaded_file.read(16)
+        uploaded_file.seek(0)
+        is_jpeg = header.startswith(b'\xff\xd8\xff')
+        is_png = header.startswith(b'\x89PNG\r\n\x1a\n')
+        is_webp = header.startswith(b'RIFF') and b'WEBP' in header[:16]
+        if not (is_jpeg or is_png or is_webp):
+            return Response({'error': 'Invalid image format. Allowed formats are JPG, PNG, and WebP with valid magic bytes.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            from apps.banners.services import process_and_upload_banner_image
+            image_url, _ = process_and_upload_banner_image(
+                uploaded_file,
+                filename_hint=f"hero-{uuid.uuid4().hex[:8]}"
+            )
+            return Response({'image_url': image_url, 'success': True}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Hero slide image standalone upload failed: %s", exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
     def upload_image(self, request, pk=None):
         slide = self.get_object()
@@ -414,11 +440,24 @@ class HeroSlideViewSet(viewsets.ModelViewSet):
         if not uploaded_file:
             return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        from apps.banners.services import process_and_upload_banner_image
-        image_url, _ = process_and_upload_banner_image(uploaded_file, filename_hint=f"hero-{slide.id}")
-        slide.image_url = image_url
-        slide.save(update_fields=['image_url'])
-        return Response({'success': True, 'image_url': image_url})
+        # Magic byte check
+        header = uploaded_file.read(16)
+        uploaded_file.seek(0)
+        is_jpeg = header.startswith(b'\xff\xd8\xff')
+        is_png = header.startswith(b'\x89PNG\r\n\x1a\n')
+        is_webp = header.startswith(b'RIFF') and b'WEBP' in header[:16]
+        if not (is_jpeg or is_png or is_webp):
+            return Response({'error': 'Invalid image format. Allowed formats are JPG, PNG, and WebP with valid magic bytes.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            from apps.banners.services import process_and_upload_banner_image
+            image_url, _ = process_and_upload_banner_image(uploaded_file, filename_hint=f"hero-{slide.id}")
+            slide.image_url = image_url
+            slide.save(update_fields=['image_url'])
+            return Response({'success': True, 'image_url': image_url})
+        except Exception as exc:
+            logger.exception("Hero slide image upload failed: %s", exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class QuickAccessViewSet(viewsets.ModelViewSet):

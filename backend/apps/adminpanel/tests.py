@@ -1,4 +1,5 @@
 from django.urls import reverse
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APITestCase
 from apps.accounts.models import User
@@ -1176,6 +1177,80 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
             self.assertEqual(res_valid.status_code, status.HTTP_200_OK, res_valid.data)
             self.assertEqual(res_valid.data['image_url'], 'https://pub-r2.example.com/images/questions/valid.webp')
             self.assertIn('asset_id', res_valid.data)
+
+    def test_hero_slide_upload_image_standalone(self):
+        """
+        Verify POST /api/admin-panel/hero-slides/upload-image/ validates magic bytes and size,
+        and returns image_url for staging new hero slides.
+        """
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/hero-slides/upload-image/'
+
+        # 1. Reject invalid magic bytes
+        fake_file = SimpleUploadedFile('fake.png', b'not a real image header', content_type='image/png')
+        res_fake = self.client.post(url, {'image': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('magic bytes', res_fake.data['error'])
+
+        # 2. Reject missing image
+        res_empty = self.client.post(url, {}, format='multipart')
+        self.assertEqual(res_empty.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Accept valid PNG with genuine magic bytes
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (200, 100), color='purple')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('slide_banner.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.banners.services.process_and_upload_banner_image') as mock_banner_upload:
+            mock_banner_upload.return_value = ('https://pub-r2.example.com/images/banners/slide1.webp', 'images/banners/slide1.webp')
+            res = self.client.post(url, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/banners/slide1.webp')
+            self.assertTrue(res.data['success'])
+
+    def test_hero_slide_upload_image_detail(self):
+        """
+        Verify POST /api/admin-panel/hero-slides/{id}/upload-image/ updates slide.image_url directly.
+        """
+        from apps.content.models import HeroSlide
+        self.client.force_authenticate(user=self.admin)
+        slide = HeroSlide.objects.create(
+            title='JEE 2026 Crash Course',
+            subtitle='Ace JEE with ANKIT sir',
+            image_url='/images/hero/slide-1.jpg',
+            order=1
+        )
+        url = f'/api/admin-panel/hero-slides/{slide.id}/upload-image/'
+
+        # 1. Reject invalid magic bytes
+        fake_file = SimpleUploadedFile('fake.jpg', b'corrupted data', content_type='image/jpeg')
+        res_fake = self.client.post(url, {'image': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. Accept valid JPEG and verify slide image_url update
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (300, 150), color='green')
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('banner.jpg', buf.getvalue(), content_type='image/jpeg')
+
+        with patch('apps.banners.services.process_and_upload_banner_image') as mock_banner_upload:
+            mock_banner_upload.return_value = ('https://pub-r2.example.com/images/banners/hero_updated.webp', 'images/banners/hero_updated.webp')
+            res = self.client.post(url, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/banners/hero_updated.webp')
+            self.assertTrue(res.data['success'])
+
+            slide.refresh_from_db()
+            self.assertEqual(slide.image_url, 'https://pub-r2.example.com/images/banners/hero_updated.webp')
 
 
 

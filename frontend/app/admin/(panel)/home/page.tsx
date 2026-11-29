@@ -6,6 +6,7 @@ import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { ImageUploader } from '@/components/admin/ImageUploader';
 import {
   Sliders,
   Plus,
@@ -232,7 +233,7 @@ export default function AdminHomePage() {
                   discount_badge: '100% OFF (FREE)',
                   cta_text: 'Enroll Free',
                   cta_href: '/learn',
-                  image_url: '/images/hero/slide-1.jpg',
+                  image_url: '',
                   order: slides.length + 1,
                   is_active: true,
                 });
@@ -392,6 +393,20 @@ export default function AdminHomePage() {
                 </h3>
                 <p className="text-xs text-slate-400 mt-1 line-clamp-2">{s.subtitle}</p>
               </div>
+
+              {s.image_url ? (
+                <div className="relative aspect-[16/9] w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-800">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={s.image_url}
+                    alt={s.title}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = '/images/hero/slide-1.jpg';
+                    }}
+                  />
+                </div>
+              ) : null}
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
                 <span className="text-slate-400">Offer: <strong className="text-emerald-400">{s.offer_price}</strong></span>
@@ -609,6 +624,24 @@ export default function AdminHomePage() {
                     <span>Active on Home Carousel</span>
                   </label>
                 </div>
+              </div>
+
+              <div className="pt-2">
+                <ImageUploader
+                  label="Hero Slide Promotional Banner"
+                  sublabel="Max 5MB (JPG, PNG, WebP)"
+                  aspectRatioLabel="Auto-compressed to WebP (max 1600px width)"
+                  uploadEndpoint={
+                    editingSlide.id
+                      ? `/admin-panel/hero-slides/${editingSlide.id}/upload-image/`
+                      : '/admin-panel/hero-slides/upload-image/'
+                  }
+                  value={editingSlide.image_url || ''}
+                  onChange={(url) => setEditingSlide({ ...editingSlide, image_url: url })}
+                  placeholder="/images/hero/slide-1.jpg or https://..."
+                  previewAlt="Hero Slide Banner"
+                  previewFallback="/images/hero/slide-1.jpg"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
