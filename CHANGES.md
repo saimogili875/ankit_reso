@@ -1,5 +1,36 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 — Step 1.6: Question Bank Redesign with Syllabus Tree and Type Tabs
+
+### Summary of Major Deliverables
+1. **Backend Validation & Bound Fields (`apps/adminpanel/serializers.py`)**:
+   - Added `numerical_lower_bound` and `numerical_upper_bound` to `AdminQuestionSerializer`.
+   - Strict type-specific answer validation:
+     - `SINGLE`: exactly 1 option must be marked correct.
+     - `MULTIPLE`: at least 1 option must be marked correct.
+     - `NUMERICAL`: `numerical_answer` required; validated `lower_bound <= upper_bound` when provided.
+   - Validated that `subject` matches `chapter.subject` to maintain syllabus integrity.
+
+2. **Hierarchical Tree & Aggregated Counts Endpoints (`apps/adminpanel/views.py`)**:
+   - Implemented `GET /api/admin-panel/questions/counts/`: returns `{total, by_type: {SINGLE, MULTIPLE, NUMERICAL}, by_difficulty: {EASY, MEDIUM, HARD}, pyq}` using SQL conditional aggregation scoped to syllabus filters.
+   - Implemented `GET /api/admin-panel/questions/tree/`: builds the complete Exam → AcademicClass → Subject → Chapter tree with question counts per node.
+   - Added unified filtering logic (`apply_filters`) for `question_type`, `difficulty`, `exam`, `class`, `subject`, `chapter`, `pyq`, and search query `q`.
+
+3. **Modular Frontend Question Bank Architecture (`frontend/components/admin/questions/`)**:
+   - Deconstructed monolithic 1,121-line page into clean, reusable modular components:
+     - `QuestionTree.tsx`: Left collapsible syllabus explorer with question count badges and inline `+ Add` shortcuts at every tier.
+     - `QuestionTypeTabs.tsx`: Top sticky tab bar (`ALL`, `SINGLE`, `MULTIPLE`, `NUMERICAL`, `PYQ`) with live count badges.
+     - `QuestionFormModal.tsx`: Modal form with type-specific answer inputs (single radio, multiple checkboxes, numerical answers with precision tolerance bounds), integrated `<AcademicPicker />`, and PYQ tags.
+     - `QuestionList.tsx`: Question cards with bulk selection, export (JSON/CSV), expandable solutions, and pagination.
+   - Refactored `frontend/app/admin/(panel)/questions/page.tsx` down to 450 lines utilizing the modular component suite.
+
+4. **Automated Verification**:
+   - Added `backend/apps/questions/tests/test_question_bank_redesign.py` with 11 test cases covering RBAC, type validation, bound validation, syllabus tree generation, counts aggregation, and multi-tier filtering.
+   - All 86 backend tests in test suite passed in 41.5s.
+   - Next.js production build compiled 60/60 static pages with 0 errors.
+
+---
+
 ## Phase 1 — Step 1.5: Schedule, Live Classes, Recordings, and Student Timetable
 
 ### Summary of Major Deliverables

@@ -772,19 +772,171 @@ class QuestionViewSet(viewsets.ModelViewSet):
     filter_backends = [filters.SearchFilter]
     search_fields = ['question_text', 'chapter__name', 'subject__name']
 
+    def apply_filters(self, qs, exclude_fields=None):
+        exclude_fields = exclude_fields or set()
+        params = self.request.query_params
+
+        # 1. Question Type
+        if 'question_type' not in exclude_fields:
+            q_type = params.get('question_type')
+            if q_type:
+                qs = qs.filter(question_type=q_type)
+
+        # 2. Difficulty
+        if 'difficulty' not in exclude_fields:
+            diff = params.get('difficulty')
+            if diff:
+                qs = qs.filter(difficulty=diff)
+
+        # 3. Exam
+        if 'exam' not in exclude_fields:
+            exam_id = params.get('exam')
+            if exam_id:
+                qs = qs.filter(
+                    Q(subject__academic_class__exam_id=exam_id) |
+                    Q(chapter__subject__academic_class__exam_id=exam_id)
+                )
+
+        # 4. Class
+        if 'class' not in exclude_fields:
+            class_id = params.get('class')
+            if class_id:
+                qs = qs.filter(
+                    Q(subject__academic_class_id=class_id) |
+                    Q(chapter__subject__academic_class_id=class_id)
+                )
+
+        # 5. Subject
+        if 'subject' not in exclude_fields:
+            subject_id = params.get('subject')
+            if subject_id:
+                qs = qs.filter(Q(subject_id=subject_id) | Q(chapter__subject_id=subject_id))
+
+        # 6. Chapter
+        if 'chapter' not in exclude_fields:
+            chapter_id = params.get('chapter')
+            if chapter_id:
+                qs = qs.filter(chapter_id=chapter_id)
+
+        # 7. PYQ
+        if 'pyq' not in exclude_fields:
+            pyq_param = params.get('pyq')
+            if pyq_param is not None:
+                if pyq_param.lower() in ('true', '1'):
+                    qs = qs.filter(pyq_meta__isnull=False)
+                elif pyq_param.lower() in ('false', '0'):
+                    qs = qs.filter(pyq_meta__isnull=True)
+
+        # 8. Search query q (or search)
+        q = params.get('q') or params.get('search')
+        if q and q.strip():
+            query_str = q.strip()
+            qs = qs.filter(
+                Q(question_text__icontains=query_str) |
+                Q(chapter__name__icontains=query_str) |
+                Q(subject__name__icontains=query_str)
+            )
+
+        return qs
+
     def get_queryset(self):
         qs = super().get_queryset()
-        chapter_id = self.request.query_params.get('chapter')
-        subject_id = self.request.query_params.get('subject')
-        difficulty = self.request.query_params.get('difficulty')
+        return self.apply_filters(qs)
 
-        if chapter_id:
-            qs = qs.filter(chapter_id=chapter_id)
-        if subject_id:
-            qs = qs.filter(Q(subject_id=subject_id) | Q(chapter__subject_id=subject_id))
-        if difficulty:
-            qs = qs.filter(difficulty=difficulty)
-        return qs
+    @action(detail=False, methods=['get'], url_path='counts')
+    def counts(self, request):
+        qs = Question.objects.all()
+        scoped_qs = self.apply_filters(qs, exclude_fields={'question_type', 'pyq'})
+
+        agg = scoped_qs.aggregate(
+            total=Count('id'),
+            single=Count('id', filter=Q(question_type=Question.QuestionType.SINGLE_CHOICE)),
+            multiple=Count('id', filter=Q(question_type=Question.QuestionType.MULTIPLE_CHOICE)),
+            numerical=Count('id', filter=Q(question_type=Question.QuestionType.NUMERICAL)),
+            easy=Count('id', filter=Q(difficulty=Question.Difficulty.EASY)),
+            medium=Count('id', filter=Q(difficulty=Question.Difficulty.MEDIUM)),
+            hard=Count('id', filter=Q(difficulty=Question.Difficulty.HARD)),
+            pyq=Count('id', filter=Q(pyq_meta__isnull=False)),
+        )
+
+        return Response({
+            'total': agg['total'],
+            'by_type': {
+                'SINGLE': agg['single'],
+                'MULTIPLE': agg['multiple'],
+                'NUMERICAL': agg['numerical'],
+            },
+            'by_difficulty': {
+                'EASY': agg['easy'],
+                'MEDIUM': agg['medium'],
+                'HARD': agg['hard'],
+            },
+            'pyq': agg['pyq'],
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='tree')
+    def tree(self, request):
+        from apps.academics.models import Exam
+
+        chapter_counts = dict(
+            Question.objects.values_list('chapter_id')
+            .annotate(c=Count('id'))
+            .values_list('chapter_id', 'c')
+        )
+        subject_direct_counts = dict(
+            Question.objects.filter(chapter__isnull=True)
+            .values_list('subject_id')
+            .annotate(c=Count('id'))
+            .values_list('subject_id', 'c')
+        )
+
+        exams = Exam.objects.prefetch_related('classes__subjects__chapters').all().order_by('name')
+        result = []
+        for exam in exams:
+            exam_data = {
+                'id': str(exam.id),
+                'name': exam.name,
+                'slug': exam.slug,
+                'questions_count': 0,
+                'classes': []
+            }
+            exam_total = 0
+            for cls in exam.classes.all():
+                cls_data = {
+                    'id': str(cls.id),
+                    'name': cls.name,
+                    'slug': cls.slug,
+                    'questions_count': 0,
+                    'subjects': []
+                }
+                cls_total = 0
+                for subj in cls.subjects.all():
+                    subj_total = subject_direct_counts.get(subj.id, 0)
+                    chapters_list = []
+                    for chap in subj.chapters.all():
+                        c_count = chapter_counts.get(chap.id, 0)
+                        subj_total += c_count
+                        chapters_list.append({
+                            'id': str(chap.id),
+                            'name': chap.name,
+                            'slug': chap.slug,
+                            'questions_count': c_count,
+                        })
+                    cls_total += subj_total
+                    cls_data['subjects'].append({
+                        'id': subj.id,
+                        'name': subj.name,
+                        'slug': subj.slug,
+                        'questions_count': subj_total,
+                        'chapters': chapters_list,
+                    })
+                cls_data['questions_count'] = cls_total
+                exam_total += cls_total
+                exam_data['classes'].append(cls_data)
+            exam_data['questions_count'] = exam_total
+            result.append(exam_data)
+
+        return Response(result, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'], url_path='bulk-import')
     def bulk_import(self, request):

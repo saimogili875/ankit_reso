@@ -1,1121 +1,570 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
-import { apiClient, ApiError } from '@/lib/api-client';
-import { asList, PaginatedResponse } from '@/lib/api-utils';
-import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { FormMessage } from '@/components/auth/form-message';
+import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import {
   HelpCircle,
   Plus,
-  Trash2,
-  Edit2,
   Search,
-  CheckCircle2,
-  Radio,
-  CheckSquare,
-  Hash,
-  Loader2,
+  Menu,
   X,
-  Sparkles,
-  Download,
 } from 'lucide-react';
+import { apiClient, ApiError } from '@/lib/api-client';
+import { asList, PaginatedResponse } from '@/lib/api-utils';
+import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
+import {
+  QuestionTree,
+  QuestionTypeTabs,
+  QuestionFormModal,
+  QuestionList,
+  QuestionItem,
+  QuestionCounts,
+  TreeExam,
+  TreeSelection,
+  QuestionTypeFilter,
+} from '@/components/admin/questions';
 
-interface QuestionOptionData {
-  id?: string;
-  option_text: string;
-  is_correct: boolean;
-}
+function AdminQuestionsContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
-interface PYQMetaData {
-  id?: string;
-  exam?: string;
-  exam_name?: string;
-  year?: number;
-  shift_or_paper?: string;
-}
+  // URL-synced states
+  const initialType = (searchParams.get('type')?.toUpperCase() as QuestionTypeFilter) || 'ALL';
 
-interface QuestionItem {
-  id: string;
-  subject?: number;
-  subject_name?: string;
-  subject_label?: string;
-  class_name?: string;
-  exam_name?: string;
-  chapter?: string;
-  chapter_name?: string;
-  question_text: string;
-  solution_text?: string;
-  solution_video_url?: string;
-  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
-  question_type: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
-  options: QuestionOptionData[];
-  pyq_meta?: PYQMetaData;
-  created_at?: string;
-}
+  // Library Tree State
+  const [tree, setTree] = useState<TreeExam[]>([]);
+  const [isTreeLoading, setIsTreeLoading] = useState(true);
+  const [isMobileTreeOpen, setIsMobileTreeOpen] = useState(false);
+  const [treeSelection, setTreeSelection] = useState<TreeSelection>({ level: 'ALL' });
 
-interface OptionsLookup {
-  subjects: { id: number; name: string; slug: string; subject_label?: string; class_name?: string }[];
-  chapters: { id: string; name: string; subject_id: number; subject_name?: string; subject_label?: string }[];
-  exams: { id: string; name: string; slug: string }[];
-}
+  // Type Tab State
+  const [activeTypeTab, setActiveTypeTab] = useState<QuestionTypeFilter>(initialType);
 
-export default function AdminQuestionsPage() {
+  // Filter States
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterDifficulty, setFilterDifficulty] = useState<string>('');
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  // Questions Data & Counts
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [optionsLookup, setOptionsLookup] = useState<OptionsLookup>({
-    subjects: [],
-    chapters: [],
-    exams: [],
+  const [totalQuestions, setTotalQuestions] = useState(0);
+  const [isQuestionsLoading, setIsQuestionsLoading] = useState(true);
+  const [counts, setCounts] = useState<QuestionCounts>({
+    total: 0,
+    by_type: { SINGLE: 0, MULTIPLE: 0, NUMERICAL: 0 },
+    by_difficulty: { EASY: 0, MEDIUM: 0, HARD: 0 },
+    pyq: 0,
   });
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [formSuccess, setFormSuccess] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<QuestionItem | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  // Flat Exams lookup for modal PYQ tagging
+  const [examsLookup, setExamsLookup] = useState<Array<{ id: string; name: string }>>([]);
 
-  // Bulk selection & export state
+  // Selection & Bulk
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  // Filters
-  const [filterSubject, setFilterSubject] = useState<string>('');
-  const [filterChapter, setFilterChapter] = useState<string>('');
-  const [filterType, setFilterType] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  // Single Item Delete
+  const [deleteTarget, setDeleteTarget] = useState<QuestionItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  // Form State
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Modal State
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const [formSubject, setFormSubject] = useState<string>('');
-  const [formChapter, setFormChapter] = useState<string>('');
-  const [formQuestionType, setFormQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('SINGLE');
-  const [formDifficulty, setFormDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('MEDIUM');
-  const [formQuestionText, setFormQuestionText] = useState('');
-  const [formSolutionText, setFormSolutionText] = useState('');
-  const [formSolutionVideoUrl, setFormSolutionVideoUrl] = useState('');
+  // Feedback Alerts
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Options State
-  const [formOptions, setFormOptions] = useState<QuestionOptionData[]>([
-    { option_text: '', is_correct: true },
-    { option_text: '', is_correct: false },
-    { option_text: '', is_correct: false },
-    { option_text: '', is_correct: false },
-  ]);
-
-  // Numerical single option
-  const [formNumericalAnswer, setFormNumericalAnswer] = useState('');
-
-  // PYQ State
-  const [hasPYQ, setHasPYQ] = useState(false);
-  const [pyqExam, setPyqExam] = useState('');
-  const [pyqYear, setPyqYear] = useState<number>(new Date().getFullYear());
-  const [pyqShiftOrPaper, setPyqShiftOrPaper] = useState('');
-
-  // Pagination & Load More State
-  const [nextPageUrl, setNextPageUrl] = useState<string | null>(null);
-  const [totalCount, setTotalCount] = useState<number>(0);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-
-  // Load options lookup and questions
-  const fetchData = async () => {
-    setIsLoading(true);
+  // 1. Fetch Tree Hierarchy
+  const fetchTree = useCallback(async () => {
+    setIsTreeLoading(true);
     try {
-      const [optRes, qRes] = await Promise.all([
-        apiClient.get<OptionsLookup>('/admin-panel/options/'),
-        apiClient.get<QuestionItem[]>('/admin-panel/questions/'),
-      ]);
-      setOptionsLookup(optRes);
-      const list = asList<QuestionItem>(qRes);
-      setQuestions(list);
-      const paginated = qRes as unknown as PaginatedResponse<QuestionItem>;
-      setNextPageUrl(paginated?.next || null);
-      setTotalCount(paginated?.count ?? list.length);
+      const data = await apiClient.get<TreeExam[]>('/admin-panel/questions/tree/');
+      const treeData = asList<TreeExam>(data);
+      setTree(treeData);
+      setExamsLookup(treeData.map((e) => ({ id: e.id, name: e.name })));
     } catch (err: unknown) {
-      console.error('[Admin Questions fetchData error]', err);
-      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to load question bank data.';
-      setFormError(msg);
+      console.error('[AdminQuestions fetchTree error]', err);
     } finally {
-      setIsLoading(false);
+      setIsTreeLoading(false);
     }
-  };
-
-  const handleLoadMore = async () => {
-    if (!nextPageUrl || isLoadingMore) return;
-    setIsLoadingMore(true);
-    try {
-      const res = await apiClient.get<QuestionItem[] | PaginatedResponse<QuestionItem>>(nextPageUrl);
-      const list = asList<QuestionItem>(res);
-      setQuestions((prev) => [...prev, ...list]);
-      const paginated = res as unknown as PaginatedResponse<QuestionItem>;
-      setNextPageUrl(paginated?.next || null);
-    } catch (err: unknown) {
-      console.error('[Admin Questions handleLoadMore error]', err);
-    } finally {
-      setIsLoadingMore(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
   }, []);
 
-  const resetForm = () => {
-    setEditingId(null);
-    setFormSubject('');
-    setFormChapter('');
-    setFormQuestionType('SINGLE');
-    setFormDifficulty('MEDIUM');
-    setFormQuestionText('');
-    setFormSolutionText('');
-    setFormSolutionVideoUrl('');
-    setFormOptions([
-      { option_text: '', is_correct: true },
-      { option_text: '', is_correct: false },
-      { option_text: '', is_correct: false },
-      { option_text: '', is_correct: false },
-    ]);
-    setFormNumericalAnswer('');
-    setHasPYQ(false);
-    setPyqExam('');
-    setPyqYear(new Date().getFullYear());
-    setPyqShiftOrPaper('');
-    setFormError('');
-    setFormSuccess('');
-    setIsFormOpen(false);
-  };
+  useEffect(() => {
+    fetchTree();
+  }, [fetchTree]);
 
-  const handleOpenCreate = () => {
-    resetForm();
-    setIsFormOpen(true);
-  };
+  // 2. Build Filter Query String
+  const buildQuery = useCallback(
+    (overrideParams: Record<string, string | number | undefined> = {}) => {
+      const params = new URLSearchParams();
 
-  const handleStartEdit = (q: QuestionItem) => {
-    setEditingId(q.id);
-    setFormSubject(q.subject ? String(q.subject) : '');
-    setFormChapter(q.chapter ? String(q.chapter) : '');
-    setFormQuestionType(q.question_type);
-    setFormDifficulty(q.difficulty);
-    setFormQuestionText(q.question_text || '');
-    setFormSolutionText(q.solution_text || '');
-    setFormSolutionVideoUrl(q.solution_video_url || '');
-
-    if (q.question_type === 'NUMERICAL') {
-      const firstOpt = q.options && q.options.length > 0 ? q.options[0].option_text : '';
-      setFormNumericalAnswer(firstOpt);
-    } else {
-      if (q.options && q.options.length > 0) {
-        setFormOptions(q.options.map((o) => ({ option_text: o.option_text, is_correct: o.is_correct })));
-      } else {
-        setFormOptions([
-          { option_text: '', is_correct: true },
-          { option_text: '', is_correct: false },
-        ]);
+      // Tree scope
+      if (treeSelection.level === 'EXAM' && treeSelection.examId) {
+        params.set('exam', treeSelection.examId);
+      } else if (treeSelection.level === 'CLASS' && treeSelection.classId) {
+        params.set('class', treeSelection.classId);
+      } else if (treeSelection.level === 'SUBJECT' && treeSelection.subjectId) {
+        params.set('subject', String(treeSelection.subjectId));
+      } else if (treeSelection.level === 'CHAPTER' && treeSelection.chapterId) {
+        params.set('chapter', treeSelection.chapterId);
       }
-    }
 
-    if (q.pyq_meta) {
-      setHasPYQ(true);
-      setPyqExam(q.pyq_meta.exam ? String(q.pyq_meta.exam) : '');
-      setPyqYear(q.pyq_meta.year || new Date().getFullYear());
-      setPyqShiftOrPaper(q.pyq_meta.shift_or_paper || '');
-    } else {
-      setHasPYQ(false);
-      setPyqExam('');
-      setPyqYear(new Date().getFullYear());
-      setPyqShiftOrPaper('');
-    }
-
-    setFormError('');
-    setFormSuccess('');
-    setIsFormOpen(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOptionChange = (idx: number, text: string) => {
-    const updated = [...formOptions];
-    updated[idx].option_text = text;
-    setFormOptions(updated);
-  };
-
-  const handleSingleCorrectSelect = (selectedIdx: number) => {
-    const updated = formOptions.map((opt, idx) => ({
-      ...opt,
-      is_correct: idx === selectedIdx,
-    }));
-    setFormOptions(updated);
-  };
-
-  const handleMultipleCorrectToggle = (toggleIdx: number) => {
-    const updated = formOptions.map((opt, idx) =>
-      idx === toggleIdx ? { ...opt, is_correct: !opt.is_correct } : opt
-    );
-    setFormOptions(updated);
-  };
-
-  const handleAddOption = () => {
-    setFormOptions([...formOptions, { option_text: '', is_correct: false }]);
-  };
-
-  const handleRemoveOption = (removeIdx: number) => {
-    if (formOptions.length <= 2) {
-      setFormError('MCQ questions require at least 2 options.');
-      return;
-    }
-    const updated = formOptions.filter((_, idx) => idx !== removeIdx);
-    // If the removed option was the only correct one in SINGLE, default first to true
-    if (formQuestionType === 'SINGLE' && !updated.some((o) => o.is_correct)) {
-      if (updated.length > 0) updated[0].is_correct = true;
-    }
-    setFormOptions(updated);
-  };
-
-  const validateClientSide = (): string | null => {
-    if (!formQuestionText.trim()) {
-      return 'Question text cannot be empty.';
-    }
-
-    if (formQuestionType === 'NUMERICAL') {
-      if (!formNumericalAnswer.trim()) {
-        return 'Please provide the numerical answer value.';
+      // Type Tab
+      if (activeTypeTab === 'PYQ') {
+        params.set('pyq', 'true');
+      } else if (activeTypeTab !== 'ALL') {
+        params.set('question_type', activeTypeTab);
       }
-    } else {
-      if (formOptions.length < 2) {
-        return 'Questions must have at least 2 options.';
+
+      // Difficulty
+      if (filterDifficulty) {
+        params.set('difficulty', filterDifficulty);
       }
-      for (let i = 0; i < formOptions.length; i++) {
-        if (!formOptions[i].option_text.trim()) {
-          return `Option ${i + 1} text cannot be empty.`;
+
+      // Search
+      if (searchQuery.trim()) {
+        params.set('q', searchQuery.trim());
+      }
+
+      // Overrides
+      for (const [k, v] of Object.entries(overrideParams)) {
+        if (v !== undefined && v !== '') {
+          params.set(k, String(v));
+        } else {
+          params.delete(k);
         }
       }
-      const correctCount = formOptions.filter((o) => o.is_correct).length;
-      if (formQuestionType === 'SINGLE') {
-        if (correctCount !== 1) {
-          return 'Single Choice questions must have exactly 1 correct answer.';
-        }
-      } else if (formQuestionType === 'MULTIPLE') {
-        if (correctCount < 1) {
-          return 'Multiple Choice questions must have at least 1 correct answer.';
-        }
-      }
-    }
 
-    if (hasPYQ && !pyqExam) {
-      return 'Please select the target Exam for this PYQ entry.';
-    }
+      return params.toString();
+    },
+    [treeSelection, activeTypeTab, filterDifficulty, searchQuery]
+  );
 
-    return null;
-  };
-
-  const handleFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    setFormSuccess('');
-
-    const validationError = validateClientSide();
-    if (validationError) {
-      setFormError(validationError);
-      return;
-    }
-
-    setIsSaving(true);
-
+  // 3. Fetch Counts & Questions List
+  const fetchQuestionsAndCounts = useCallback(async () => {
+    setIsQuestionsLoading(true);
     try {
-      const payload: Record<string, unknown> = {
-        question_text: formQuestionText.trim(),
-        question_type: formQuestionType,
-        difficulty: formDifficulty,
-        solution_text: formSolutionText.trim(),
-        solution_video_url: formSolutionVideoUrl.trim() || null,
-      };
+      const qsQuery = buildQuery({ page, page_size: pageSize });
+      const countsQuery = buildQuery();
 
-      if (formSubject) payload.subject = Number(formSubject);
-      if (formChapter) payload.chapter = formChapter;
+      const [qRes, cRes] = await Promise.all([
+        apiClient.get<PaginatedResponse<QuestionItem>>(`/admin-panel/questions/?${qsQuery}`),
+        apiClient.get<QuestionCounts>(`/admin-panel/questions/counts/?${countsQuery}`),
+      ]);
 
-      if (formQuestionType === 'NUMERICAL') {
-        payload.options = [
-          {
-            option_text: formNumericalAnswer.trim(),
-            is_correct: true,
-          },
-        ];
-      } else {
-        payload.options = formOptions.map((opt) => ({
-          option_text: opt.option_text.trim(),
-          is_correct: opt.is_correct,
-        }));
+      if (qRes) {
+        setQuestions(asList<QuestionItem>(qRes));
+        setTotalQuestions(qRes.count || (Array.isArray(qRes) ? qRes.length : 0));
       }
 
-      if (hasPYQ && pyqExam) {
-        payload.pyq_exam = pyqExam;
-        payload.pyq_year = Number(pyqYear);
-        payload.pyq_shift_or_paper = pyqShiftOrPaper.trim();
-      } else {
-        payload.pyq_exam = null;
-        payload.pyq_year = null;
-        payload.pyq_shift_or_paper = '';
+      if (cRes) {
+        setCounts(cRes);
       }
-
-      if (editingId) {
-        await apiClient.put(`/admin-panel/questions/${editingId}/`, payload);
-        setFormSuccess('Question updated successfully!');
-      } else {
-        await apiClient.post('/admin-panel/questions/', payload);
-        setFormSuccess('Question created and cataloged successfully!');
-      }
-
-      await fetchData();
-      setTimeout(() => {
-        resetForm();
-      }, 800);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error saving question.';
-      setFormError(msg);
+      console.error('[AdminQuestions fetch error]', err);
+      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to load questions.';
+      setFeedback({ type: 'error', message: msg });
     } finally {
-      setIsSaving(false);
+      setIsQuestionsLoading(false);
+    }
+  }, [buildQuery, page, pageSize]);
+
+  useEffect(() => {
+    fetchQuestionsAndCounts();
+  }, [fetchQuestionsAndCounts]);
+
+  // Sync Tab with URL
+  const handleTabChange = (newTab: QuestionTypeFilter) => {
+    setActiveTypeTab(newTab);
+    setPage(1);
+    setSelectedIds([]);
+
+    const params = new URLSearchParams(searchParams.toString());
+    if (newTab === 'ALL') {
+      params.delete('type');
+    } else {
+      params.set('type', newTab.toLowerCase());
+    }
+    router.replace(`?${params.toString()}`);
+  };
+
+  // Tree Selection Handler
+  const handleTreeSelect = (selection: TreeSelection) => {
+    setTreeSelection(selection);
+    setPage(1);
+    setSelectedIds([]);
+    setIsMobileTreeOpen(false);
+  };
+
+  // Selection Checkboxes
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllOnPage = () => {
+    const pageIds = questions.map((q) => q.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
     }
   };
 
-  const handleDelete = async () => {
+  // Delete Single Question
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
     try {
       await apiClient.delete(`/admin-panel/questions/${deleteTarget.id}/`);
-      setQuestions((prev) => prev.filter((q) => q.id !== deleteTarget.id));
-      setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
+      setFeedback({ type: 'success', message: 'Question deleted successfully.' });
       setDeleteTarget(null);
+      setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
+      await Promise.all([fetchQuestionsAndCounts(), fetchTree()]);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete question.';
-      alert(msg);
+      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to delete question.';
+      setFeedback({ type: 'error', message: msg });
     } finally {
       setIsDeleting(false);
     }
   };
 
+  // Bulk Delete
   const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
     setIsBulkDeleting(true);
     try {
       await Promise.all(
-        selectedIds.map((id) => apiClient.delete(`/admin-panel/questions/${id}/`).catch(() => null))
+        selectedIds.map((id) => apiClient.delete(`/admin-panel/questions/${id}/`))
       );
-      setQuestions((prev) => prev.filter((q) => !selectedIds.includes(q.id)));
+      setFeedback({
+        type: 'success',
+        message: `Successfully deleted ${selectedIds.length} question(s).`,
+      });
       setSelectedIds([]);
       setBulkDeleteOpen(false);
+      await Promise.all([fetchQuestionsAndCounts(), fetchTree()]);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Error during bulk deletion.');
+      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Bulk delete encountered an issue.';
+      setFeedback({ type: 'error', message: msg });
     } finally {
       setIsBulkDeleting(false);
     }
   };
 
-  const exportToCSV = () => {
-    if (filteredQuestions.length === 0) return;
-    const headers = ['ID', 'Subject', 'Chapter', 'Type', 'Difficulty', 'Question Text', 'Options', 'Solution', 'PYQ'];
-    const rows = filteredQuestions.map((q) => [
-      `"${q.id}"`,
-      `"${q.subject_name || ''}"`,
-      `"${q.chapter_name || ''}"`,
-      q.question_type,
-      q.difficulty,
-      `"${q.question_text.replace(/"/g, '""')}"`,
-      `"${(q.options || []).map((o, i) => `${String.fromCharCode(65 + i)}: ${o.option_text} [${o.is_correct ? 'CORRECT' : ''}]`).join('; ').replace(/"/g, '""')}"`,
-      `"${(q.solution_text || '').replace(/"/g, '""')}"`,
-      q.pyq_meta ? `"${q.pyq_meta.exam_name || ''} ${q.pyq_meta.year || ''}"` : 'No',
-    ]);
+  // Export Selected
+  const handleExport = (format: 'json' | 'csv') => {
+    const targetQuestions =
+      selectedIds.length > 0
+        ? questions.filter((q) => selectedIds.includes(q.id))
+        : questions;
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `adept_questions_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (targetQuestions.length === 0) {
+      setFeedback({ type: 'error', message: 'No questions available to export.' });
+      return;
+    }
+
+    if (format === 'json') {
+      const jsonStr = JSON.stringify(targetQuestions, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `questions-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } else {
+      const headers = ['ID', 'Type', 'Difficulty', 'Subject', 'Chapter', 'Question', 'Correct Answer'];
+      const rows = targetQuestions.map((q) => {
+        let answer = '';
+        if (q.question_type === 'NUMERICAL') {
+          answer = `${q.numerical_lower_bound ?? ''} - ${q.numerical_upper_bound ?? ''}`;
+        } else {
+          answer = q.options
+            .filter((o) => o.is_correct)
+            .map((o) => o.option_text)
+            .join(' | ');
+        }
+        return [
+          q.id,
+          q.question_type,
+          q.difficulty,
+          q.subject_name || '',
+          q.chapter_name || '',
+          `"${(q.question_text || '').replace(/"/g, '""')}"`,
+          `"${answer.replace(/"/g, '""')}"`,
+        ];
+      });
+
+      const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `questions-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    setFeedback({
+      type: 'success',
+      message: `Exported ${targetQuestions.length} questions as ${format.toUpperCase()}.`,
+    });
   };
 
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
-      if (filterSubject && String(q.subject) !== filterSubject) return false;
-      if (filterChapter && String(q.chapter) !== filterChapter) return false;
-      if (filterType && q.question_type !== filterType) return false;
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const textMatch = q.question_text.toLowerCase().includes(query);
-        const chapterMatch = q.chapter_name?.toLowerCase().includes(query);
-        const subjectMatch = q.subject_name?.toLowerCase().includes(query);
-        if (!textMatch && !chapterMatch && !subjectMatch) return false;
+  // Save (Create/Update) Question from Modal
+  const handleSaveQuestion = async (payload: Partial<QuestionItem>) => {
+    setIsSaving(true);
+    try {
+      if (editingQuestion) {
+        await apiClient.put(`/admin-panel/questions/${editingQuestion.id}/`, payload);
+        setFeedback({ type: 'success', message: 'Question updated successfully.' });
+      } else {
+        await apiClient.post('/admin-panel/questions/', payload);
+        setFeedback({ type: 'success', message: 'Question created successfully.' });
       }
-      return true;
-    });
-  }, [questions, filterSubject, filterChapter, filterType, searchQuery]);
+      setIsFormOpen(false);
+      setEditingQuestion(null);
+      await Promise.all([fetchQuestionsAndCounts(), fetchTree()]);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Title & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5 pb-12">
+      {/* PAGE HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-white flex items-center gap-2">
-            <HelpCircle className="w-6 h-6 text-indigo-400" />
-            <span>Question Repository</span>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
+            <HelpCircle className="w-6 h-6 text-brand-400" />
+            Academic Question Bank
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Create, categorize, and validate Single, Multiple, and Numerical JEE questions.
+          <p className="text-sm text-slate-400">
+            Exam and chapter-scoped library of Single Choice, Multiple Choice, and Numerical problems.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          {/* Mobile tree toggle */}
           <Button
+            type="button"
             variant="outline"
-            size="sm"
-            onClick={exportToCSV}
-            disabled={filteredQuestions.length === 0}
-            className="border-slate-800 text-xs gap-1.5 text-slate-300 hover:text-white"
+            onClick={() => setIsMobileTreeOpen(true)}
+            className="lg:hidden border-slate-800 text-slate-300 flex items-center gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <Menu className="w-4 h-4 text-brand-400" />
+            <span>Syllabus Tree</span>
           </Button>
 
-          {!isFormOpen && (
-            <Button
-              variant="primary"
-              onClick={handleOpenCreate}
-              className="bg-indigo-600 hover:bg-indigo-700 text-xs gap-1.5 shadow-indigo-600/20"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Question</span>
-            </Button>
-          )}
+          <Button
+            onClick={() => {
+              setEditingQuestion(null);
+              setIsFormOpen(true);
+            }}
+            className="bg-brand-500 hover:bg-brand-600 text-white flex items-center gap-2 shadow-lg shadow-brand-500/20"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Question</span>
+          </Button>
         </div>
       </div>
 
-      {/* Dynamic Creation / Edit Modal or Card */}
-      {isFormOpen && (
-        <Card className="p-5 sm:p-6 bg-slate-900 border-indigo-900/60 shadow-xl shadow-black/40">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <h2 className="text-base font-bold text-white">
-                {editingId ? 'Edit Question' : 'Create New JEE Question'}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={resetForm}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="mt-4">
-            <FormMessage type="error" message={formError} />
-            <FormMessage type="success" message={formSuccess} />
-          </div>
-
-          <form onSubmit={handleFormSubmit} className="mt-4 space-y-5">
-            {/* Subject, Chapter, Type, Difficulty Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Subject
-                </label>
-                <select
-                  value={formSubject}
-                  onChange={(e) => setFormSubject(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">Auto-derive from Chapter</option>
-                  {optionsLookup.subjects.map((sub) => (
-                    <option key={sub.id} value={sub.id}>
-                      {sub.subject_label || (sub.class_name ? `${sub.class_name} · ${sub.name}` : sub.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Chapter
-                </label>
-                <select
-                  value={formChapter}
-                  onChange={(e) => setFormChapter(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">Select Chapter...</option>
-                  {optionsLookup.chapters.map((ch) => (
-                    <option key={ch.id} value={ch.id}>
-                      {ch.subject_name ? `[${ch.subject_name}] ` : ''}{ch.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Question Type
-                </label>
-                <select
-                  value={formQuestionType}
-                  onChange={(e) => setFormQuestionType(e.target.value as 'SINGLE' | 'MULTIPLE' | 'NUMERICAL')}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="SINGLE">Single Choice (1 Correct)</option>
-                  <option value="MULTIPLE">Multiple Choice (&ge;1 Correct)</option>
-                  <option value="NUMERICAL">Numerical / Integer</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Difficulty Level
-                </label>
-                <select
-                  value={formDifficulty}
-                  onChange={(e) => setFormDifficulty(e.target.value as 'EASY' | 'MEDIUM' | 'HARD')}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="EASY">Easy</option>
-                  <option value="MEDIUM">Medium</option>
-                  <option value="HARD">Hard</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Question Text */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Question Statement <span className="text-red-400">*</span>
-              </label>
-              <textarea
-                rows={3}
-                value={formQuestionText}
-                onChange={(e) => setFormQuestionText(e.target.value)}
-                placeholder="Enter complete question statement, formulas, or scenario..."
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none font-mono"
-                required
-              />
-            </div>
-
-            {/* Options Management by Question Type */}
-            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                    Answer & Options Specification
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    {formQuestionType === 'SINGLE' && '(Single correct: click radio for the verified answer)'}
-                    {formQuestionType === 'MULTIPLE' && '(Multi correct: check all valid answers)'}
-                    {formQuestionType === 'NUMERICAL' && '(Numerical: exact value / integer)'}
-                  </span>
-                </div>
-
-                {formQuestionType !== 'NUMERICAL' && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleAddOption}
-                    className="border-slate-800 text-[11px] py-1 h-7 gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add Option</span>
-                  </Button>
-                )}
-              </div>
-
-              {formQuestionType === 'NUMERICAL' ? (
-                <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">
-                    Correct Value / Integer Answer
-                  </label>
-                  <div className="flex items-center gap-2 max-w-sm">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-950 border border-indigo-800/60 flex items-center justify-center text-indigo-400">
-                      <Hash className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="text"
-                      value={formNumericalAnswer}
-                      onChange={(e) => setFormNumericalAnswer(e.target.value)}
-                      placeholder="e.g. 42 or 3.14"
-                      className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      required
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {formOptions.map((opt, idx) => {
-                    const optionLetter = String.fromCharCode(65 + idx);
-                    return (
-                      <div
-                        key={idx}
-                        className={`flex items-center gap-2.5 p-2 rounded-lg border transition-all ${
-                          opt.is_correct
-                            ? 'bg-emerald-950/20 border-emerald-800/60'
-                            : 'bg-slate-900/60 border-slate-800'
-                        }`}
-                      >
-                        {/* Toggle button */}
-                        {formQuestionType === 'SINGLE' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleSingleCorrectSelect(idx)}
-                            className={`p-1.5 rounded-md flex items-center justify-center transition-colors ${
-                              opt.is_correct
-                                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800'
-                            }`}
-                            title="Set as correct answer"
-                          >
-                            <Radio className="w-4 h-4" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleMultipleCorrectToggle(idx)}
-                            className={`p-1.5 rounded-md flex items-center justify-center transition-colors ${
-                              opt.is_correct
-                                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800'
-                            }`}
-                            title="Toggle correct answer"
-                          >
-                            <CheckSquare className="w-4 h-4" />
-                          </button>
-                        )}
-
-                        <span className="text-xs font-bold text-slate-400 w-4">{optionLetter}.</span>
-
-                        <input
-                          type="text"
-                          value={opt.option_text}
-                          onChange={(e) => handleOptionChange(idx, e.target.value)}
-                          placeholder={`Option ${optionLetter} text`}
-                          className="flex-1 bg-transparent border-none text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-0"
-                          required
-                        />
-
-                        {opt.is_correct && (
-                          <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
-                            CORRECT
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOption(idx)}
-                          className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10"
-                          title="Remove option"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Solution & Video URL */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Detailed Solution Text (Optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={formSolutionText}
-                  onChange={(e) => setFormSolutionText(e.target.value)}
-                  placeholder="Step-by-step derivation or reasoning..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Solution Video URL (Optional)
-                </label>
-                <input
-                  type="url"
-                  value={formSolutionVideoUrl}
-                  onChange={(e) => setFormSolutionVideoUrl(e.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-
-            {/* PYQ Toggle & Fields */}
-            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-3">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={hasPYQ}
-                  onChange={(e) => setHasPYQ(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-slate-950"
-                />
-                <span className="text-xs font-bold text-slate-300">
-                  Tag as Previous Year Question (PYQ)
-                </span>
-              </label>
-
-              {hasPYQ && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      Exam <span className="text-red-400">*</span>
-                    </label>
-                    <select
-                      value={pyqExam}
-                      onChange={(e) => setPyqExam(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      required={hasPYQ}
-                    >
-                      <option value="">Select Exam...</option>
-                      {optionsLookup.exams.map((ex) => (
-                        <option key={ex.id} value={ex.id}>
-                          {ex.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      Year <span className="text-red-400">*</span>
-                    </label>
-                    <input
-                      type="number"
-                      value={pyqYear}
-                      onChange={(e) => setPyqYear(Number(e.target.value))}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      required={hasPYQ}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      Shift / Paper
-                    </label>
-                    <input
-                      type="text"
-                      value={pyqShiftOrPaper}
-                      onChange={(e) => setPyqShiftOrPaper(e.target.value)}
-                      placeholder="e.g. Shift 1 or Paper 2"
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Form Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={resetForm}
-                disabled={isSaving}
-                className="border-slate-800 text-xs"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={isSaving}
-                className="bg-indigo-600 hover:bg-indigo-700 text-xs gap-1.5 shadow-indigo-600/20"
-              >
-                {isSaving ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{editingId ? 'Update Question' : 'Save Question'}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
-        </Card>
+      {/* FEEDBACK ALERT */}
+      {feedback && (
+        <div
+          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm animate-in fade-in ${
+            feedback.type === 'success'
+              ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border border-rose-500/30 text-rose-300'
+          }`}
+        >
+          <span>{feedback.message}</span>
+          <button
+            onClick={() => setFeedback(null)}
+            className="text-xs opacity-70 hover:opacity-100 transition-opacity"
+          >
+            ✕
+          </button>
+        </div>
       )}
 
-      {/* Filter and Search Bar */}
-      <Card className="p-4 bg-slate-900/60 border-slate-800">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search question text or chapter..."
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-
-          <div>
-            <select
-              value={filterSubject}
-              onChange={(e) => setFilterSubject(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="">All Subjects</option>
-              {optionsLookup.subjects.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.subject_label || (sub.class_name ? `${sub.class_name} · ${sub.name}` : sub.name)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={filterChapter}
-              onChange={(e) => setFilterChapter(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="">All Chapters</option>
-              {optionsLookup.chapters.map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  {ch.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="">All Question Types</option>
-              <option value="SINGLE">Single Choice</option>
-              <option value="MULTIPLE">Multiple Choice</option>
-              <option value="NUMERICAL">Numerical</option>
-            </select>
-          </div>
+      {/* MAIN TWO-COLUMN WORKSPACE */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* DESKTOP LEFT TREE COLUMN (3.5 / 12) */}
+        <div className="hidden lg:block lg:col-span-4 xl:col-span-3 sticky top-4 max-h-[calc(100vh-6rem)]">
+          <QuestionTree
+            tree={tree}
+            selection={treeSelection}
+            onSelect={handleTreeSelect}
+            onRefreshTree={fetchTree}
+            isLoading={isTreeLoading}
+          />
         </div>
-      </Card>
 
-      {/* Questions List */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-400 px-1 py-1 gap-2">
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 cursor-pointer select-none text-slate-300">
-              <input
-                type="checkbox"
-                checked={filteredQuestions.length > 0 && selectedIds.length === filteredQuestions.length}
-                onChange={(e) => {
-                  setSelectedIds(e.target.checked ? filteredQuestions.map((q) => q.id) : []);
-                }}
-                className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-              />
-              <span className="font-semibold text-xs">Select All</span>
-            </label>
-            <span>Showing {filteredQuestions.length} questions</span>
-          </div>
-
-          {selectedIds.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-indigo-400 font-semibold">{selectedIds.length} selected</span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setBulkDeleteOpen(true)}
-                className="h-7 px-2.5 text-xs text-rose-400 border-rose-900/60 hover:bg-rose-950/40 gap-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Selected</span>
-              </Button>
+        {/* MOBILE DRAWER TREE */}
+        {isMobileTreeOpen && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm lg:hidden flex">
+            <div className="w-5/6 max-w-sm h-full bg-slate-900 border-r border-slate-800 p-3 flex flex-col shadow-2xl animate-in slide-in-from-left">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-2">
+                <span className="text-sm font-bold text-slate-100">Browse Syllabus</span>
+                <button
+                  onClick={() => setIsMobileTreeOpen(false)}
+                  className="p-1 text-slate-400 hover:text-slate-200"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                <QuestionTree
+                  tree={tree}
+                  selection={treeSelection}
+                  onSelect={handleTreeSelect}
+                  onRefreshTree={fetchTree}
+                  isLoading={isTreeLoading}
+                />
+              </div>
             </div>
-          )}
-        </div>
-
-        {isLoading ? (
-          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
-            <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
-            <span>Loading question catalog...</span>
           </div>
-        ) : filteredQuestions.length === 0 ? (
-          <Card className="p-8 text-center bg-slate-900/40 border-slate-800 text-slate-500 text-xs">
-            No questions match your selected criteria.
-          </Card>
-        ) : (
-          filteredQuestions.map((q) => (
-            <Card
-              key={q.id}
-              className={`p-4 sm:p-5 bg-slate-900/60 border-slate-800 hover:border-slate-700 transition-all space-y-3 ${
-                selectedIds.includes(q.id) ? 'ring-1 ring-indigo-500/50 bg-indigo-950/15' : ''
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(q.id)}
-                    onChange={(e) => {
-                      setSelectedIds((prev) =>
-                        e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id)
-                      );
-                    }}
-                    className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                  />
-
-                  <Badge variant="purple" className="border-indigo-800 text-indigo-300 font-mono text-[10px]">
-                    {q.question_type}
-                  </Badge>
-
-                  <Badge
-                    variant={
-                      q.difficulty === 'EASY'
-                        ? 'emerald'
-                        : q.difficulty === 'MEDIUM'
-                        ? 'amber'
-                        : 'rose'
-                    }
-                    className="text-[10px]"
-                  >
-                    {q.difficulty}
-                  </Badge>
-
-                  {(q.subject_label || q.subject_name) && (
-                    <span className="text-xs font-semibold text-slate-300">
-                      {q.subject_label || q.subject_name}
-                    </span>
-                  )}
-                  {q.chapter_name && (
-                    <span className="text-xs text-slate-500">
-                      &bull; {q.chapter_name}
-                    </span>
-                  )}
-
-                  {q.pyq_meta && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                      PYQ {q.pyq_meta.exam_name} {q.pyq_meta.year} {q.pyq_meta.shift_or_paper}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 self-end sm:self-auto">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleStartEdit(q)}
-                    className="border-slate-800 text-xs py-1 h-7 px-2.5 gap-1 hover:text-indigo-400"
-                  >
-                    <Edit2 className="w-3 h-3" />
-                    <span>Edit</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setDeleteTarget(q)}
-                    className="border-slate-800 text-xs py-1 h-7 px-2.5 gap-1 hover:text-red-400 hover:border-red-800/40"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Delete</span>
-                  </Button>
-                </div>
-              </div>
-
-              {/* Question Text */}
-              <div className="text-xs sm:text-sm text-slate-200 font-mono leading-relaxed bg-slate-950/40 p-3 rounded-lg border border-slate-900">
-                {q.question_text}
-              </div>
-
-              {/* Options display */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                {q.options &&
-                  q.options.map((opt, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-mono border ${
-                        opt.is_correct
-                          ? 'bg-emerald-950/20 border-emerald-800/60 text-emerald-300 font-bold'
-                          : 'bg-slate-950/50 border-slate-900 text-slate-400'
-                      }`}
-                    >
-                      <span className="w-4 text-slate-500">{String.fromCharCode(65 + idx)}.</span>
-                      <span className="truncate flex-1">{opt.option_text}</span>
-                      {opt.is_correct && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                    </div>
-                  ))}
-              </div>
-            </Card>
-          ))
         )}
 
-        {nextPageUrl && (
-          <div className="py-4 flex justify-center">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isLoadingMore}
-              onClick={handleLoadMore}
-              className="border-slate-800 text-xs text-slate-300 hover:text-white"
-            >
-              {isLoadingMore ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                  Loading more questions...
-                </>
-              ) : (
-                `Load More Questions (Showing ${questions.length} of ${totalCount})`
+        {/* RIGHT QUESTIONS LIST & TOOLBAR (8.5 / 12) */}
+        <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+          {/* TOP STICKY TAB BAR */}
+          <QuestionTypeTabs
+            activeTab={activeTypeTab}
+            onChangeTab={handleTabChange}
+            counts={counts}
+          />
+
+          {/* ACTIVE SCOPE PILL / TOOLBAR */}
+          <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Scope Breadcrumb */}
+            <div className="flex items-center gap-2 text-xs truncate">
+              <span className="text-slate-500 shrink-0 font-medium">Scope:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-brand-300 font-semibold truncate border border-slate-700/60">
+                {treeSelection.level === 'ALL'
+                  ? 'All Library Questions'
+                  : treeSelection.name || treeSelection.level}
+              </span>
+              {treeSelection.level !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => handleTreeSelect({ level: 'ALL' })}
+                  className="text-xs text-slate-400 hover:text-slate-200 underline shrink-0"
+                >
+                  Clear filter
+                </button>
               )}
-            </Button>
+            </div>
+
+            {/* Search & Difficulty Filter Toolbar */}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 sm:w-56">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-500" />
+                <input
+                  type="text"
+                  placeholder="Search problem text..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <select
+                value={filterDifficulty}
+                onChange={(e) => {
+                  setFilterDifficulty(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-brand-500"
+              >
+                <option value="">All Difficulties</option>
+                <option value="EASY">Easy</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HARD">Hard</option>
+              </select>
+            </div>
           </div>
-        )}
+
+          {/* QUESTIONS LIST */}
+          <QuestionList
+            questions={questions}
+            selectedIds={selectedIds}
+            onToggleSelect={handleToggleSelect}
+            onSelectAll={handleSelectAllOnPage}
+            onClearSelection={() => setSelectedIds([])}
+            onEdit={(q) => {
+              setEditingQuestion(q);
+              setIsFormOpen(true);
+            }}
+            onDelete={(q) => setDeleteTarget(q)}
+            onBulkDelete={() => setBulkDeleteOpen(true)}
+            onExport={handleExport}
+            page={page}
+            totalCount={totalQuestions}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            isLoading={isQuestionsLoading}
+          />
+        </div>
       </div>
 
-      {/* Single Question Delete Confirmation */}
+      {/* QUESTION FORM MODAL */}
+      <QuestionFormModal
+        isOpen={isFormOpen}
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingQuestion(null);
+        }}
+        onSave={handleSaveQuestion}
+        editingQuestion={editingQuestion}
+        treeSelection={treeSelection}
+        defaultType={activeTypeTab === 'ALL' || activeTypeTab === 'PYQ' ? 'SINGLE' : activeTypeTab}
+        exams={examsLookup}
+        isSaving={isSaving}
+      />
+
+      {/* SINGLE DELETE CONFIRM DIALOG */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDelete}
         title="Delete Question"
-        description={
-          deleteTarget ? (
-            <div className="space-y-2">
-              <p>Are you sure you want to permanently delete this question? This action cannot be undone.</p>
-              <p className="text-xs font-mono p-2.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 line-clamp-2">
-                &ldquo;{deleteTarget.question_text}&rdquo;
-              </p>
-            </div>
-          ) : ''
-        }
-        confirmText="Confirm Delete"
-        variant="danger"
+        description="Are you sure you want to permanently delete this question from the question bank? This action cannot be undone."
+        confirmText={isDeleting ? 'Deleting...' : 'Delete Question'}
         isLoading={isDeleting}
+        variant="danger"
+        onConfirm={handleConfirmDelete}
       />
 
-      {/* Bulk Delete Confirmation */}
+      {/* BULK DELETE CONFIRM DIALOG */}
       <ConfirmDialog
         open={bulkDeleteOpen}
         onClose={() => setBulkDeleteOpen(false)}
-        onConfirm={handleBulkDelete}
-        title={`Delete ${selectedIds.length} Questions?`}
-        description={`Are you sure you want to delete all ${selectedIds.length} selected questions from the question bank? This action cannot be undone.`}
-        confirmText="Delete All"
-        variant="danger"
+        title={`Delete ${selectedIds.length} Selected Question(s)`}
+        description={`Are you sure you want to delete ${selectedIds.length} questions from the library? This action is permanent and cannot be reversed.`}
+        confirmText={isBulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Questions`}
         isLoading={isBulkDeleting}
+        variant="danger"
+        onConfirm={handleBulkDelete}
       />
     </div>
+  );
+}
+
+export default function AdminQuestionsPage() {
+  return (
+    <Suspense fallback={<div className="p-16 text-center text-slate-400">Loading Question Bank...</div>}>
+      <AdminQuestionsContent />
+    </Suspense>
   );
 }

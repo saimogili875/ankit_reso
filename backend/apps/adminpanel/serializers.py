@@ -97,6 +97,7 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
             'class_id', 'class_name', 'exam_id', 'exam_name',
             'chapter', 'chapter_name', 'question_text', 'solution_text',
             'solution_video_url', 'difficulty', 'question_type',
+            'numerical_lower_bound', 'numerical_upper_bound',
             'options', 'pyq_meta', 'pyq_exam', 'pyq_year', 'pyq_shift_or_paper',
             'created_at', 'updated_at'
         ]
@@ -161,14 +162,21 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
                         {"options": "Multiple choice questions must have at least 1 correct option."}
                     )
             elif q_type == Question.QuestionType.NUMERICAL:
-                if len(options_data) != 1:
+                if len(options_data) > 1:
                     raise serializers.ValidationError(
-                        {"options": "Numerical questions must have exactly 1 option representing the answer."}
+                        {"options": "Numerical questions can have at most 1 option representing the answer."}
                     )
-                if not options_data[0].get('is_correct'):
+                if len(options_data) == 1 and not options_data[0].get('is_correct'):
                     raise serializers.ValidationError(
                         {"options": "The numerical answer option must be marked as correct."}
                     )
+
+        q_type = data.get('question_type', getattr(self.instance, 'question_type', Question.QuestionType.SINGLE_CHOICE))
+        if q_type == Question.QuestionType.NUMERICAL:
+            num_lower = data.get('numerical_lower_bound', getattr(self.instance, 'numerical_lower_bound', None))
+            num_upper = data.get('numerical_upper_bound', getattr(self.instance, 'numerical_upper_bound', None))
+            if num_lower is not None and num_upper is not None and num_lower > num_upper:
+                raise serializers.ValidationError({"numerical_upper_bound": "Upper bound must be greater than or equal to lower bound."})
 
         return data
 
