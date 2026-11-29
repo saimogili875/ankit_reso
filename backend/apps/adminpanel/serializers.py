@@ -11,7 +11,7 @@ from apps.academics.models import (
 from apps.content.models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt,
     ScheduleEvent, Notification,
-    LandingBanner, LandingBannerSettings
+    LandingBanner, LandingBannerSettings, StudentResult
 )
 from apps.questions.models import (
     Question, QuestionOption, PYQ, DPP, DPPQuestion
@@ -637,6 +637,12 @@ class AdminHeroSlideSerializer(serializers.ModelSerializer):
 class AdminQuickAccessSerializer(serializers.ModelSerializer):
     class Meta:
         model = QuickAccessItem
+        fields = '__all__'
+
+
+class AdminStudentResultSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StudentResult
         fields = '__all__'
 
 

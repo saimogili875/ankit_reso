@@ -31,7 +31,7 @@ from apps.academics.services import process_and_upload_course_image
 from apps.content.models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt,
     ScheduleEvent, Notification,
-    LandingBanner, LandingBannerSettings
+    LandingBanner, LandingBannerSettings, StudentResult
 )
 from apps.questions.models import Question, QuestionOption, DPP, DPPQuestion
 from apps.materials.models import StudyMaterial
@@ -57,6 +57,7 @@ from .serializers import (
     AdminDPPSerializer,
     AdminHeroSlideSerializer,
     AdminQuickAccessSerializer,
+    AdminStudentResultSerializer,
     AdminCourseSerializer,
     AdminTestSeriesSerializer,
     AdminTestSerializer,
@@ -467,6 +468,68 @@ class QuickAccessViewSet(viewsets.ModelViewSet):
     queryset = QuickAccessItem.objects.all().order_by('order', 'title')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'description']
+
+
+class AdminStudentResultViewSet(viewsets.ModelViewSet):
+    """
+    Admin-only CRUD and photo upload management for StudentResult (toppers/achievements).
+    """
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminStudentResultSerializer
+    pagination_class = None
+    queryset = StudentResult.objects.all().order_by('display_order', '-year', '-created_at')
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['name', 'exam', 'rank', 'notes']
+    ordering_fields = ['display_order', 'year', 'created_at', 'name']
+
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-photo')
+    def upload_photo_standalone(self, request):
+        return self._handle_photo_upload(request)
+
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-photo')
+    def upload_photo_detail(self, request, pk=None):
+        result_obj = self.get_object()
+        return self._handle_photo_upload(request, result_obj=result_obj)
+
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    def upload_image_standalone(self, request):
+        return self._handle_photo_upload(request)
+
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    def upload_image_detail(self, request, pk=None):
+        result_obj = self.get_object()
+        return self._handle_photo_upload(request, result_obj=result_obj)
+
+    def _handle_photo_upload(self, request, result_obj=None):
+        uploaded_file = request.FILES.get('image') or request.FILES.get('file') or request.FILES.get('photo')
+        if not uploaded_file:
+            return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 5 MB max size check
+        MAX_SIZE = 5 * 1024 * 1024
+        if uploaded_file.size > MAX_SIZE:
+            return Response({'error': f'Image file size cannot exceed 5 MB ({uploaded_file.size / (1024*1024):.2f} MB).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Magic byte check
+        header = uploaded_file.read(16)
+        uploaded_file.seek(0)
+        is_jpeg = header.startswith(b'\xff\xd8\xff')
+        is_png = header.startswith(b'\x89PNG\r\n\x1a\n')
+        is_webp = header.startswith(b'RIFF') and b'WEBP' in header[:16]
+        if not (is_jpeg or is_png or is_webp):
+            return Response({'error': 'Invalid image format. Allowed formats are JPG, PNG, and WebP with valid magic bytes.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            from apps.academics.services import process_and_upload_course_image
+            hint = f"topper-{result_obj.id if result_obj else uuid.uuid4().hex[:8]}"
+            image_url, _ = process_and_upload_course_image(uploaded_file, filename_hint=hint)
+            if result_obj:
+                result_obj.photo = image_url
+                result_obj.save(update_fields=['photo'])
+            return Response({'image_url': image_url, 'photo_url': image_url, 'success': True}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Student result photo upload failed: %s", exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class ExamViewSet(viewsets.ModelViewSet):

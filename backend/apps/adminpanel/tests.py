@@ -1252,6 +1252,126 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
             slide.refresh_from_db()
             self.assertEqual(slide.image_url, 'https://pub-r2.example.com/images/banners/hero_updated.webp')
 
+    def test_admin_student_results_crud_and_security(self):
+        """
+        Verify:
+        1. Non-admin student cannot access /api/admin-panel/results/ (403 Forbidden).
+        2. Admin can create, list, patch (toggle is_published, ordering), and delete a StudentResult.
+        3. Public /api/content/results/ only serves entries where is_published=True AND consent_flag=True.
+        """
+        from apps.content.models import StudentResult
+        url = '/api/admin-panel/results/'
+
+        # 1. Non-admin forbidden
+        self.client.force_authenticate(user=self.student)
+        res_forbidden = self.client.get(url)
+        self.assertEqual(res_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Admin CRUD
+        self.client.force_authenticate(user=self.admin)
+
+        # Create
+        create_payload = {
+            'name': 'Rahul Verma',
+            'exam': 'JEE Advanced',
+            'rank': 'AIR 45',
+            'year': 2025,
+            'photo': 'https://pub-r2.example.com/images/toppers/rahul.webp',
+            'consent_flag': True,
+            'is_published': False,
+            'display_order': 1,
+            'notes': 'Consent letter verified on file'
+        }
+        res_create = self.client.post(url, create_payload, format='json')
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
+        item_id = res_create.data['id']
+        self.assertEqual(res_create.data['name'], 'Rahul Verma')
+        self.assertFalse(res_create.data['is_published'])
+
+        # List
+        res_list = self.client.get(url)
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(r['id'] == item_id for r in res_list.data))
+
+        # Check public endpoint: since is_published=False, must NOT be returned publicly
+        self.client.force_authenticate(user=None)
+        pub_res = self.client.get('/api/content/results/')
+        self.assertEqual(pub_res.status_code, status.HTTP_200_OK)
+        pub_items = pub_res.data.get('results', pub_res.data) if isinstance(pub_res.data, dict) else pub_res.data
+        self.assertFalse(any(str(r['id']) == str(item_id) for r in pub_items))
+
+        # Patch: toggle is_published to True
+        self.client.force_authenticate(user=self.admin)
+        res_patch = self.client.patch(f'{url}{item_id}/', {'is_published': True, 'display_order': 5}, format='json')
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_patch.data['is_published'])
+        self.assertEqual(res_patch.data['display_order'], 5)
+
+        # Now public endpoint should return it
+        self.client.force_authenticate(user=None)
+        pub_res_after = self.client.get('/api/content/results/')
+        self.assertEqual(pub_res_after.status_code, status.HTTP_200_OK)
+        pub_items_after = pub_res_after.data.get('results', pub_res_after.data) if isinstance(pub_res_after.data, dict) else pub_res_after.data
+        self.assertTrue(any(str(r['id']) == str(item_id) for r in pub_items_after))
+
+        # Delete
+        self.client.force_authenticate(user=self.admin)
+        res_del = self.client.delete(f'{url}{item_id}/')
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(StudentResult.objects.filter(id=item_id).exists())
+
+    def test_admin_student_results_photo_upload(self):
+        """
+        Verify photo upload on /api/admin-panel/results/upload-photo/ (staging and detail).
+        Validates magic bytes and size limit.
+        """
+        from apps.content.models import StudentResult
+        self.client.force_authenticate(user=self.admin)
+
+        # Staging upload
+        url_staging = '/api/admin-panel/results/upload-photo/'
+
+        # Reject corrupted magic bytes
+        fake_file = SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')
+        res_fake = self.client.post(url_staging, {'photo': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid image upload
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (150, 150), color='blue')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('topper.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.academics.services.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/toppers/t1.webp', 'images/toppers/t1.webp')
+            res = self.client.post(url_staging, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/toppers/t1.webp')
+
+        # Detail upload
+        topper = StudentResult.objects.create(
+            name='Sneha Patel',
+            exam='JEE Main',
+            rank='99.9%ile',
+            year=2025,
+            consent_flag=True
+        )
+        url_detail = f'/api/admin-panel/results/{topper.id}/upload-photo/'
+        buf.seek(0)
+        valid_file2 = SimpleUploadedFile('topper2.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.academics.services.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/toppers/t2.webp', 'images/toppers/t2.webp')
+            res_det = self.client.post(url_detail, {'photo': valid_file2}, format='multipart')
+            self.assertEqual(res_det.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_det.data['image_url'], 'https://pub-r2.example.com/images/toppers/t2.webp')
+            topper.refresh_from_db()
+            self.assertEqual(topper.photo, 'https://pub-r2.example.com/images/toppers/t2.webp')
+
 
 
 

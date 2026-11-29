@@ -20,6 +20,7 @@ import {
   PlusCircle,
   Settings,
   Layers,
+  Award,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -74,6 +75,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { label: 'Book Orders', href: '/admin/book-orders', icon: Package, hint: 'Guest book orders, shipping & tracking' },
       { label: 'Doubt Solver', href: '/admin/doubts', icon: MessageSquare, hint: 'Reply to student doubts', badgeKey: 'open_doubts_count' },
       { label: 'Test Analytics', href: '/admin/test-analytics', icon: BarChart2, hint: 'Scores, accuracy and attempts' },
+      { label: 'Results', href: '/admin/results', icon: Award, hint: 'Student achievements and topper showcase' },
     ],
   },
   {
