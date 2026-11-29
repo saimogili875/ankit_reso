@@ -1,5 +1,27 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 1.0 — Course Creation & Image Upload Workflow
+
+### Problem Solved
+1. Creating courses in Admin > Courses failed with `"Classes: Invalid pk "None" - object does not exist."` due to numeric casting (`Number(id)`) of UUID strings in `frontend/app/admin/(panel)/courses/page.tsx`.
+2. The Course modal lacked visual controls for choosing classes and subjects (defaulting to all without an editable selector).
+3. Course image creation only allowed entering external image URLs without direct device upload for new courses.
+
+### Implemented Fixes
+1. **Frontend (Course Management UI)**:
+   - Updated `frontend/app/admin/(panel)/courses/page.tsx` to handle `classes` and `subjects` as `string[]` UUIDs consistently.
+   - Added class and subject multi-selection chip groups with Select All / Clear controls, item count badges, and empty-state guidance.
+   - Integrated `CourseImageUploader` (`frontend/components/admin/CourseImageUploader.tsx`) supporting drag-and-drop file upload, file type/size validation, live progress/preview, and fallback URL input.
+2. **Backend (Course ViewSet Standalone Upload)**:
+   - Added `@action(detail=False, methods=['post'], url_path='upload-image')` (`upload_image_standalone`) to `CourseViewSet` in `backend/apps/adminpanel/views.py`.
+   - Allows authenticated admins to upload images directly before course creation using Cloudflare R2 (`process_and_upload_course_image`).
+3. **Automated Tests**:
+   - Added `test_course_image_upload_standalone` in `backend/apps/adminpanel/tests.py` testing auth validation, student permissions, missing file payload, and successful image upload with mock storage.
+   - All 35 backend tests passed.
+   - Next.js production build (`npm run build`) passed with zero errors.
+
+---
+
 ## Phase 1 Fixes — FIX 1 (CRITICAL): Academic Hierarchy Data Migration & Verification
 
 ### Problem Solved

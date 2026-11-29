@@ -1030,6 +1030,37 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         error_str = str(res_invalid.data)
         self.assertTrue('does not exist' in error_str or 'Invalid' in error_str)
 
+    def test_course_image_upload_standalone(self):
+        """Course image upload standalone endpoint requires admin, validates input, and returns image_url."""
+        from unittest.mock import patch
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        url = '/api/admin-panel/courses/upload-image/'
+
+        # 1. Unauthenticated / student blocked
+        res_anon = self.client.post(url, {})
+        self.assertIn(res_anon.status_code, [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN])
+
+        self.client.force_authenticate(user=self.student)
+        res_student = self.client.post(url, {})
+        self.assertEqual(res_student.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Admin missing file
+        self.client.force_authenticate(user=self.admin)
+        res_no_file = self.client.post(url, {})
+        self.assertEqual(res_no_file.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('No image file provided', str(res_no_file.data))
+
+        # 3. Admin valid file (mocked storage)
+        dummy_file = SimpleUploadedFile('test.jpg', b'dummyimagecontent', content_type='image/jpeg')
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/courses/test.webp', 'images/courses/test.webp')
+            res_upload = self.client.post(url, {'image': dummy_file}, format='multipart')
+            self.assertEqual(res_upload.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_upload.data['image_url'], 'https://pub-r2.example.com/images/courses/test.webp')
+            self.assertTrue(mock_upload.called)
+
+
 
 
 

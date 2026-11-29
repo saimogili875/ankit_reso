@@ -618,6 +618,22 @@ class CourseViewSet(viewsets.ModelViewSet):
         Enrollment.objects.filter(course=course, user_id=user_id).update(status='INACTIVE')
         return Response({'message': f"Student un-enrolled from {course.title} successfully."}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    def upload_image_standalone(self, request):
+        uploaded_file = request.FILES.get('image') or request.FILES.get('file')
+        if not uploaded_file:
+            return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            image_url, _ = process_and_upload_course_image(
+                uploaded_file,
+                filename_hint=f"course-{uuid.uuid4().hex[:8]}"
+            )
+            return Response({'image_url': image_url}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Course image upload failed: %s", exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
     def upload_image(self, request, pk=None):
         course = self.get_object()
