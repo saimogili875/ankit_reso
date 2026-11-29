@@ -1,9 +1,17 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { apiClient, ApiError } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
-import { Upload, Image as ImageIcon, X, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  Upload,
+  Image as ImageIcon,
+  X,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  RotateCcw,
+} from 'lucide-react';
+import { useFileUpload } from '@/hooks/use-file-upload';
 
 export interface ImageUploaderProps {
   value: string;
@@ -20,8 +28,6 @@ export interface ImageUploaderProps {
   fieldName?: string;
 }
 
-const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
-
 export function ImageUploader({
   value,
   onChange,
@@ -37,50 +43,39 @@ export function ImageUploader({
   fieldName = 'image',
 }: ImageUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isUploading, setIsUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+
+  const {
+    isUploading,
+    progress,
+    error,
+    success,
+    startUpload,
+    cancelUpload,
+    retry,
+    reset,
+  } = useFileUpload({
+    rules: {
+      kind: 'IMAGE',
+      maxSizeBytes: 5 * 1024 * 1024,
+      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+    },
+    onSuccess: (res) => {
+      onUploadingChange?.(false);
+      const data = res as { image_url?: string };
+      if (data?.image_url) {
+        onChange(data.image_url);
+      }
+    },
+    onError: () => {
+      onUploadingChange?.(false);
+    },
+  });
 
   const handleFile = async (file: File) => {
-    setError(null);
-    setSuccess(false);
-
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Please upload a valid JPG, PNG, or WebP image.');
-      return;
-    }
-
-    if (file.size > MAX_SIZE_BYTES) {
-      setError('Image file size must be 5 MB or less.');
-      return;
-    }
-
-    try {
-      setIsUploading(true);
-      onUploadingChange?.(true);
-
-      const formData = new FormData();
-      formData.append(fieldName, file);
-
-      const response = await apiClient.post<{ image_url: string; success?: boolean }>(
-        uploadEndpoint,
-        formData
-      );
-
-      if (response?.image_url) {
-        onChange(response.image_url);
-        setSuccess(true);
-      } else {
-        setError('Upload succeeded but no image URL was returned.');
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to upload image. Please try again.';
-      setError(msg);
-    } finally {
-      setIsUploading(false);
-      onUploadingChange?.(false);
-    }
+    onUploadingChange?.(true);
+    await startUpload(file, uploadEndpoint, { fieldName });
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -134,7 +129,7 @@ export function ImageUploader({
           dragActive
             ? 'border-indigo-500 bg-indigo-500/10'
             : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
-        } ${disabled || isUploading ? 'opacity-60 cursor-not-allowed' : ''}`}
+        } ${disabled || isUploading ? 'opacity-70 cursor-not-allowed' : ''}`}
       >
         <input
           ref={fileInputRef}
@@ -147,11 +142,34 @@ export function ImageUploader({
 
         <div className="flex flex-col items-center justify-center gap-2 py-2">
           {isUploading ? (
-            <div className="flex flex-col items-center gap-1.5 py-1">
+            <div className="flex flex-col items-center gap-2 py-1 w-full max-w-xs mx-auto">
               <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
-              <span className="text-xs font-medium text-slate-300">
-                Compressing &amp; uploading to Cloudflare R2...
+              <span className="text-xs font-medium text-slate-200">
+                {progress !== null && progress > 0
+                  ? `Uploading to Cloudflare R2... ${progress}%`
+                  : 'Compressing & uploading to Cloudflare R2...'}
               </span>
+              {progress !== null && progress > 0 && (
+                <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                  <div
+                    className="bg-indigo-500 h-full transition-all duration-200"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cancelUpload();
+                  onUploadingChange?.(false);
+                }}
+                className="mt-1 h-6 px-2.5 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-950/40"
+              >
+                Cancel Upload
+              </Button>
             </div>
           ) : (
             <>
@@ -171,9 +189,32 @@ export function ImageUploader({
 
       {/* Status Messages */}
       {error && (
-        <div className="flex items-center gap-2 p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 text-rose-300 text-xs">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 text-rose-300 text-xs">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="break-words">{error}</span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => retry()}
+              className="h-6 px-2 text-xs text-rose-300 hover:text-rose-100 hover:bg-rose-900/50"
+            >
+              <RotateCcw className="w-3 h-3 mr-1" />
+              Retry
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => reset()}
+              className="h-6 w-6 p-0 text-rose-400 hover:text-rose-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </Button>
+          </div>
         </div>
       )}
 

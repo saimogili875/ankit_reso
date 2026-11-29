@@ -12,6 +12,7 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react';
+import { validateUploadFile, formatUploadErrorMessage } from '@/lib/upload-utils';
 
 export interface AssetDetails {
   id: string;
@@ -56,6 +57,7 @@ export function FileUploader({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortKeyRef = useRef<string | null>(null);
+  const lastFileRef = useRef<File | null>(null);
 
   // Compute SHA-256 in browser using Web Crypto API
   const computeSHA256 = async (file: File): Promise<string> => {
@@ -74,13 +76,15 @@ export function FileUploader({
   const handleFile = async (file: File) => {
     if (!file) return;
 
-    // Validate mime
-    if (kind === 'PDF' && file.type !== 'application/pdf') {
-      setErrorMessage('Please select a valid PDF file (.pdf).');
-      return;
-    }
-    if (kind === 'IMAGE' && !file.type.startsWith('image/')) {
-      setErrorMessage('Please select a valid image file (JPEG, PNG, WebP).');
+    lastFileRef.current = file;
+
+    // Standardized file validation
+    const validation = validateUploadFile(file, {
+      kind,
+      maxSizeBytes: kind === 'PDF' ? 100 * 1024 * 1024 : 5 * 1024 * 1024,
+    });
+    if (!validation.valid) {
+      setErrorMessage(validation.error || 'Invalid file format or size.');
       return;
     }
 
@@ -174,7 +178,7 @@ export function FileUploader({
       setIsProcessing(false);
       setUploadProgress(null);
       setStatusMessage(null);
-      const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
+      const msg = formatUploadErrorMessage(err);
       setErrorMessage(msg);
 
       // Abort orphaned R2 key if needed
@@ -361,9 +365,25 @@ export function FileUploader({
       )}
 
       {errorMessage && (
-        <div className="flex items-center gap-1.5 text-xs text-rose-400 pt-0.5">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>{errorMessage}</span>
+        <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-rose-950/30 border border-rose-800/40 text-xs text-rose-300">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="break-words">{errorMessage}</span>
+          </div>
+          {lastFileRef.current && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (lastFileRef.current) handleFile(lastFileRef.current);
+              }}
+              className="h-6 px-2 text-xs text-rose-300 hover:text-rose-100 hover:bg-rose-900/50 shrink-0"
+            >
+              <RotateCcw className="w-3 h-3 mr-1" />
+              Retry
+            </Button>
+          )}
         </div>
       )}
 

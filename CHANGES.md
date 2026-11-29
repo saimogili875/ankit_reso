@@ -1,5 +1,43 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step 7 — Consistency and Safety for Every Uploader & Orphan Cleanup Command
+
+### Problem Solved
+- File uploaders across the platform had divergent validation, error reporting, and retry logic. In particular:
+  - If Cloudflare R2 storage credentials were not configured or failed to initialize, users received raw opaque 503 or generic Axios errors rather than an explicit, actionable explanation.
+  - Image and document uploaders lacked unified progress percentage reporting, cancelation handlers, and one-click retry mechanisms.
+  - Abandoned or test uploads over time accumulated in the database and object storage with no automated mechanism to identify and purge unreferenced files.
+  - Administrative staff lacked a consolidated reference guide outlining where to upload which media type, file formats, size boundaries, and security rules.
+
+### Implemented Fixes
+1. **Shared File Validation & Error Formatting Utilities (`frontend/lib/upload-utils.ts`)**:
+   - `validateUploadFile(file, rules)`: Standardizes client-side validation across all kinds (`PDF`, `IMAGE`, `VIDEO`, `ANY`), enforcing size limits (100 MB for PDF, 5 MB for images, 2 GB for videos) and MIME/extension matching before network transfer begins.
+   - `formatUploadErrorMessage(error)`: Translates raw HTTP and network exceptions into clear messages:
+     - Detects R2 storage misconfigurations and 503 errors -> *"Cloudflare R2 storage is not configured on the server. Please check the backend R2_* environment variables or contact the system administrator."*
+     - Detects magic byte or image corruption failures -> *"The uploaded file appears corrupted or has an invalid file signature (magic bytes). Please re-save or re-export the original file and try again."*
+     - Handles 413 file size limits, 429 rate throttling, 401/403 authorization timeouts, network connection drops, and explicit cancelations.
+2. **Reusable Upload Hook (`frontend/hooks/use-file-upload.ts`)**:
+   - Supports live progress reporting (`0-100%`), XMLHttpRequest `AbortController` cancelation, one-click `retry()` of the last uploaded file, and automated error translation.
+3. **Enhanced Admin & Student Uploaders**:
+   - **`ImageUploader` (`frontend/components/admin/ImageUploader.tsx`)**: Upgraded with live progress bar percentage, cancel button during in-flight uploads, retry button on error, clear status messages, and URL fallback.
+   - **`FileUploader` (`frontend/components/admin/FileUploader.tsx`)**: Integrated client-side size limits, enhanced error message translation for R2 storage failures, and interactive retry button.
+   - **`DoubtSolver` (`frontend/app/doubt-solver/page.tsx`)**: Integrated standardized file validation and error formatting.
+4. **Orphan Cleanup Management Command (`backend/apps/coursecontent/management/commands/cleanup_unused_assets.py`)**:
+   - Identifies orphaned `Asset` objects and uploaded files not referenced by any database record across `ContentItem`, `StudyMaterial`, `Course`, `HeroSlide`, `Question`, `QuestionOption`, `StudentResult`, `Doubt`, and `BookProduct`.
+   - Protects active and recently uploaded files: enforces `--days` cutoff (default 7 days) so in-progress uploads are never prematurely deleted.
+   - **Dry-run by default**: executing `python manage.py cleanup_unused_assets` lists orphaned files, file sizes, creation timestamps, and recoverable megabytes without modifying any records.
+   - Live deletion requires explicit flag: `python manage.py cleanup_unused_assets --execute`.
+5. **Comprehensive Automated Unit Tests (`backend/apps/coursecontent/tests.py`)**:
+   - `test_dry_run_lists_orphans_without_deleting`: Verifies dry-run identifies orphaned assets older than 7 days, preserves referenced assets and recent assets, and executes zero deletions.
+   - `test_execute_deletes_only_old_orphaned_assets`: Verifies live execution safely purges unreferenced assets older than 7 days while preserving active referenced assets and recent files.
+6. **Admin Upload Guide (`docs/ADMIN_UPLOAD_GUIDE.md`)**:
+   - Authored comprehensive quick-reference matrix and detailed section guide covering all platform uploads: Hero Slides, Course Thumbnails, Course Content PDFs & Videos, Study Materials, Question Bank images & KaTeX math, Student Results & consent requirements, Book covers & private PDFs, and Student Doubts.
+7. **Verification**:
+   - Backend tests: All 236 tests in the complete Django test suite passed with zero errors (`OK`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` succeeded generating all 62/62 static routes.
+
+---
+
 ## Step 6 — Student Doubt Solver: Attach Image with Secure Student-Scoped Upload & Throttling
 
 ### Problem Solved
