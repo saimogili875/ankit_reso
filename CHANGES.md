@@ -1,5 +1,60 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 Fixes — FIX 1 (CRITICAL): Academic Hierarchy Data Migration & Verification
+
+### Problem Solved
+Previously, migration `0011_academic_hierarchy_data.py` called `run_hierarchy_migration()` which imported the current `Chapter` model. In current models, `Chapter.academic_class` is a property derived from `chapter.subject` (which was `None` during migration), meaning `getattr(chap, 'academic_class', None)` never returned the legacy class foreign key. Consequently, subjects were never split across classes, all chapters collapsed into the first class, and migration `0012` subsequently dropped the legacy `Chapter.academic_class` column, permanently destroying the per-class hierarchy.
+
+### Required Fixes Implemented
+1. **Historical Models via `apps.get_model`**:
+   - Refactored `run_hierarchy_migration(stdout=None, dry_run=False, get_model=None)` in `apps/academics/management/commands/migrate_academic_hierarchy.py`.
+   - Updated `apps/academics/migrations/0011_academic_hierarchy_data.py` to pass `apps.get_model` into `run_hierarchy_migration`.
+   - In 0010/0011 state, `Chapter` accesses the actual legacy `academic_class_id` column.
+   - Declared migration dependencies on `questions`, `materials`, `content`, and `coursecontent` to ensure reliable topological execution order.
+2. **Subject Splitting & Repointing**:
+   - First valid class group reuses the original `Subject` row (stable primary key).
+   - Subsequent class groups receive a cloned `Subject` scoped to that class.
+   - Automatically repoints `Category`, `Chapter`, `Question`, `StudyMaterial`, `ScheduleEvent`, and `ContentItem` to the class-specific subject.
+   - Enrolls cloned subjects into `Course.subjects` for any courses teaching that class.
+   - Assigns subjects with no chapters to the primary default class.
+3. **Rigorous Verification & Rollback Guards**:
+   - Asserts every chapter with a legacy class matches `chapter.subject.academic_class_id`.
+   - Asserts zero orphaned classes, subjects, or chapters.
+   - Asserts zero duplicate `(academic_class, lower(name))` subjects.
+   - Asserts zero row-count drift for `Question`, `StudyMaterial`, `ScheduleEvent`, `ContentItem`, and `Chapter`.
+4. **Read-Only Verification Command (`migrate_academic_hierarchy`)**:
+   - Transformed `migrate_academic_hierarchy` into a read-only audit and reporting command.
+   - Prints hierarchical breakdown per class (subjects, chapters, questions, materials, events, content items).
+   - Flags anomalies (orphans, duplicates, chapter/question subject mismatches).
+5. **Permanent Regression Test**:
+   - Added `backend/apps/academics/tests/test_hierarchy_data_migration.py` using `MigrationExecutor` in a `TransactionTestCase`.
+   - Migrates backwards to `0009_check_duplicate_course_titles`, seeds legacy multi-class data (Class 11 & Class 12 with shared Physics subject, questions, study materials, schedule events, content items, and courses), migrates forward to `0012_academic_hierarchy_constraints`, asserts clean separation, and confirms idempotency.
+
+### Safe Production Migration Procedure
+To run the hierarchy migration safely on production:
+1. **(a) Take a full production backup**:
+   ```bash
+   pg_dump -Fc --no-acl --no-owner -h <db_host> -U <db_user> -d <db_name> > prod_backup_$(date +%Y%m%d_%H%M%S).dump
+   ```
+2. **(b) Restore into an isolated scratch/staging database**:
+   ```bash
+   createdb scratch_db
+   pg_restore -d scratch_db prod_backup_*.dump
+   ```
+3. **(c) Run migrations in scratch environment**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate
+   ```
+4. **(d) Run the read-only verification command**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate_academic_hierarchy
+   ```
+   *Verify that all checks pass with exit code 0 and zero anomalies.*
+5. **(e) Apply on production**:
+   Only after step (d) passes cleanly, execute `python manage.py migrate` on production.
+
+---
+
 ## Phase 1 — Step 1.7: Student-Side Experience, Modules & Notes, Test Series, and Navigation
 
 ### Summary of Major Deliverables

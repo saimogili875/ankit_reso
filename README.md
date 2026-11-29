@@ -242,6 +242,36 @@ R2_PUBLIC_URL=https://pub-xxxxxx.r2.dev # or custom CDN domain
 
 ---
 
+## 🛡 Safe Academic Hierarchy Migration Procedure
+
+The platform uses a strict hierarchy: **Exam -> AcademicClass -> Subject -> Chapter**.
+To apply data migrations (such as `0011_academic_hierarchy_data` and `0012_academic_hierarchy_constraints`) safely on live production:
+
+1. **Take a full production database dump**:
+   ```bash
+   pg_dump -Fc --no-acl --no-owner -h <db_host> -U <db_user> -d <db_name> > prod_backup_$(date +%Y%m%d_%H%M%S).dump
+   ```
+2. **Restore the dump into an isolated scratch database**:
+   ```bash
+   createdb scratch_db
+   pg_restore -d scratch_db prod_backup_*.dump
+   ```
+3. **Run migrations in the scratch environment**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate
+   ```
+4. **Execute the read-only verification command**:
+   ```bash
+   DATABASE_URL="postgresql://.../scratch_db" python manage.py migrate_academic_hierarchy
+   ```
+   *Confirm the command prints the per-class hierarchy and reports zero anomalies (`VERIFICATION PASSED`).*
+5. **Only then apply on production**:
+   ```bash
+   python manage.py migrate
+   ```
+
+---
+
 ## 📜 Development Conventions
 - **Clean Architecture**: Business logic is decoupled into services and Django models, keeping views light.
 - **TypeScript Strictness**: Interfaces defined in `types/index.ts`. No `any` types.
