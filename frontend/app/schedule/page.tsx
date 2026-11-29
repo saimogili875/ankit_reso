@@ -17,6 +17,7 @@ import {
   Calendar as CalendarIcon,
   List,
   Sparkles,
+  Radio,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { useActiveCourse } from '@/hooks/use-active-course';
@@ -29,7 +30,8 @@ interface ScheduleEventItem {
   id: string;
   course: string;
   course_title: string;
-  event_type: 'EXAM' | 'PRACTICE_DEADLINE' | 'RECORDED_CLASS' | 'OTHER';
+  event_type: 'EXAM' | 'PRACTICE_DEADLINE' | 'RECORDED_CLASS' | 'LIVE_CLASS' | 'OTHER';
+  live_platform?: 'YOUTUBE_LIVE' | 'ZOOM' | 'MEET' | 'OTHER';
   title: string;
   description?: string;
   subject?: string;
@@ -39,10 +41,16 @@ interface ScheduleEventItem {
   start_time: string;
   end_time?: string;
   link?: string;
+  is_live_now?: boolean;
+  join_url?: string | null;
+  recording?: {
+    video_id: string;
+    title: string;
+  } | null;
   test?: string | null;
   dpp?: string | null;
   lecture?: string | null;
-  status_label: 'Upcoming' | 'Done' | 'Missed' | 'Cancelled' | 'Active';
+  status_label: 'Upcoming' | 'Done' | 'Missed' | 'Cancelled' | 'Active' | 'Live Now' | 'Completed';
   is_attended: boolean;
   is_completed: boolean;
 }
@@ -202,8 +210,29 @@ export default function SchedulePage() {
 
   const { today = [], upcoming = [], past = [] } = scheduleData;
 
+  function getStartsInText(isoStart: string): string | null {
+    const diffMs = new Date(isoStart).getTime() - Date.now();
+    if (diffMs <= 0) return null;
+    const diffMins = Math.floor(diffMs / (60 * 1000));
+    if (diffMins < 60) return `Starts in ${diffMins}m`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) {
+      const rem = diffMins % 60;
+      return `Starts in ${diffHours}h ${rem > 0 ? `${rem}m` : ''}`.trim();
+    }
+    const diffDays = Math.floor(diffHours / 24);
+    return `Starts in ${diffDays}d`;
+  }
+
   const renderTypeBadge = (eventType: ScheduleEventItem['event_type']) => {
     switch (eventType) {
+      case 'LIVE_CLASS':
+        return (
+          <Badge variant="rose" className="gap-1 bg-rose-500/10 text-rose-400 border border-rose-500/30 font-semibold">
+            <Radio className="w-3 h-3 text-rose-400 animate-pulse" />
+            Live Class
+          </Badge>
+        );
       case 'EXAM':
         return (
           <Badge variant="purple" className="gap-1">
@@ -236,6 +265,25 @@ export default function SchedulePage() {
   };
 
   const renderStatusBadge = (event: ScheduleEventItem) => {
+    if (event.is_live_now || event.status_label === 'Live Now') {
+      return (
+        <Badge variant="rose" className="gap-1 bg-rose-600 text-white font-bold animate-pulse px-2.5 py-0.5">
+          <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+          Live Now
+        </Badge>
+      );
+    }
+
+    const startsIn = event.event_type === 'LIVE_CLASS' ? getStartsInText(event.start_time) : null;
+    if (startsIn && event.status_label === 'Upcoming') {
+      return (
+        <Badge variant="blue" className="gap-1 bg-blue-500/10 text-blue-300 border border-blue-500/30">
+          <Clock className="w-3 h-3 text-blue-400" />
+          {startsIn}
+        </Badge>
+      );
+    }
+
     if (event.status_label === 'Upcoming') {
       return (
         <Badge variant="blue">
@@ -244,7 +292,7 @@ export default function SchedulePage() {
       );
     }
 
-    if (event.is_attended || event.is_completed || event.status_label === 'Done') {
+    if (event.is_attended || event.is_completed || event.status_label === 'Done' || event.status_label === 'Completed') {
       return (
         <Badge variant="emerald" className="gap-1">
           <CheckCircle2 className="w-3 h-3" />
@@ -270,10 +318,17 @@ export default function SchedulePage() {
   };
 
   const renderEventCard = (event: ScheduleEventItem) => {
+    const isLive = event.event_type === 'LIVE_CLASS';
+    const isLiveNow = event.is_live_now || event.status_label === 'Live Now';
+
     return (
       <div
         key={event.id}
-        className="p-5 rounded-2xl border transition-all bg-slate-900 border-slate-800 hover:border-slate-700"
+        className={`p-5 rounded-2xl border transition-all ${
+          isLiveNow
+            ? 'bg-rose-950/20 border-rose-500/40 shadow-lg shadow-rose-950/20'
+            : 'bg-slate-900 border-slate-800 hover:border-slate-700'
+        }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           {/* Main Info */}
@@ -281,6 +336,11 @@ export default function SchedulePage() {
             <div className="flex flex-wrap items-center gap-2">
               {renderTypeBadge(event.event_type)}
               {renderStatusBadge(event)}
+              {isLive && event.live_platform && (
+                <Badge variant="slate" className="text-[11px] font-mono border-slate-700 text-slate-300">
+                  {event.live_platform.replace('_', ' ')}
+                </Badge>
+              )}
               {event.is_attended && (
                 <Badge variant="emerald" className="gap-1">
                   <CheckCircle2 className="w-3 h-3" />
@@ -321,6 +381,38 @@ export default function SchedulePage() {
 
           {/* Action Button */}
           <div className="flex sm:flex-col items-center sm:items-end justify-end gap-2.5 pt-2 sm:pt-0 shrink-0">
+            {/* Live Class Actions */}
+            {isLive && (
+              event.join_url ? (
+                <a
+                  href={event.join_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-2 transition-all shadow-md shadow-rose-600/30 animate-pulse shrink-0"
+                >
+                  <Radio className="w-4 h-4" />
+                  <span>Join Live</span>
+                  <ExternalLink className="w-3.5 h-3.5 ml-0.5" />
+                </a>
+              ) : event.recording ? (
+                <Link
+                  href={`/learn?video=${event.recording.video_id}`}
+                  className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-emerald-600/20 shrink-0"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  <span>Watch Recording</span>
+                </Link>
+              ) : (event.status_label === 'Completed' || (new Date(event.end_time || event.start_time).getTime() < Date.now())) ? (
+                <span className="text-[11px] text-slate-500 italic px-2 py-1">
+                  Class Ended • Recording pending
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-400 bg-slate-800/80 border border-slate-700/60 px-3 py-1.5 rounded-lg font-medium">
+                  Link opens 15m before class
+                </span>
+              )
+            )}
+
             {/* Exam / Test action */}
             {event.event_type === 'EXAM' && (
               <Link
@@ -356,35 +448,13 @@ export default function SchedulePage() {
 
             {/* Generic other assignment or link */}
             {event.event_type === 'OTHER' && event.link && (
-              <Link
-                href={event.link}
-                className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Open Link
-              </Link>
-            )}
-
-            {/* Recorded Class action */}
-            {event.event_type === 'RECORDED_CLASS' && (
-              <Link
-                href={event.link || '/learn'}
-                className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-blue-600/20"
-              >
-                <PlayCircle className="w-3.5 h-3.5" />
-                Go to Lecture
-              </Link>
-            )}
-
-            {/* Generic Link */}
-            {event.event_type === 'OTHER' && event.link && (
               <a
                 href={event.link}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center gap-1.5 transition-colors"
               >
-                Open Details
+                <span>Open Link</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             )}
@@ -528,6 +598,44 @@ export default function SchedulePage() {
       {/* 1. TODAY TAB */}
       {activeTab === 'today' && (
         <div className="space-y-4">
+          {today.filter((ev) => ev.is_live_now || ev.status_label === 'Live Now').map((ev) => (
+            <div
+              key={`live-alert-${ev.id}`}
+              className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-950/70 via-slate-900 to-slate-900 border border-rose-500/50 shadow-lg shadow-rose-950/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-600 text-white animate-pulse">
+                    <Radio className="w-3.5 h-3.5 animate-spin" />
+                    LIVE NOW
+                  </span>
+                  <span className="text-xs font-semibold text-rose-300">
+                    {ev.course_title}
+                  </span>
+                </div>
+                <h4 className="text-base font-bold text-slate-100">{ev.title}</h4>
+                {(ev.subject_name || ev.chapter_name) && (
+                  <p className="text-xs text-slate-400">
+                    {[ev.subject_name, ev.chapter_name].filter(Boolean).join(' • ')}
+                  </p>
+                )}
+              </div>
+
+              {ev.join_url && (
+                <a
+                  href={ev.join_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-2 transition-all shadow-md shadow-rose-600/30 shrink-0"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Join Live Class</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          ))}
+
           {today.length === 0 ? (
             <div className="p-12 text-center rounded-2xl bg-slate-900/60 border border-slate-800">
               <CalendarDays className="w-10 h-10 text-slate-500 mx-auto mb-3" />

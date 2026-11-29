@@ -48,7 +48,7 @@ adepteduverse/
 │   ├── apps/                 # Modular domain applications
 │   │   ├── accounts/         # Custom User model & StudentProfile
 │   │   ├── academics/        # Exam, Subject, Category, Chapter, Topic
-│   │   ├── content/          # Video model (YouTube & Cloud R2 integration)
+│   │   ├── content/          # Video model, ScheduleEvent (Live Classes & Timetable), Notifications
 │   │   ├── questions/        # Question, QuestionOption, PYQ
 │   │   ├── tests/            # Test, TestQuestion, TestAttempt
 │   │   ├── progress/         # VideoProgress, QuestionAttempt, StudentProgress

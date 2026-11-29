@@ -1,3 +1,4 @@
+from datetime import timedelta
 from rest_framework import serializers
 from django.utils import timezone
 from .models import (
@@ -86,20 +87,86 @@ class ScheduleEventSerializer(serializers.ModelSerializer):
     status_label = serializers.SerializerMethodField()
     is_attended = serializers.SerializerMethodField()
     is_completed = serializers.SerializerMethodField()
+    is_live_now = serializers.SerializerMethodField()
+    join_url = serializers.SerializerMethodField()
+    recording = serializers.SerializerMethodField()
 
     class Meta:
         model = ScheduleEvent
         fields = [
-            'id', 'course', 'course_title', 'event_type', 'title', 'description',
+            'id', 'course', 'course_title', 'event_type', 'live_platform', 'title', 'description',
             'subject', 'subject_name', 'chapter', 'chapter_name',
             'start_time', 'end_time', 'link',
+            'is_live_now', 'join_url', 'recording',
             'test', 'dpp', 'lecture',
             'status_label', 'is_attended', 'is_completed',
             'is_published', 'created_at'
         ]
 
+    def get_is_live_now(self, obj):
+        if obj.event_type != ScheduleEvent.EventType.LIVE_CLASS:
+            return False
+        now = timezone.now()
+        effective_end = obj.end_time or (obj.start_time + timedelta(minutes=60))
+        return obj.start_time <= now <= effective_end
+
+    def get_join_url(self, obj):
+        if obj.event_type != ScheduleEvent.EventType.LIVE_CLASS:
+            return None
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return None
+
+        # Check student active enrollment for this course
+        enrolled_ids = getattr(request, '_enrolled_course_ids', None)
+        if enrolled_ids is None:
+            from apps.academics.models import Enrollment
+            enrolled_ids = set(
+                Enrollment.objects.filter(user=request.user, status='ACTIVE').values_list('course_id', flat=True)
+            )
+            setattr(request, '_enrolled_course_ids', enrolled_ids)
+
+        if obj.course_id not in enrolled_ids:
+            return None
+
+        now = timezone.now()
+        effective_end = obj.end_time or (obj.start_time + timedelta(minutes=60))
+        window_start = obj.start_time - timedelta(minutes=15)
+        if window_start <= now <= effective_end:
+            return obj.link
+        return None
+
+    def get_recording(self, obj):
+        if not obj.recording_video:
+            return None
+        now = timezone.now()
+        effective_end = obj.end_time or (obj.start_time + timedelta(minutes=60))
+        if now > effective_end:
+            return {
+                'video_id': str(obj.recording_video.id),
+                'title': obj.recording_video.title,
+            }
+        return None
+
+    def to_representation(self, obj):
+        ret = super().to_representation(obj)
+        if obj.event_type == ScheduleEvent.EventType.LIVE_CLASS:
+            join_url = self.get_join_url(obj)
+            ret['join_url'] = join_url
+            ret['link'] = join_url or ''
+        return ret
+
     def get_status_label(self, obj):
         now = timezone.now()
+        effective_end = obj.end_time or (obj.start_time + timedelta(minutes=60))
+        if obj.event_type == ScheduleEvent.EventType.LIVE_CLASS:
+            if obj.start_time <= now <= effective_end:
+                return 'Live Now'
+            elif now > effective_end:
+                return 'Completed'
+            else:
+                return 'Upcoming'
+
         if obj.end_time and now > obj.end_time:
             return 'Done' if self.get_is_completed(obj) else 'Missed'
         elif obj.start_time > now:

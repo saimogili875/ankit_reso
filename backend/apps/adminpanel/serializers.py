@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 from rest_framework import serializers
 from django.db import transaction
 from django.db.models import Q
@@ -1239,14 +1240,17 @@ class AdminScheduleEventSerializer(serializers.ModelSerializer):
     test_title = serializers.CharField(source='test.title', read_only=True)
     dpp_title = serializers.CharField(source='dpp.title', read_only=True)
     lecture_title = serializers.CharField(source='lecture.title', read_only=True)
+    recording_video_title = serializers.CharField(source='recording_video.title', read_only=True, default=None)
+    recording_video_details = serializers.SerializerMethodField()
 
     class Meta:
         model = ScheduleEvent
         fields = [
-            'id', 'course', 'course_title', 'event_type', 'title', 'description',
+            'id', 'course', 'course_title', 'event_type', 'live_platform', 'title', 'description',
             'subject', 'subject_name', 'subject_label', 'class_name', 'exam_name',
             'chapter', 'chapter_name',
             'start_time', 'end_time', 'link',
+            'recording_video', 'recording_video_title', 'recording_video_details',
             'test', 'test_title',
             'dpp', 'dpp_title',
             'lecture', 'lecture_title',
@@ -1257,12 +1261,45 @@ class AdminScheduleEventSerializer(serializers.ModelSerializer):
         course = attrs.get('course') or (self.instance and self.instance.course)
         if not course:
             raise serializers.ValidationError({"course": "A course is required to create a schedule event."})
+
+        event_type = attrs.get('event_type') or (self.instance and self.instance.event_type)
+        if event_type == ScheduleEvent.EventType.LIVE_CLASS:
+            start_time = attrs.get('start_time') or (self.instance and self.instance.start_time)
+            if not start_time:
+                raise serializers.ValidationError({"start_time": "Start time is required for a Live Class."})
+
+            end_time = attrs.get('end_time') or (self.instance and self.instance.end_time)
+            if not end_time:
+                end_time = start_time + timedelta(minutes=60)
+                attrs['end_time'] = end_time
+            elif end_time <= start_time:
+                raise serializers.ValidationError({"end_time": "End time must be after start time."})
+
+            link = attrs.get('link') if 'link' in attrs else (self.instance and self.instance.link)
+            if not link or not link.strip():
+                raise serializers.ValidationError({"link": "A valid https:// link is required for a Live Class."})
+
+            clean_link = link.strip().lower()
+            if not clean_link.startswith('https://') or clean_link.startswith('javascript:') or clean_link.startswith('data:'):
+                raise serializers.ValidationError({"link": "Live Class link must be a secure https:// URL."})
+
         return attrs
 
     def get_subject_label(self, obj):
         if obj.subject and obj.subject.academic_class:
             return f"{obj.subject.academic_class.name} · {obj.subject.name}"
         return obj.subject.name if obj.subject else ''
+
+    def get_recording_video_details(self, obj):
+        if not obj.recording_video:
+            return None
+        return {
+            'id': str(obj.recording_video.id),
+            'title': obj.recording_video.title,
+            'duration_seconds': obj.recording_video.duration_seconds,
+            'source_type': obj.recording_video.video_source_type,
+            'status': obj.recording_video.status,
+        }
 
 
 class AdminNotificationSerializer(serializers.ModelSerializer):

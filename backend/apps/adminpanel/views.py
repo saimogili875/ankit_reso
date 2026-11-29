@@ -1295,7 +1295,7 @@ class ScheduleEventViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminScheduleEventSerializer
     pagination_class = AdminPagination
-    queryset = ScheduleEvent.objects.select_related('course', 'subject', 'chapter', 'test', 'dpp', 'lecture').all().order_by('-start_time')
+    queryset = ScheduleEvent.objects.select_related('course', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video').all().order_by('-start_time')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'description', 'course__title', 'subject__name']
 
@@ -1313,6 +1313,26 @@ class ScheduleEventViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         event = serializer.save()
         self._auto_link_event(event)
+
+    @action(detail=True, methods=['post'], url_path='attach-recording')
+    def attach_recording(self, request, pk=None):
+        event = self.get_object()
+        video_id = request.data.get('video_id')
+        if not video_id:
+            event.recording_video = None
+            event.save(update_fields=['recording_video'])
+            return Response({'status': 'Recording detached', 'recording_video': None})
+        try:
+            video = Video.objects.get(id=video_id)
+        except (Video.DoesNotExist, ValueError):
+            return Response({'detail': 'Video not found.'}, status=status.HTTP_404_NOT_FOUND)
+        event.recording_video = video
+        event.save(update_fields=['recording_video'])
+        return Response({
+            'status': 'Recording attached',
+            'recording_video': str(video.id),
+            'recording_video_title': video.title
+        })
 
     def _auto_link_event(self, event):
         updated = False

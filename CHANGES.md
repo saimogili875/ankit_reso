@@ -1,5 +1,51 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 — Step 1.5: Schedule, Live Classes, Recordings, and Student Timetable
+
+### Summary of Major Deliverables
+1. **ScheduleEvent Model & Migrations (`apps/content`)**:
+   - Extended `ScheduleEvent.EventType` with `LIVE_CLASS` ("Live Class").
+   - Added `live_platform` choices (`YOUTUBE_LIVE`, `ZOOM`, `MEET`, `OTHER`) defaulting to `OTHER`.
+   - Added `recording_video` foreign key to `content.Video` (`on_delete=SET_NULL`, nullable).
+   - Added model validation in `clean()`:
+     - `LIVE_CLASS` requires `start_time`.
+     - `end_time` defaults to `start_time + 60 min` if omitted; rejects `end_time <= start_time`.
+     - Requires valid `https://` link; strictly rejects `http://`, `javascript:`, and `data:` schemes.
+   - Generated and applied migration `0010_scheduleevent_live_platform_and_more.py`.
+
+2. **Backend Serializers & Student Access Controls (`apps/content` & `apps/adminpanel`)**:
+   - `AdminScheduleEventSerializer`: added `live_platform`, `recording_video`, `recording_video_title`, and `recording_video_details`. Enforces full validation on `LIVE_CLASS` items.
+   - `ScheduleEventViewSet`: added `attach_recording` action (`POST /api/admin-panel/schedule/{id}/attach-recording/`) supporting attaching or detaching lecture recordings.
+   - Student `ScheduleEventSerializer`:
+     - Added `is_live_now` flag indicating active session in real-time.
+     - Secured `join_url`: visible ONLY to students actively enrolled in the course, and strictly within the time window (from 15 minutes before `start_time` until `end_time`).
+     - Overrode `link` representation for `LIVE_CLASS` so meeting credentials never leak to unenrolled users or outside the allowed window.
+     - Added `recording` payload (`{video_id, title}`) displayed only after the live session concludes.
+   - `ScheduleTodayView`: computes `live_now` active session for the enrolled student.
+
+3. **Chatbot Prompt Normalization (`apps/content/chatbot_service.py`)**:
+   - Removed hardcoded timetable timings ("Monday through Saturday, 6:30 PM to 8:30 PM", etc.).
+   - Updated Swecha assistant instructions to direct students to check their personalized Schedule dashboard (`/schedule`) for batch-specific lecture timings and meet links.
+
+4. **Admin UI Timetable Console (`frontend/app/admin/(panel)/schedule/page.tsx`)**:
+   - Integrated `LIVE_CLASS` event type with live pulse badge and platform selector (`Zoom`, `YouTube Live`, `Google Meet`, `Other`).
+   - Secure meeting link validation (`https://` required).
+   - Direct "Attach Recording" modal: search and choose from Video library, enter YouTube URL/ID to auto-create and link, or detach recordings.
+   - Course-scoped lens and course picker integration preserved.
+
+5. **Student Schedule & Today Widget (`frontend/app/schedule/page.tsx` & `frontend/components/home/today-schedule-widget.tsx`)**:
+   - Added `LIVE_CLASS` support with pulsing "Live Now" badges and countdown timers ("Starts in ...").
+   - Added "Join Live" button opening `join_url` securely in a new tab (`target="_blank" rel="noopener noreferrer"`).
+   - Added "Watch Recording" button linking to `/learn?video={id}` once recording is attached.
+   - `TodayScheduleWidget`: displays a prominent `🔴 LIVE CLASS IN PROGRESS` card when a class is currently active.
+
+6. **Automated Verification**:
+   - Added test suite `backend/apps/content/tests/test_live_classes.py` verifying model validation, serializer validation, join URL security and window timing, post-class recording retrieval, and cross-course isolation.
+   - All 100 backend tests across all apps passed in 51.95s.
+   - Next.js production build compiled 60/60 static pages with 0 errors.
+
+---
+
 ## Phase 1 — Step 1.4: Assets, Presigned Deduplicated Uploads, Conflict Safeguards, and Cross-Course Sharing
 
 ### Summary of Major Deliverables
