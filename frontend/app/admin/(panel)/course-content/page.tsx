@@ -52,8 +52,8 @@ interface ContentItem {
   order: number;
   is_published: boolean;
   is_free_preview: boolean;
-  subject?: number | null;
-  chapter?: number | null;
+  subject?: string | null;
+  chapter?: string | null;
   year?: number | null;
   group_label: string;
   pdf: string;
@@ -894,13 +894,13 @@ function CourseContentAdminContent() {
                   Academic Syllabus Mapping (Optional)
                 </label>
                 <AcademicPicker
-                  subjectId={editingItem.subject ? Number(editingItem.subject) : undefined}
+                  subjectId={editingItem.subject ? String(editingItem.subject) : undefined}
                   chapterId={editingItem.chapter ? String(editingItem.chapter) : undefined}
                   onChange={(val) => {
                     setEditingItem({
                       ...editingItem,
                       subject: val.subjectId ?? null,
-                      chapter: val.chapterId ? Number(val.chapterId) : null,
+                      chapter: val.chapterId ?? null,
                     });
                   }}
                   size="sm"

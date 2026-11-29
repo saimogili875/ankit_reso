@@ -33,9 +33,9 @@ export interface AdminCourse {
   status: 'DRAFT' | 'PUBLISHED';
   is_published?: boolean;
   allow_self_enrollment?: boolean;
-  classes?: number[];
+  classes?: string[];
   classes_names?: string[];
-  subjects?: number[];
+  subjects?: string[];
   subjects_names?: string[];
   enrolled_count: number;
   created_at?: string;

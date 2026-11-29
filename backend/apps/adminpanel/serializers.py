@@ -895,6 +895,25 @@ class AdminCourseSerializer(serializers.ModelSerializer):
     category_slug = serializers.CharField(source='category.slug', read_only=True, default='')
     academic_class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
 
+    classes = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=AcademicClass.objects.all(),
+        required=False,
+        error_messages={
+            'does_not_exist': "Class with ID '{pk_value}' does not exist.",
+            'incorrect_type': "Invalid class identifier provided."
+        }
+    )
+    subjects = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Subject.objects.all(),
+        required=False,
+        error_messages={
+            'does_not_exist': "Subject with ID '{pk_value}' does not exist.",
+            'incorrect_type': "Invalid subject identifier provided."
+        }
+    )
+
     class Meta:
         model = Course
         fields = [

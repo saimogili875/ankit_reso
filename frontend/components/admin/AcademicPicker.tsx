@@ -11,7 +11,7 @@ export interface AcademicTreeExam {
 }
 
 export interface AcademicTreeClass {
-  id: number;
+  id: string | number;
   name: string;
   code: string;
   exam_id?: string;
@@ -19,10 +19,10 @@ export interface AcademicTreeClass {
 }
 
 export interface AcademicTreeSubject {
-  id: number;
+  id: string | number;
   name: string;
   slug: string;
-  academic_class_id?: number;
+  academic_class_id?: string | number;
   class_name?: string;
   exam_id?: string;
   exam_name?: string;
@@ -33,7 +33,7 @@ export interface AcademicTreeChapter {
   id: string;
   name: string;
   slug: string;
-  subject_id?: number;
+  subject_id?: string | number;
   subject_name?: string;
   subject_label?: string;
 }
@@ -47,8 +47,8 @@ export interface AcademicPickerOptions {
 
 export interface AcademicPickerValues {
   examId?: string;
-  classId?: number;
-  subjectId?: number;
+  classId?: string;
+  subjectId?: string;
   chapterId?: string;
 }
 
@@ -160,11 +160,11 @@ export function AcademicPicker({
 
   // Handle Class change: cascading clear subject, chapter
   const handleClassChange = (newClassIdStr: string) => {
-    const newClassId = newClassIdStr ? Number(newClassIdStr) : undefined;
+    const newClassId = newClassIdStr || undefined;
     // Auto-detect exam if not set
     let inferredExamId = currentExamId;
     if (newClassId) {
-      const cls = options.classes.find((c) => c.id === newClassId);
+      const cls = options.classes.find((c) => String(c.id) === String(newClassId));
       if (cls?.exam_id && !inferredExamId) {
         inferredExamId = String(cls.exam_id);
       }
@@ -179,13 +179,13 @@ export function AcademicPicker({
 
   // Handle Subject change: cascading clear chapter
   const handleSubjectChange = (newSubjectIdStr: string) => {
-    const newSubjectId = newSubjectIdStr ? Number(newSubjectIdStr) : undefined;
-    let inferredClassId = currentClassId ? Number(currentClassId) : undefined;
+    const newSubjectId = newSubjectIdStr || undefined;
+    let inferredClassId = currentClassId || undefined;
     let inferredExamId = currentExamId;
     if (newSubjectId) {
-      const sub = options.subjects.find((s) => s.id === newSubjectId);
+      const sub = options.subjects.find((s) => String(s.id) === String(newSubjectId));
       if (sub?.academic_class_id && !inferredClassId) {
-        inferredClassId = sub.academic_class_id;
+        inferredClassId = String(sub.academic_class_id);
       }
       if (sub?.exam_id && !inferredExamId) {
         inferredExamId = String(sub.exam_id);
@@ -201,16 +201,16 @@ export function AcademicPicker({
 
   // Handle Chapter change
   const handleChapterChange = (newChapterId: string) => {
-    let inferredSubId = currentSubjectId ? Number(currentSubjectId) : undefined;
-    let inferredClassId = currentClassId ? Number(currentClassId) : undefined;
+    let inferredSubId = currentSubjectId || undefined;
+    let inferredClassId = currentClassId || undefined;
     let inferredExamId = currentExamId;
 
     if (newChapterId && !inferredSubId) {
-      const chap = options.chapters.find((ch) => ch.id === newChapterId);
+      const chap = options.chapters.find((ch) => String(ch.id) === String(newChapterId));
       if (chap?.subject_id) {
-        inferredSubId = chap.subject_id;
-        const sub = options.subjects.find((s) => s.id === inferredSubId);
-        if (sub?.academic_class_id && !inferredClassId) inferredClassId = sub.academic_class_id;
+        inferredSubId = String(chap.subject_id);
+        const sub = options.subjects.find((s) => String(s.id) === String(inferredSubId));
+        if (sub?.academic_class_id && !inferredClassId) inferredClassId = String(sub.academic_class_id);
         if (sub?.exam_id && !inferredExamId) inferredExamId = String(sub.exam_id);
       }
     }

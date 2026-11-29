@@ -34,7 +34,7 @@ interface ExamItem {
 }
 
 interface AcademicClassItem {
-  id: number;
+  id: string | number;
   exam: string;
   exam_name?: string;
   name: string;
@@ -46,8 +46,8 @@ interface AcademicClassItem {
 }
 
 interface SubjectItem {
-  id: number;
-  academic_class: number;
+  id: string | number;
+  academic_class: string | number;
   class_name?: string;
   exam_name?: string;
   subject_label?: string;
@@ -76,7 +76,7 @@ export default function AdminExamsPage() {
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
 
   const [classes, setClasses] = useState<AcademicClassItem[]>([]);
-  const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
+  const [selectedClassId, setSelectedClassId] = useState<string | number | null>(null);
 
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
 
@@ -100,7 +100,7 @@ export default function AdminExamsPage() {
 
   // Class Modal
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
-  const [classEditId, setClassEditId] = useState<number | null>(null);
+  const [classEditId, setClassEditId] = useState<string | number | null>(null);
   const [classForm, setClassForm] = useState({
     exam: '',
     name: '',
@@ -111,9 +111,16 @@ export default function AdminExamsPage() {
 
   // Subject Modal
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
-  const [subjectEditId, setSubjectEditId] = useState<number | null>(null);
-  const [subjectForm, setSubjectForm] = useState({
-    academic_class: 0,
+  const [subjectEditId, setSubjectEditId] = useState<string | number | null>(null);
+  const [subjectForm, setSubjectForm] = useState<{
+    academic_class: string | number;
+    name: string;
+    slug: string;
+    description: string;
+    order: number;
+    is_active: boolean;
+  }>({
+    academic_class: '',
     name: '',
     slug: '',
     description: '',
@@ -186,7 +193,7 @@ export default function AdminExamsPage() {
   }, [selectedExamId, fetchClasses]);
 
   // 3. Fetch Subjects for selected Class
-  const fetchSubjects = useCallback(async (classId: number) => {
+  const fetchSubjects = useCallback(async (classId: string | number) => {
     try {
       setLoadingSubjects(true);
       const res = await apiClient.get<SubjectItem[] | { results: SubjectItem[] }>(
@@ -971,7 +978,7 @@ export default function AdminExamsPage() {
                 <label className="block text-xs font-semibold text-slate-400 mb-1">Parent Academic Class</label>
                 <select
                   value={subjectForm.academic_class}
-                  onChange={(e) => setSubjectForm({ ...subjectForm, academic_class: Number(e.target.value) })}
+                  onChange={(e) => setSubjectForm({ ...subjectForm, academic_class: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
                 >
                   {classes.map((cls) => (

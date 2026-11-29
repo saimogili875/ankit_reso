@@ -284,7 +284,7 @@ function AdminScheduleContent() {
         live_platform: eventFormData.event_type === 'LIVE_CLASS' ? eventFormData.live_platform : 'OTHER',
         title: eventFormData.title.trim(),
         description: eventFormData.description.trim(),
-        subject: eventFormData.subject ? Number(eventFormData.subject) : null,
+        subject: eventFormData.subject || null,
         chapter: eventFormData.chapter || null,
         start_time: new Date(eventFormData.start_time).toISOString(),
         end_time: finalEndTime ? new Date(finalEndTime).toISOString() : null,

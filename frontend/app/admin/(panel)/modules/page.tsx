@@ -27,10 +27,10 @@ import { AcademicPicker } from '@/components/admin/AcademicPicker';
 import { useAdminCourse, CourseHeader } from '@/components/admin';
 
 interface SubjectOption {
-  id: number;
+  id: string;
   name: string;
   slug: string;
-  academic_class_id?: number;
+  academic_class_id?: string;
   class_name?: string;
   subject_label?: string;
   exam_id?: string;
@@ -38,14 +38,14 @@ interface SubjectOption {
 }
 
 interface CategoryOption {
-  id: number;
+  id: string;
   name: string;
-  subject_id: number;
+  subject_id: string;
   subject_name: string;
 }
 
 interface ClassOption {
-  id: number;
+  id: string;
   name: string;
   code: string;
   exam_id?: string;
@@ -54,12 +54,12 @@ interface ClassOption {
 
 interface ChapterItem {
   id: string;
-  subject?: number;
+  subject?: string;
   subject_name?: string;
   subject_label?: string;
-  category?: number;
+  category?: string;
   category_name?: string;
-  academic_class?: number;
+  academic_class?: string;
   academic_class_name?: string;
   name: string;
   slug: string;
@@ -139,8 +139,8 @@ function AdminModulesContent() {
 
   // Scope filter state
   const [scopeExam, setScopeExam] = useState<string>('');
-  const [scopeClass, setScopeClass] = useState<number | undefined>();
-  const [scopeSubject, setScopeSubject] = useState<number | undefined>();
+  const [scopeClass, setScopeClass] = useState<string | undefined>();
+  const [scopeSubject, setScopeSubject] = useState<string | undefined>();
 
   // Lookup data
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -282,9 +282,9 @@ function AdminModulesContent() {
 
     try {
       const payload: Record<string, unknown> = {
-        subject: Number(chapterSubject),
-        category: chapterCategory ? Number(chapterCategory) : null,
-        academic_class: chapterClass ? Number(chapterClass) : null,
+        subject: chapterSubject,
+        category: chapterCategory || null,
+        academic_class: chapterClass || null,
         name: chapterName.trim(),
         order: Number(chapterOrder),
         description: chapterDescription.trim(),
@@ -1127,7 +1127,7 @@ function AdminModulesContent() {
             <div className="space-y-3">
               {chapters
                 .filter((ch) => {
-                  if (scopeSubject && ch.subject && Number(ch.subject) !== Number(scopeSubject)) return false;
+                  if (scopeSubject && ch.subject && String(ch.subject) !== String(scopeSubject)) return false;
                   return true;
                 })
                 .length === 0 ? (
@@ -1137,7 +1137,7 @@ function AdminModulesContent() {
               ) : (
                 chapters
                   .filter((ch) => {
-                    if (scopeSubject && ch.subject && Number(ch.subject) !== Number(scopeSubject)) return false;
+                    if (scopeSubject && ch.subject && String(ch.subject) !== String(scopeSubject)) return false;
                     return true;
                   })
                   .map((ch) => (

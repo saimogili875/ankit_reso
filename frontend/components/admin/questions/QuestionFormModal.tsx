@@ -38,7 +38,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   isSaving,
 }) => {
   // Form fields
-  const [subjectId, setSubjectId] = useState<number | undefined>(undefined);
+  const [subjectId, setSubjectId] = useState<string | undefined>(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>(undefined);
   const [questionType, setQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('SINGLE');
   const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('MEDIUM');

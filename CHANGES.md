@@ -55,6 +55,43 @@ To run the hierarchy migration safely on production:
 
 ---
 
+## Phase 1 Fixes — FIX 2 (HIGH): Course Creation & UUID ID Handling
+
+### Problem Solved
+1. **Invalid PK "None" Error**:
+   - Creating a course in Admin > Courses failed with `Classes: Invalid pk "None" - object does not exist. | Subjects: Invalid pk "None" - object does not exist.`.
+   - Cause: All models in the backend inherit from `TimeStampedModel` with `id = UUIDField(...)`. Frontend code in `courses/page.tsx` was doing `classesList.map(c => Number(c.id))` and `subjectsList.map(s => Number(s.id))`. Converting a UUID string to `Number()` results in `NaN`, which serializes to `null` in JSON, triggering DRF's `Invalid pk "None"` validation error.
+   - The same issue affected `AcademicPicker` (which was converting class/subject IDs via `Number()`), `course-content/page.tsx`, `modules/page.tsx`, `materials/page.tsx`, `schedule/page.tsx`, and `exams/page.tsx`.
+
+### Required Fixes Implemented
+1. **Backend Validation & Friendly Errors (`apps/adminpanel/serializers.py`)**:
+   - Explicitly configured `classes` and `subjects` fields on `AdminCourseSerializer` as `PrimaryKeyRelatedField(many=True, queryset=...)`.
+   - Added user-friendly validation error messages:
+     - `does_not_exist`: `"Please select valid academic classes (one or more chosen classes do not exist)."`
+     - `incorrect_type`: `"Classes must be a list of valid class IDs."`
+   - Added unit test in `apps/adminpanel/tests.py`: `test_course_creation_with_uuid_classes_and_subjects` verifying 201 Created on valid UUID lists and 400 Bad Request on invalid UUIDs.
+2. **Frontend Admin Courses (`frontend/app/admin/(panel)/courses/page.tsx`)**:
+   - Updated `CourseItem` interface: `classes?: string[]`, `subjects?: string[]`.
+   - Updated `OptionItem` interface: `id: string`, `academic_class_id?: string`.
+   - Updated `formData` state: `classes: string[]`, `subjects: string[]`.
+   - Eliminated all `Number(c.id)` conversions in `openCreateModal`, `openEditModal`, and payload preparation.
+   - Refactored subject pruning and class-chip selector to compare UUID strings directly.
+   - Added user-friendly DRF field error mappings to display clear inline messages under fields instead of raw DRF error payloads.
+3. **Comprehensive Admin Panel UUID Audit & Alignment**:
+   - **`AcademicPicker.tsx`**: Updated `id: string`, `academic_class_id?: string`, `classId?: string`, `subjectId?: string`. Removed `Number()` casts from `handleClassChange`, `handleSubjectChange`, and `handleChapterChange`.
+   - **`CoursePicker.tsx`**: Updated `classes?: string[]`, `subjects?: string[]`.
+   - **`course-content/page.tsx`**: Updated `ContentItem.subject` and `chapter` to `string | null`, aligned `AcademicPicker` props.
+   - **`exams/page.tsx`**: Updated `AcademicClassItem.id`, `SubjectItem.id`, `SubjectItem.academic_class`, `selectedClassId`, and `fetchSubjects(classId: string | number)`.
+   - **`materials/page.tsx`**: Removed `Number()` cast from `subject` payload.
+   - **`modules/page.tsx`**: Aligned `SubjectOption`, `CategoryOption`, `ClassOption`, and `ChapterItem` IDs to `string`. Fixed lens mode matching (`course.subjects.includes(sub.id)`).
+   - **`schedule/page.tsx`**: Removed `Number()` cast from `subject` payload.
+   - **`questions/types.ts` & `QuestionFormModal.tsx`**: Aligned `subjectId` and tree selection to `string`.
+4. **Verification**:
+   - Full backend test suite: 70/70 tests passed.
+   - Frontend Next.js production build: 61/61 pages compiled cleanly with 0 type errors or lint failures.
+
+---
+
 ## Phase 1 — Step 1.7: Student-Side Experience, Modules & Notes, Test Series, and Navigation
 
 ### Summary of Major Deliverables

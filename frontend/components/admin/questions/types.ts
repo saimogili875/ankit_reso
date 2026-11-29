@@ -14,8 +14,8 @@ export interface PYQMetaData {
 
 export interface QuestionItem {
   id: string;
-  subject?: number;
-  subject_id?: number;
+  subject?: string;
+  subject_id?: string;
   subject_name?: string;
   subject_label?: string;
   class_id?: string;
@@ -62,7 +62,7 @@ export interface TreeChapter {
 }
 
 export interface TreeSubject {
-  id: number;
+  id: string;
   name: string;
   slug: string;
   questions_count: number;
@@ -87,11 +87,11 @@ export interface TreeExam {
 
 export interface TreeSelection {
   level: 'ALL' | 'EXAM' | 'CLASS' | 'SUBJECT' | 'CHAPTER';
-  id?: string | number;
+  id?: string;
   name?: string;
   examId?: string;
   classId?: string;
-  subjectId?: number;
+  subjectId?: string;
   chapterId?: string;
 }
 

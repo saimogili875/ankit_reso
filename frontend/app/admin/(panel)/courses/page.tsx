@@ -45,8 +45,8 @@ interface CourseItem {
   status: 'DRAFT' | 'PUBLISHED';
   is_published: boolean;
   allow_self_enrollment: boolean;
-  classes?: number[];
-  subjects?: number[];
+  classes?: string[];
+  subjects?: string[];
   classes_names?: string[];
   subjects_names?: string[];
   enrolled_count: number;
@@ -60,12 +60,12 @@ interface ExamOption {
 }
 
 interface OptionItem {
-  id: number | string;
+  id: string;
   name: string;
   code?: string;
   exam_id?: string;
   exam_name?: string;
-  academic_class_id?: number;
+  academic_class_id?: string;
   class_name?: string;
   subject_label?: string;
 }
@@ -118,8 +118,8 @@ export default function AdminCoursesPage() {
     end_date: '',
     status: 'PUBLISHED' as 'DRAFT' | 'PUBLISHED',
     allow_self_enrollment: true,
-    classes: [] as number[],
-    subjects: [] as number[],
+    classes: [] as string[],
+    subjects: [] as string[],
   });
 
   // Enrolled Students Modal
@@ -272,8 +272,8 @@ export default function AdminCoursesPage() {
       end_date: course.end_date || '',
       status: course.status || (course.is_published ? 'PUBLISHED' : 'DRAFT'),
       allow_self_enrollment: course.allow_self_enrollment ?? true,
-      classes: course.classes || [],
-      subjects: course.subjects || [],
+      classes: (course.classes || []).map(String),
+      subjects: (course.subjects || []).map(String),
     });
     setIsModalOpen(true);
   };
@@ -342,7 +342,16 @@ export default function AdminCoursesPage() {
           );
           if (fieldEntries.length > 0) {
             message = fieldEntries
-              .map(([k, v]) => `${k.charAt(0).toUpperCase() + k.slice(1)}: ${Array.isArray(v) ? v.join(' ') : String(v)}`)
+              .map(([k, v]) => {
+                const label = k.charAt(0).toUpperCase() + k.slice(1);
+                let text = Array.isArray(v) ? v.join(' ') : String(v);
+                if (k === 'classes' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
+                  text = 'Please select valid academic classes.';
+                } else if (k === 'subjects' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
+                  text = 'Please select valid subjects.';
+                }
+                return `${label}: ${text}`;
+              })
               .join(' | ');
           } else {
             message = err.message || `API Error (${err.status})`;
@@ -766,21 +775,21 @@ export default function AdminCoursesPage() {
                 </label>
                 <div className="flex flex-wrap gap-2 p-2.5 bg-slate-950 border border-slate-800 rounded-lg max-h-32 overflow-y-auto">
                   {classesList
-                    .filter((cls) => !formData.exam || String(cls.exam_id) === formData.exam)
+                    .filter((cls) => !formData.exam || String(cls.exam_id) === String(formData.exam))
                     .map((cls) => {
-                      const idNum = Number(cls.id);
-                      const isSelected = formData.classes.includes(idNum);
+                      const classId = String(cls.id);
+                      const isSelected = formData.classes.includes(classId);
                       return (
                         <button
                           key={cls.id}
                           type="button"
                           onClick={() => {
                             const newClasses = isSelected
-                              ? formData.classes.filter((c) => c !== idNum)
-                              : [...formData.classes, idNum];
+                              ? formData.classes.filter((c) => c !== classId)
+                              : [...formData.classes, classId];
                             const newSubjects = formData.subjects.filter((sId) => {
-                              const sObj = subjectsList.find((s) => Number(s.id) === sId);
-                              return sObj && sObj.academic_class_id && newClasses.includes(sObj.academic_class_id);
+                              const sObj = subjectsList.find((s) => String(s.id) === String(sId));
+                              return sObj && sObj.academic_class_id && newClasses.includes(String(sObj.academic_class_id));
                             });
                             setFormData({ ...formData, classes: newClasses, subjects: newSubjects });
                           }}
@@ -806,24 +815,24 @@ export default function AdminCoursesPage() {
                   {subjectsList
                     .filter((sub) => {
                       if (formData.classes.length > 0) {
-                        return sub.academic_class_id && formData.classes.includes(sub.academic_class_id);
+                        return sub.academic_class_id && formData.classes.includes(String(sub.academic_class_id));
                       }
                       if (formData.exam) {
-                        return String(sub.exam_id) === formData.exam;
+                        return String(sub.exam_id) === String(formData.exam);
                       }
                       return true;
                     })
                     .map((sub) => {
-                      const idNum = Number(sub.id);
-                      const isSelected = formData.subjects.includes(idNum);
+                      const subId = String(sub.id);
+                      const isSelected = formData.subjects.includes(subId);
                       return (
                         <button
                           key={sub.id}
                           type="button"
                           onClick={() => {
                             const newSubs = isSelected
-                              ? formData.subjects.filter((s) => s !== idNum)
-                              : [...formData.subjects, idNum];
+                              ? formData.subjects.filter((s) => s !== subId)
+                              : [...formData.subjects, subId];
                             setFormData({ ...formData, subjects: newSubs });
                           }}
                           className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors ${

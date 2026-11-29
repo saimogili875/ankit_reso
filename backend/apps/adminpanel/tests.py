@@ -993,6 +993,43 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res_no_course.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('course', str(res_no_course.data))
 
+    def test_course_creation_with_uuid_classes_and_subjects(self):
+        """Course creation accepts UUID classes and subjects, verifies M2M links, and returns readable 400 on invalid UUID."""
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Valid UUIDs
+        payload = {
+            'title': 'UUID Test Course',
+            'slug': 'uuid-test-course',
+            'price': 4999,
+            'original_price': 8999,
+            'is_free': False,
+            'exam': str(self.exam.id),
+            'classes': [str(self.academic_class.id)],
+            'subjects': [str(self.subject.id)],
+            'features': ['Topicwise Practice'],
+        }
+        res_valid = self.client.post('/api/admin-panel/courses/', payload, format='json')
+        self.assertEqual(res_valid.status_code, status.HTTP_201_CREATED, res_valid.data)
+
+        course = Course.objects.get(id=res_valid.data['id'])
+        self.assertTrue(course.classes.filter(id=self.academic_class.id).exists())
+        self.assertTrue(course.subjects.filter(id=self.subject.id).exists())
+
+        # 2. Invalid UUID
+        invalid_payload = {
+            'title': 'Invalid UUID Course',
+            'slug': 'invalid-uuid-course',
+            'price': 0,
+            'classes': ['00000000-0000-0000-0000-000000000000'],
+            'subjects': ['non-existent-uuid'],
+        }
+        res_invalid = self.client.post('/api/admin-panel/courses/', invalid_payload, format='json')
+        self.assertEqual(res_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue('classes' in res_invalid.data or 'subjects' in res_invalid.data)
+        error_str = str(res_invalid.data)
+        self.assertTrue('does not exist' in error_str or 'Invalid' in error_str)
+
 
 
 
