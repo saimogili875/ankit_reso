@@ -1,5 +1,48 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Step A — Study Materials Uploaded via Asset Visibility to Students
+
+### Problem Solved
+- Study Materials linked to a modern `coursecontent.Asset` rather than a legacy direct `r2_object_key` were invisible / un-downloadable for students because `StudyMaterialSerializer` computed `download_url` exclusively from `obj.r2_object_key`.
+- In addition, the internal storage key `r2_object_key` was directly leaked to students in the public API response.
+
+### Implemented Fixes
+1. **Student `StudyMaterialSerializer`**:
+   - Updated `download_url` computation in `backend/apps/materials/serializers.py` to resolve via `obj.effective_r2_key` (which checks `self.asset.r2_key` first, falling back to legacy `self.r2_object_key`).
+   - Returns empty string `""` only if both `asset` and `r2_object_key` are empty.
+   - Removed `r2_object_key` from student serializer `fields` to prevent exposing raw storage paths, keeping it exclusively in `AdminStudyMaterialSerializer`.
+2. **Automated Unit Tests**:
+   - Added test suite in `backend/apps/materials/tests.py`:
+     - `test_asset_only_material_returns_non_empty_download_url`: verifies asset-backed materials generate signed download URLs and `r2_object_key` is omitted.
+     - `test_legacy_key_material_still_works`: verifies backwards compatibility for materials using legacy keys.
+     - `test_empty_material_returns_empty_download_url`: verifies materials without any key return `""`.
+3. **Verification**:
+   - Backend tests: `apps.materials` (3/3 passed), `apps.adminpanel` (35/35 passed).
+   - Frontend: `npx tsc --noEmit` and Next.js `npm run build` passed with zero errors.
+
+---
+
+## Bug Fix — Book Cover Image R2 & Custom Upload Display
+
+### Problem Solved
+- Books with uploaded covers from Admin > Books Catalog (stored as R2 permanent URLs like `https://pub-xxx.r2.dev/images/books/...` or `https://cdn.adepteduverse.com/images/books/...`) displayed properly in the Admin panel but defaulted to hardcoded local images (such as `/images/books/cbse-10-pyq-mathematics.jpg` or `/images/books/cbse-10-advanced-question-bank.jpg`) on student-facing pages (`/books`, `/books/[slug]`, landing page books section).
+- Root cause: `getBookCoverImage()` in `frontend/components/books/BookPurchaseModal.tsx` strictly required `rawCover.startsWith('/images/books/')` and overrode covers based on title keywords. As a result, any valid `https://` R2 upload was discarded.
+
+### Implemented Fix
+1. **Preserve Valid Cover URLs in `getBookCoverImage()`**:
+   - Updated `getBookCoverImage()` to return `rawCover` unchanged whenever it is non-empty, starts with `'https://'` or `'/'`, and does not contain `'/images/ankit'`.
+   - Keyword-based fallback mappings now only run when `cover_image` is missing/empty (or contains legacy headshot paths).
+2. **Audited Call Sites & Data Precedence**:
+   - Verified `/books` (`app/books/page.tsx`), `/books/[slug]` (`app/books/[slug]/page.tsx`), and the landing page books section (`components/landing/books-section.tsx`). Live API cover data is prioritized.
+3. **Verified Remote Image Configuration**:
+   - Verified that `frontend/next.config.ts` has `remotePatterns` configured for `**.r2.dev`, `**.r2.cloudflarestorage.com`, `**.adepteduverse.com`, and `adepteduverse.com`, correctly supporting all R2 public URL domains configured in Django backend settings (`R2_PUBLIC_URL`).
+4. **Build & Quality Checks**:
+   - `npx tsc --noEmit`: Typecheck passed with 0 errors.
+   - `npm run lint`: ESLint passed with 0 errors.
+   - `npm run build`: Production build succeeded generating all 61 static pages.
+
+---
+
 ## Step 1.0 — Course Creation & Image Upload Workflow
 
 ### Problem Solved

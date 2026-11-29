@@ -39,22 +39,16 @@ export function getBookCoverImage(book?: { slug?: string; title?: string; cover_
   const slug = (book.slug || '').toLowerCase();
   const title = (book.title || '').toLowerCase();
 
-  // If a valid book cover exists and is not a personal headshot of Ankit Sir, check if it's a real book image
-  if (rawCover && rawCover.startsWith('/images/books/')) {
-    // If it's an advanced question bank book, strictly ensure it gets the advanced question bank cover
-    if (
-      slug.includes('advanced') || 
-      slug.includes('question-bank') || 
-      slug.includes('adv-qb') || 
-      slug.includes('adv-prob') || 
-      title.includes('advanced') || 
-      title.includes('question bank')
-    ) {
-      return '/images/books/cbse-10-advanced-question-bank.jpg';
-    }
+  // If rawCover is non-empty and starts with 'https://' or '/' and does not contain '/images/ankit', return rawCover unchanged
+  if (
+    rawCover &&
+    (rawCover.startsWith('https://') || rawCover.startsWith('/')) &&
+    !rawCover.includes('/images/ankit')
+  ) {
     return rawCover;
   }
 
+  // Fallbacks: only when cover_image is empty (or an old headshot path)
   // 1. Advanced Question Bank (Check first to prevent "complete syllabus" in title from overriding it!)
   if (
     slug.includes('advanced') || 
