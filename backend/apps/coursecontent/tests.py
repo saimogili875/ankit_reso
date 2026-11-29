@@ -506,3 +506,303 @@ class Step14AssetAndSharingTestCase(TestCase):
         self.assertNotEqual(target_item.pdf_asset_id, asset.id)
         self.assertEqual(target_item.pdf_asset.r2_key, asset.r2_key)
 
+
+from apps.academics.models import Exam, AcademicClass, CourseCategory, CourseAddon
+from apps.tests.models import TestSeries
+from apps.payments.models import Entitlement, Payment
+from apps.coursecontent.models import Asset
+
+
+class StudentSidePagesAndSecurityTests(TestCase):
+    def setUp(self):
+
+        self.client_enrolled = APIClient()
+        self.client_unenrolled = APIClient()
+
+        self.user_enrolled = User.objects.create_user(
+            username='enrolled_student',
+            email='enrolled@example.com',
+            password='password123',
+            role='STUDENT'
+        )
+        self.user_unenrolled = User.objects.create_user(
+            username='unenrolled_student',
+            email='unenrolled@example.com',
+            password='password123',
+            role='STUDENT'
+        )
+
+        self.client_enrolled.force_authenticate(user=self.user_enrolled)
+        self.client_unenrolled.force_authenticate(user=self.user_unenrolled)
+
+        # Academics hierarchy
+        self.exam, _ = Exam.objects.get_or_create(slug='jee-main-step7', defaults={'name': 'JEE Main Step7'})
+        self.academic_class, _ = AcademicClass.objects.get_or_create(
+            exam=self.exam, slug='class-11-step7', defaults={'name': 'Class 11 Step7'}
+        )
+        self.subject, _ = Subject.objects.get_or_create(
+            academic_class=self.academic_class, slug='physics-step7', defaults={'name': 'Physics'}
+        )
+        self.chapter, _ = Chapter.objects.get_or_create(
+            subject=self.subject, slug='kinematics-step7', defaults={'name': 'Kinematics'}
+        )
+
+        self.category, _ = CourseCategory.objects.get_or_create(slug='jee-prep', defaults={'name': 'JEE Prep'})
+
+        # Course A (Published)
+        self.course_a = Course.objects.create(
+            title='Course A (Enrolled)',
+            slug='course-a-enrolled',
+            price=4999.00,
+            category=self.category,
+            is_published=True
+        )
+        self.course_a.classes.add(self.academic_class)
+        self.course_a.subjects.add(self.subject)
+
+        # Course B (Published, user_enrolled is NOT enrolled in Course B)
+        self.course_b = Course.objects.create(
+            title='Course B (Other)',
+            slug='course-b-other',
+            price=2999.00,
+            category=self.category,
+            is_published=True
+        )
+
+        # Active Enrollment for user_enrolled in Course A
+        self.enrollment = Enrollment.objects.create(
+            user=self.user_enrolled,
+            course=self.course_a,
+            status='ACTIVE'
+        )
+
+        # Course A Sections: Published Section & Unpublished Draft Section
+        self.section_pub = CourseSection.objects.create(
+            course=self.course_a,
+            section_type='MODULES',
+            title='Physics Modules & Formula Sheets',
+            order=1,
+            is_published=True
+        )
+        self.section_draft = CourseSection.objects.create(
+            course=self.course_a,
+            section_type='SHORT_NOTES',
+            title='Secret Draft Notes',
+            order=2,
+            is_published=False
+        )
+
+        # Assets
+        self.pdf_asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='test/sample_notes.pdf',
+            original_filename='sample_notes.pdf',
+            size_bytes=1024,
+            content_type='application/pdf',
+            sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+        )
+        self.sol_asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='test/sample_solution.pdf',
+            original_filename='sample_solution.pdf',
+            size_bytes=2048,
+            content_type='application/pdf',
+            sha256='ca978112ca1bbdcafac231b39a23dc4da786081cd1e14916a4c2810b65f412d2'
+        )
+
+        # Items in Section A:
+        # Item 1: Free Preview item (PDF attached)
+        self.item_free = ContentItem.objects.create(
+            section=self.section_pub,
+            title='Free Intro Notes',
+            order=1,
+            is_published=True,
+            is_free_preview=True,
+            pdf_asset=self.pdf_asset,
+            subject=self.subject,
+            chapter=self.chapter
+        )
+
+        # Item 2: Paid Item (Unlocked for enrolled, locked for unenrolled)
+        self.item_paid = ContentItem.objects.create(
+            section=self.section_pub,
+            title='Deep Dive Kinematics',
+            order=2,
+            is_published=True,
+            is_free_preview=False,
+            pdf_asset=self.pdf_asset,
+            solution_pdf_asset=self.sol_asset,
+            subject=self.subject,
+            chapter=self.chapter
+        )
+
+        # Item 3: Future Release Item
+        now = timezone.now()
+        self.item_future = ContentItem.objects.create(
+            section=self.section_pub,
+            title='Upcoming DPP (Future)',
+            order=3,
+            is_published=True,
+            is_free_preview=False,
+            release_at=now + timedelta(days=2),
+            solution_release_at=now + timedelta(days=5),
+            pdf_asset=self.pdf_asset,
+            solution_pdf_asset=self.sol_asset,
+            subject=self.subject,
+            chapter=self.chapter
+        )
+
+        # Item 4: Unpublished item in published section
+        self.item_unpublished = ContentItem.objects.create(
+            section=self.section_pub,
+            title='Hidden Draft Item',
+            order=4,
+            is_published=False,
+            pdf_asset=self.pdf_asset
+        )
+
+        # Test Series in Course A
+        self.addon = CourseAddon.objects.create(
+            course=self.course_a,
+            title='All-India Advanced Test Series Add-on',
+            addon_type='TEST_SERIES',
+            price=1499.00,
+            is_published=True
+        )
+        self.test_series = TestSeries.objects.create(
+            course=self.course_a,
+            title='National Mock Series',
+            price=1499.00,
+            course_addon=self.addon,
+            is_published=True,
+            order=1
+        )
+        self.test_1 = Test.objects.create(
+            exam=self.exam,
+            course=self.course_a,
+            test_series=self.test_series,
+            title='National Mock Test 1',
+            test_type='MOCK',
+            duration_minutes=180,
+            total_marks=300,
+            is_published=True
+        )
+
+    def test_student_sees_only_enrolled_course_subjects(self):
+        """Student enrolled in Course A can view subjects for A, but gets 403 on Course B."""
+        res_a = self.client_enrolled.get(f'/api/academics/subjects/?course={self.course_a.id}')
+        self.assertEqual(res_a.status_code, status.HTTP_200_OK)
+        self.assertTrue(len(res_a.data) > 0)
+        self.assertEqual(res_a.data[0]['name'], 'Physics')
+
+        # Course B request by user_enrolled (who is NOT enrolled in Course B)
+        res_b = self.client_enrolled.get(f'/api/academics/subjects/?course={self.course_b.id}')
+        self.assertEqual(res_b.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_student_course_content_enforces_publishing_and_lock_states(self):
+        """Draft sections & items are never returned. Free preview and release gating are strictly verified."""
+        res = self.client_unenrolled.get(f'/api/course-content/courses/{self.course_a.id}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        sections = res.data['sections']
+
+        # Only 1 section returned (draft section is hidden)
+        self.assertEqual(len(sections), 1)
+        self.assertEqual(sections[0]['title'], 'Physics Modules & Formula Sheets')
+
+        items = sections[0]['items']
+        # Item 4 (unpublished) must NOT be present
+        item_titles = [i['title'] for i in items]
+        self.assertNotIn('Hidden Draft Item', item_titles)
+        self.assertEqual(len(items), 3)
+
+        # Free preview item is unlocked
+        free_item = next(i for i in items if i['id'] == str(self.item_free.id))
+        self.assertFalse(free_item['is_locked'])
+        self.assertIsNotNone(free_item['viewer_url'])
+
+        # Paid item is locked for unenrolled student
+        paid_item = next(i for i in items if i['id'] == str(self.item_paid.id))
+        self.assertTrue(paid_item['is_locked'])
+        self.assertEqual(paid_item['lock_reason'], 'not_enrolled')
+        self.assertIsNone(paid_item['viewer_url'])
+
+    def test_enrolled_student_gets_unlocked_items_and_release_gating(self):
+        """Enrolled student has paid items unlocked, but future release_at items are scheduled."""
+        res = self.client_enrolled.get(f'/api/course-content/courses/{self.course_a.id}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        items = res.data['sections'][0]['items']
+
+        # Paid item is unlocked for enrolled user
+        paid_item = next(i for i in items if i['id'] == str(self.item_paid.id))
+        self.assertFalse(paid_item['is_locked'])
+        self.assertIsNotNone(paid_item['viewer_url'])
+
+        # Future item is scheduled/locked until release_at
+        future_item = next(i for i in items if i['id'] == str(self.item_future.id))
+        self.assertTrue(future_item['is_locked'])
+        self.assertEqual(future_item['lock_reason'], 'releases_at')
+
+    def test_secure_item_pages_meta_enforcement(self):
+        """Viewer endpoint rejects unenrolled users on paid items and respects release schedules."""
+        # 1. Unenrolled accessing free item -> 200 OK
+        res_free = self.client_unenrolled.get(f'/api/course-content/items/{self.item_free.id}/pages/')
+        self.assertEqual(res_free.status_code, status.HTTP_200_OK)
+
+        # 2. Unenrolled accessing paid item -> 403 Forbidden
+        res_paid = self.client_unenrolled.get(f'/api/course-content/items/{self.item_paid.id}/pages/')
+        self.assertEqual(res_paid.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Enrolled accessing paid item -> 200 OK
+        res_enrolled = self.client_enrolled.get(f'/api/course-content/items/{self.item_paid.id}/pages/')
+        self.assertEqual(res_enrolled.status_code, status.HTTP_200_OK)
+
+        # 4. Enrolled accessing future item -> 403 Forbidden
+        res_future = self.client_enrolled.get(f'/api/course-content/items/{self.item_future.id}/pages/')
+        self.assertEqual(res_future.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 5. Unpublished item -> 404 Not Found
+        res_unpub = self.client_enrolled.get(f'/api/course-content/items/{self.item_unpublished.id}/pages/')
+        self.assertEqual(res_unpub.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_test_series_list_view_security(self):
+        """Non-entitled student gets locked series with zero test details; entitled gets full cards."""
+        # Enrolled student in Course A gets full unlocked test series
+        res_enrolled = self.client_enrolled.get(f'/api/tests/series/?course={self.course_a.id}')
+        self.assertEqual(res_enrolled.status_code, status.HTTP_200_OK)
+        series_data = res_enrolled.data
+        self.assertEqual(len(series_data), 1)
+        self.assertFalse(series_data[0]['is_locked'])
+        self.assertEqual(len(series_data[0]['tests']), 1)
+        self.assertEqual(series_data[0]['tests'][0]['title'], 'National Mock Test 1')
+        self.assertEqual(series_data[0]['tests'][0]['state'], 'Start')
+
+        # Unenrolled student viewing Course A test series
+        res_unenrolled = self.client_unenrolled.get(f'/api/tests/series/?course={self.course_a.id}')
+        self.assertEqual(res_unenrolled.status_code, status.HTTP_200_OK)
+        series_locked = res_unenrolled.data[0]
+        self.assertTrue(series_locked['is_locked'])
+        self.assertEqual(series_locked['price'], '1499.00')
+        self.assertEqual(series_locked['tests_count'], 1)
+        # Tests array MUST be completely empty (zero information leakage)
+        self.assertEqual(series_locked['tests'], [])
+
+        # Now grant Entitlement for add-on to unenrolled student -> series unlocks
+        payment = Payment.objects.create(
+            user=self.user_unenrolled,
+            course=self.course_a,
+            amount_paise=149900,
+            razorpay_order_id='order_mock_testseries_123',
+            status=Payment.Status.PAID
+        )
+        Entitlement.objects.create(
+            user=self.user_unenrolled,
+            payment=payment,
+            course=self.course_a,
+            course_addon=self.addon,
+            title=self.addon.title,
+            is_active=True
+        )
+        res_now_entitled = self.client_unenrolled.get(f'/api/tests/series/?course={self.course_a.id}')
+        self.assertFalse(res_now_entitled.data[0]['is_locked'])
+        self.assertEqual(len(res_now_entitled.data[0]['tests']), 1)
+

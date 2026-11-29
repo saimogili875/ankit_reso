@@ -1,5 +1,43 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Phase 1 — Step 1.7: Student-Side Experience, Modules & Notes, Test Series, and Navigation
+
+### Summary of Major Deliverables
+1. **Modules & Notes Hub (`/study` & `/study/view/[itemId]`)**:
+   - Built student-facing course modules and study notes page (`frontend/app/study/page.tsx`) with dynamic section tabs (`ALL`, `MODULES`, `PRACTICE`, `SHORT_NOTES`, `TEST_SERIES`, `ADVANCED_TEST_SERIES`).
+   - Grouping by chapter, group label, and year with item search filter.
+   - Lock states with unlock release countdowns (`releases_at` and `solution_release_at`) and free preview badges.
+   - Built secure document viewer page (`frontend/app/study/view/[itemId]/page.tsx`) wrapping `<SecureDocumentViewer />` with solution toggle and page watermarking.
+   - Action modals for video streaming (HLS/YouTube) and deep links to exams and quizzes.
+
+2. **Test Series Experience & Access Gating (`/exams`)**:
+   - Added tab switcher between "All Examinations" and "Test Series" on `/exams`.
+   - Test Series tab:
+     - Unlocked series expand to display full test cards with server-computed card states (`Start`, `Resume`, `View Result`, `Starts in`, `Expired`).
+     - Locked series render pricing information, test count badges, and a "Buy Add-on" button integrated with Razorpay checkout (`processRazorpayPayment()`).
+   - Backend `TestSeriesListView` (`apps/tests/views.py`):
+     - Gated tests list for non-enrolled/non-entitled students returning `is_locked: True` and `tests: []` (preventing zero test metadata leakage).
+     - Entitled students receive full test details and attempt status.
+
+3. **Course-Aware Academics & Navigation Sync**:
+   - Updated `/learn` and `/practice` to fetch subjects scoped to the active course (`/academics/subjects/?course=${activeCourse.id}`).
+   - Grouped subjects by academic class with unambiguous labels (`"Physics · Class 11"`, `"Physics · Class 12"`).
+   - Removed deprecated global class filters from learn and practice flows.
+   - Added `Modules & Notes` (Study, `Layers` icon) to the student sidebar, mobile bottom navigation bar (`isMoreRoute`), and more-sheet modal.
+
+4. **Course Content Security & Prefetching (`apps/coursecontent`)**:
+   - Added `ContentItemStudentSerializer` with syllabus context (`section_type`, `chapter_id`, `chapter_name`, `subject_id`, `subject_name`, `academic_class_name`).
+   - Gated draft course sections, unpublished content items, and future scheduled releases.
+   - Integrated `resolve_pdf_key()` with asset fallback resolution.
+   - Optimized `StudentCourseContentView` with prefetching to eliminate N+1 queries.
+
+5. **Automated Verification**:
+   - Added `StudentSidePagesAndSecurityTests` in `backend/apps/coursecontent/tests.py` covering course access gating, draft isolation, lock reasons, and secure viewer access.
+   - All 95 backend tests passed in 45.1s.
+   - Next.js production build compiled 61/61 static/dynamic pages with 0 errors.
+
+---
+
 ## Phase 1 — Step 1.6: Question Bank Redesign with Syllabus Tree and Type Tabs
 
 ### Summary of Major Deliverables

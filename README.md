@@ -47,10 +47,15 @@ adepteduverse/
 │   ├── config/               # Project settings (base.py, dev.py, prod.py, urls.py, celery.py)
 │   ├── apps/                 # Modular domain applications
 │   │   ├── accounts/         # Custom User model & StudentProfile
-│   │   ├── academics/        # Exam, Subject, Category, Chapter, Topic
+│   │   ├── academics/        # Exam, AcademicClass, Subject, Category, Chapter, Topic, Course
+│   │   ├── adminpanel/       # Unified admin CRUD endpoints and RBAC controls
+│   │   ├── banners/          # Platform promotional and announcement banners
+│   │   ├── books/            # Physical & Digital book catalog and order processing
 │   │   ├── content/          # Video model, ScheduleEvent (Live Classes & Timetable), Notifications
-│   │   ├── questions/        # Question, QuestionOption, PYQ
-│   │   ├── tests/            # Test, TestQuestion, TestAttempt
+│   │   ├── coursecontent/    # CourseSections, ContentItems, Secure PDF Viewer & Watermarking
+│   │   ├── payments/         # Razorpay checkout, Webhooks, Payments, Entitlements
+│   │   ├── questions/        # Question, QuestionOption, PYQ, DPP
+│   │   ├── tests/            # Test, TestSeries, TestQuestion, TestAttempt
 │   │   ├── progress/         # VideoProgress, QuestionAttempt, StudentProgress
 │   │   ├── materials/        # StudyMaterial (PDFs, Revision Notes)
 │   │   ├── analytics/        # Analytics summaries

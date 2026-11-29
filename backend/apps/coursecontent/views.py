@@ -97,10 +97,16 @@ class StudentCourseContentView(APIView):
                     status='ACTIVE'
                 ).exists()
 
+        items_prefetch = models.Prefetch(
+            'items',
+            queryset=ContentItem.objects.filter(is_published=True).select_related(
+                'section', 'video', 'exam', 'subject', 'subject__academic_class', 'chapter', 'pdf_asset', 'solution_pdf_asset'
+            ).order_by('order', 'created_at')
+        )
         sections = CourseSection.objects.filter(
             course=course,
             is_published=True
-        ).order_by('order', 'created_at')
+        ).prefetch_related(items_prefetch).order_by('order', 'created_at')
 
         section_type_param = request.query_params.get('type')
         if section_type_param:

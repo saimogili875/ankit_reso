@@ -14,13 +14,19 @@ import {
   CheckCircle2,
   Timer,
   Sparkles,
+  Lock,
+  Layers,
+  ShoppingBag,
+  Loader2,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { useActiveCourse } from '@/hooks/use-active-course';
+import { useAuth } from '@/hooks/use-auth';
 import { CourseSwitcher } from '@/components/courses/CourseSwitcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/ui/loading-state';
+import { processRazorpayPayment } from '@/lib/razorpay';
 
 interface ExamCardData {
   id: string;
@@ -41,6 +47,19 @@ interface ExamCardData {
     rank?: number | null;
     percentile?: number | null;
   } | null;
+}
+
+interface TestSeriesData {
+  id: string;
+  title: string;
+  description?: string;
+  order: number;
+  price?: string | null;
+  course_addon_id?: string | null;
+  tests_count: number;
+  is_locked: boolean;
+  lock_reason?: string | null;
+  tests: ExamCardData[];
 }
 
 interface ExamsResponse {
@@ -92,6 +111,7 @@ function getTestTypeLabel(type: string): string {
 }
 
 export default function ExamsPage() {
+  const { user } = useAuth();
   const {
     activeCourse,
     enrolledCourses,
@@ -101,10 +121,22 @@ export default function ExamsPage() {
     isLoading: isCourseLoading,
   } = useActiveCourse();
 
+  const [activeTab, setActiveTab] = useState<'TESTS' | 'SERIES'>('TESTS');
   const [exams, setExams] = useState<ExamsResponse>({ present: [], upcoming: [], completed: [] });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isCompletedExpanded, setIsCompletedExpanded] = useState<boolean>(false);
+
+  // Test Series state
+  const [testSeries, setTestSeries] = useState<TestSeriesData[]>([]);
+  const [isSeriesLoading, setIsSeriesLoading] = useState<boolean>(false);
+  const [seriesError, setSeriesError] = useState<string | null>(null);
+  const [purchasingSeriesId, setPurchasingSeriesId] = useState<string | null>(null);
+  const [expandedSeries, setExpandedSeries] = useState<Record<string, boolean>>({});
+
+  const toggleSeriesExpand = (seriesId: string) => {
+    setExpandedSeries((prev) => ({ ...prev, [seriesId]: !prev[seriesId] }));
+  };
 
   const fetchExams = useCallback(async () => {
     setIsLoading(true);
@@ -123,11 +155,65 @@ export default function ExamsPage() {
     }
   }, [activeCourse?.id]);
 
+  const fetchSeries = useCallback(async () => {
+    if (!activeCourse?.id) {
+      setTestSeries([]);
+      return;
+    }
+    setIsSeriesLoading(true);
+    setSeriesError(null);
+    try {
+      const data = await apiClient.get<TestSeriesData[]>(`/tests/series/?course=${activeCourse.id}`);
+      setTestSeries(Array.isArray(data) ? data : []);
+      if (Array.isArray(data) && data.length > 0) {
+        const first = data.find((s) => !s.is_locked);
+        if (first) {
+          setExpandedSeries((prev) => ({ ...prev, [first.id]: true }));
+        }
+      }
+    } catch (err: unknown) {
+      console.error('[ExamsPage] fetchSeries error:', err);
+      setSeriesError('Unable to load test series. Please try again.');
+    } finally {
+      setIsSeriesLoading(false);
+    }
+  }, [activeCourse?.id]);
+
   useEffect(() => {
     if (!isCourseLoading) {
       fetchExams();
     }
   }, [fetchExams, isCourseLoading]);
+
+  useEffect(() => {
+    if (activeTab === 'SERIES' && !isCourseLoading) {
+      fetchSeries();
+    }
+  }, [activeTab, fetchSeries, isCourseLoading]);
+
+  const handleBuyAddon = async (series: TestSeriesData) => {
+    if (!activeCourse?.id || !series.course_addon_id) return;
+    setPurchasingSeriesId(series.id);
+    try {
+      await processRazorpayPayment({
+        courseId: activeCourse.id,
+        addonItemIds: [series.course_addon_id],
+        courseTitle: `${activeCourse.title} — ${series.title}`,
+        description: `Test Series: ${series.title}`,
+        prefill: {
+          name: user?.full_name || `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || user?.username || 'Student',
+          email: user?.email || '',
+          contact: (user?.phone as string) || (user?.phone_number as string) || '',
+        },
+      });
+      await fetchSeries();
+      await fetchExams();
+    } catch (err: unknown) {
+      console.error('[ExamsPage] handleBuyAddon error:', err);
+    } finally {
+      setPurchasingSeriesId(null);
+    }
+  };
 
   const renderStateAction = (card: ExamCardData) => {
     switch (card.state) {
@@ -320,11 +406,165 @@ export default function ExamsPage() {
         </div>
       )}
 
-      {/* Loading state */}
-      {isLoading ? (
-        <LoadingState message="Loading upcoming and live tests..." />
+      {/* Top Tabs: All Tests vs Test Series */}
+      <div className="flex items-center gap-2 mb-6 border-b border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('TESTS')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+            activeTab === 'TESTS'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <Award className="w-4 h-4" />
+          <span>All Examinations</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+            {exams.present.length + exams.upcoming.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('SERIES')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+            activeTab === 'SERIES'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>Test Series</span>
+          {testSeries.length > 0 && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+              {testSeries.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'SERIES' ? (
+        <div>
+          {isSeriesLoading ? (
+            <LoadingState message="Loading test series..." />
+          ) : seriesError ? (
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-sm flex items-center justify-between">
+              <span>{seriesError}</span>
+              <Button size="sm" variant="outline" onClick={fetchSeries} className="border-rose-500/30 text-rose-300">
+                Retry
+              </Button>
+            </div>
+          ) : testSeries.length === 0 ? (
+            <div className="p-12 rounded-2xl border border-dashed border-slate-800 text-center text-slate-400 bg-slate-950/40">
+              <Layers className="w-10 h-10 mx-auto mb-3 text-slate-500" />
+              <p className="font-semibold text-slate-200">No Test Series for this Course</p>
+              <p className="text-xs text-slate-400 mt-1">Check back later or explore other courses.</p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {testSeries.map((series) => {
+                const isExpanded = Boolean(expandedSeries[series.id]);
+
+                if (series.is_locked) {
+                  return (
+                    <div
+                      key={series.id}
+                      className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <Lock className="w-4 h-4 text-amber-400" />
+                          <h3 className="text-base font-bold text-white">{series.title}</h3>
+                          <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/20 text-xs">
+                            Locked Add-on
+                          </Badge>
+                        </div>
+                        {series.description && (
+                          <p className="text-xs text-slate-400 max-w-xl">{series.description}</p>
+                        )}
+                        <p className="text-xs text-slate-400">
+                          Contains <strong className="text-slate-300">{series.tests_count} full-length tests</strong> with national ranking.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        {series.price && (
+                          <span className="text-lg font-extrabold text-white">₹{series.price}</span>
+                        )}
+                        <Button
+                          onClick={() => handleBuyAddon(series)}
+                          disabled={purchasingSeriesId === series.id || !series.course_addon_id}
+                          className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs gap-1.5"
+                        >
+                          {purchasingSeriesId === series.id ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              Processing...
+                            </>
+                          ) : (
+                            <>
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              Buy Add-on
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={series.id}
+                    className="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden shadow-lg"
+                  >
+                    {/* Series Accordion Header */}
+                    <button
+                      type="button"
+                      onClick={() => toggleSeriesExpand(series.id)}
+                      className="w-full p-4 sm:p-5 bg-slate-900/90 hover:bg-slate-800/60 flex items-center justify-between text-left transition-colors"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Layers className="w-4 h-4 text-blue-400" />
+                          <h3 className="text-base font-bold text-white">{series.title}</h3>
+                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-400 border-emerald-500/20 text-xs">
+                            {series.tests.length} Tests
+                          </Badge>
+                        </div>
+                        {series.description && (
+                          <p className="text-xs text-slate-400">{series.description}</p>
+                        )}
+                      </div>
+                      <div className="p-1 rounded-lg text-slate-400 hover:text-white">
+                        {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                      </div>
+                    </button>
+
+                    {/* Series Tests Grid */}
+                    {isExpanded && (
+                      <div className="p-4 sm:p-6 border-t border-slate-800 bg-slate-950/40">
+                        {series.tests.length === 0 ? (
+                          <p className="text-xs text-slate-500 italic py-2">No tests in this series yet.</p>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {series.tests.map((card) => renderExamCard(card))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : (
-        <div className="space-y-10">
+        /* Loading state */
+        isLoading ? (
+          <LoadingState message="Loading upcoming and live tests..." />
+        ) : (
+          <div className="space-y-10">
           {/* Desktop: Two Columns | Mobile: Two Stacked Rows */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
             {/* Column 1: Present (Live Now) */}
@@ -425,6 +665,7 @@ export default function ExamsPage() {
             )}
           </section>
         </div>
+        )
       )}
     </div>
   );

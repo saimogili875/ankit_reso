@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useEnrollment } from '@/hooks/use-enrollment';
 import { useActiveCourse } from '@/hooks/use-active-course';
@@ -26,19 +26,15 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
-interface AcademicClassChoice {
-  id: string | number;
-  name: string;
-  code?: string;
-  slug?: string;
-  exam_name?: string;
-}
-
 interface ApiSubject {
   id: string;
   name: string;
   slug: string;
   description?: string;
+  academic_class_id?: string;
+  academic_class_name?: string;
+  class_id?: string;
+  class_name?: string;
 }
 
 interface ApiChapter {
@@ -112,8 +108,6 @@ export default function PracticePage() {
       setSelectedCourse(true);
     }
   }, [activeCourse, enrolledCount]);
-  const [classes, setClasses] = useState<AcademicClassChoice[]>([]);
-  const [selectedClass, setSelectedClass] = useState<AcademicClassChoice | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<ApiSubject | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<ApiChapter | null>(null);
   const [activeDPP, setActiveDPP] = useState<ApiDPPDetail | null>(null);
@@ -124,7 +118,6 @@ export default function PracticePage() {
   const [dpps, setDpps] = useState<ApiDPP[]>([]);
 
   // Loading states
-  const [isLoadingClasses, setIsLoadingClasses] = useState(false);
   const [isLoadingSubjects, setIsLoadingSubjects] = useState(false);
   const [isLoadingChapters, setIsLoadingChapters] = useState(false);
   const [isLoadingDpps, setIsLoadingDpps] = useState(false);
@@ -137,54 +130,25 @@ export default function PracticePage() {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [submitResult, setSubmitResult] = useState<SubmitResult | null>(null);
 
-  // 1. Fetch Classes for active course (or all academic classes)
+  // 1. Fetch Subjects for active course directly
   useEffect(() => {
     let isMounted = true;
-    setIsLoadingClasses(true);
-    const endpoint = activeCourse?.id ? `/academics/courses/${activeCourse.id}/classes/` : '/academics/classes/';
-    apiClient.get<AcademicClassChoice[] | { results?: AcademicClassChoice[] }>(endpoint)
-      .then((data) => {
-        if (!isMounted) return;
-        const list = asList<AcademicClassChoice>(data);
-        setClasses(list.length > 0 ? list : [
-          { id: '11', name: 'Class 11', code: '11', slug: 'class-11' },
-          { id: '12', name: 'Class 12', code: '12', slug: 'class-12' },
-        ]);
-      })
-      .catch(() => {
-        if (isMounted) {
-          setClasses([
-            { id: '11', name: 'Class 11', code: '11', slug: 'class-11' },
-            { id: '12', name: 'Class 12', code: '12', slug: 'class-12' },
-          ]);
-        }
-      })
-      .finally(() => {
-        if (isMounted) setIsLoadingClasses(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [activeCourse]);
-
-  // 2. Fetch Subjects when class selected
-  useEffect(() => {
-    if (!selectedClass) {
+    if (!activeCourse?.id) {
       setSubjects([]);
+      setIsLoadingSubjects(false);
       return;
     }
 
-    let isMounted = true;
     setIsLoadingSubjects(true);
-    const endpoint = `/academics/classes/${selectedClass.id}/subjects/`;
-    apiClient.get<ApiSubject[] | { results?: ApiSubject[] }>(endpoint)
+    apiClient.get<ApiSubject[] | { results?: ApiSubject[] }>(`/academics/subjects/?course=${activeCourse.id}`)
       .then((data) => {
         if (!isMounted) return;
-        setSubjects(asList<ApiSubject>(data));
+        const list = asList<ApiSubject>(data);
+        setSubjects(list);
       })
       .catch((err) => {
-        console.warn('Failed to load class subjects:', err);
+        console.warn('Failed to load course subjects for practice:', err);
+        if (isMounted) setSubjects([]);
       })
       .finally(() => {
         if (isMounted) setIsLoadingSubjects(false);
@@ -193,9 +157,23 @@ export default function PracticePage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedClass]);
+  }, [activeCourse?.id]);
 
-  // 3. Fetch Chapters when subject & class selected
+  // Group subjects by academic class
+  const groupedSubjects = useMemo(() => {
+    const map = new Map<string, { classId: string; className: string; subjects: ApiSubject[] }>();
+    subjects.forEach((subj) => {
+      const classId = subj.academic_class_id || subj.class_id || 'unassigned';
+      const className = subj.academic_class_name || subj.class_name || 'Course Syllabus';
+      if (!map.has(classId)) {
+        map.set(classId, { classId, className, subjects: [] });
+      }
+      map.get(classId)!.subjects.push(subj);
+    });
+    return Array.from(map.values());
+  }, [subjects]);
+
+  // 2. Fetch Chapters when subject selected
   useEffect(() => {
     if (!selectedSubject) {
       setChapters([]);
@@ -204,8 +182,7 @@ export default function PracticePage() {
 
     let isMounted = true;
     setIsLoadingChapters(true);
-    const query = selectedClass ? `?class=${selectedClass.id}` : '';
-    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/${query}`)
+    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/`)
       .then((data) => {
         if (!isMounted) return;
         setChapters(asList<ApiChapter>(data));
@@ -221,7 +198,7 @@ export default function PracticePage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedSubject, selectedClass]);
+  }, [selectedSubject]);
 
   // 3. Fetch DPPs when chapter selected
   useEffect(() => {
@@ -354,12 +331,6 @@ export default function PracticePage() {
             </Link>
             <ChevronRight className="w-3 h-3 text-slate-600" />
             <span className="text-slate-200 font-semibold">Practice</span>
-            {selectedClass && (
-              <>
-                <ChevronRight className="w-3 h-3 text-slate-600" />
-                <span className="capitalize">{selectedClass.name}</span>
-              </>
-            )}
             {selectedSubject && (
               <>
                 <ChevronRight className="w-3 h-3 text-slate-600" />
@@ -393,7 +364,6 @@ export default function PracticePage() {
               if (activeDPP) setActiveDPP(null);
               else if (selectedChapter) setSelectedChapter(null);
               else if (selectedSubject) setSelectedSubject(null);
-              else if (selectedClass) setSelectedClass(null);
               else setSelectedCourse(false);
             }}
             className="gap-1.5 text-xs border-slate-800 text-slate-300 hover:bg-slate-900"
@@ -411,7 +381,6 @@ export default function PracticePage() {
         onSelectCourse={(c) => {
           setActiveCourse(c);
           setSelectedCourse(true);
-          setSelectedClass(null);
           setSelectedSubject(null);
           setSelectedChapter(null);
           setActiveDPP(null);
@@ -727,11 +696,13 @@ export default function PracticePage() {
             </div>
           )}
         </div>
-      ) : selectedSubject && selectedClass ? (
+      ) : selectedSubject ? (
         /* VIEW 4: CHAPTERS LIST IN SUBJECT */
         <div className="space-y-6">
           <div>
-            <Badge variant="blue" className="capitalize">{selectedClass.name}</Badge>
+            {selectedSubject.academic_class_name && (
+              <Badge variant="blue" className="capitalize">{selectedSubject.academic_class_name}</Badge>
+            )}
             <h2 className="text-xl font-extrabold text-white mt-1">{selectedSubject.name} Chapters</h2>
             <p className="text-xs text-slate-400">Select a chapter to access Daily Practice Problems</p>
           </div>
@@ -775,137 +746,70 @@ export default function PracticePage() {
             </div>
           )}
         </div>
-      ) : selectedClass ? (
-        /* VIEW 3: SELECT SUBJECT */
-        <div className="space-y-6">
+      ) : (
+        /* VIEW 3: SELECT SUBJECT GROUPED BY CLASS */
+        <div className="space-y-8">
           <div>
-            <Badge variant="blue" className="capitalize">{selectedClass.name}</Badge>
-            <h2 className="text-xl font-extrabold text-white mt-1">Select Subject</h2>
-            <p className="text-xs text-slate-400">Choose a subject to continue</p>
+            <h2 className="text-xl font-extrabold text-white">Daily Practice Problems by Subject</h2>
+            <p className="text-xs text-slate-400">Select a subject to practice chapter DPP sets and daily questions</p>
           </div>
 
           {isLoadingSubjects ? (
             <div className="flex items-center justify-center min-h-[200px]">
-              <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-            </div>
-          ) : subjects.length === 0 ? (
-            <Card className="p-8 text-center space-y-2 bg-slate-900 border-slate-800">
-              <BookOpen className="w-8 h-8 text-slate-500 mx-auto" />
-              <h3 className="text-sm font-bold text-slate-200">No subjects added yet</h3>
-              <p className="text-xs text-slate-400">Please create subjects in the Admin Panel.</p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {subjects.map((subj) => {
-                const Icon = getSubjectIcon(subj.name);
-
-                return (
-                  <Card
-                    key={subj.id}
-                    hoverEffect
-                    onClick={() => setSelectedSubject(subj)}
-                    className="cursor-pointer space-y-4 bg-slate-900 border-slate-800 hover:border-emerald-500/50 p-6"
-                  >
-                    <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                      <Icon className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h3 className="font-extrabold text-lg text-slate-100">{subj.name}</h3>
-                      <p className="text-xs text-slate-400 mt-1 line-clamp-2">
-                        {subj.description || `Practice Problems for ${subj.name}`}
-                      </p>
-                    </div>
-                    <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs font-bold text-emerald-400">
-                      <span>Select Subject</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : selectedCourse ? (
-        /* VIEW 2: SELECT CLASS */
-        <div className="space-y-6">
-          <div>
-            <h2 className="text-xl font-extrabold text-white">Select Academic Class</h2>
-            <p className="text-xs text-slate-400">Choose your academic class syllabus</p>
-          </div>
-
-          {isLoadingClasses ? (
-            <div className="flex items-center justify-center min-h-[200px]">
               <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
             </div>
-          ) : classes.length === 0 ? (
-            <Card className="p-8 text-center space-y-2 bg-slate-900 border-slate-800">
+          ) : groupedSubjects.length === 0 ? (
+            <Card className="p-8 text-center space-y-3 bg-slate-900 border-slate-800 max-w-md mx-auto">
               <BookOpen className="w-8 h-8 text-slate-500 mx-auto" />
-              <h3 className="text-sm font-bold text-slate-200">No classes assigned to this course</h3>
-              <p className="text-xs text-slate-400">Please configure classes for this course in the Admin Panel.</p>
+              <h3 className="text-sm font-bold text-slate-200">No subjects assigned</h3>
+              <p className="text-xs text-slate-400">No subjects found for this course syllabus yet.</p>
+              <Link href="/courses">
+                <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs">
+                  Explore Courses
+                </Button>
+              </Link>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 max-w-4xl">
-              {classes.map((cls, idx) => (
-                <Card
-                  key={cls.id}
-                  hoverEffect
-                  onClick={() => setSelectedClass(cls)}
-                  className="cursor-pointer space-y-4 bg-slate-900 border-slate-800 hover:border-emerald-500/50 p-6 text-center"
-                >
-                  <div className={`w-14 h-14 rounded-2xl ${idx % 2 === 0 ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-purple-500/10 border-purple-500/20 text-purple-400'} border flex items-center justify-center mx-auto`}>
-                    <BookOpen className="w-7 h-7" />
+            <div className="space-y-8">
+              {groupedSubjects.map((group) => (
+                <div key={group.classId} className="space-y-4">
+                  <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
+                    <Badge variant="blue" className="capitalize">{group.className}</Badge>
+                    <span className="text-xs text-slate-400">({group.subjects.length} Subjects)</span>
                   </div>
-                  <div>
-                    <h3 className="text-xl font-extrabold text-white uppercase">{cls.name}</h3>
-                    {cls.exam_name && (
-                      <p className="text-xs text-emerald-400/90 font-medium mt-0.5">{cls.exam_name}</p>
-                    )}
-                    <p className="text-xs text-slate-400 mt-1">Structured syllabus & daily problems</p>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {group.subjects.map((subj) => {
+                      const Icon = getSubjectIcon(subj.name);
+                      const label = `${subj.name} · ${subj.academic_class_name || group.className}`;
+
+                      return (
+                        <Card
+                          key={subj.id}
+                          hoverEffect
+                          onClick={() => setSelectedSubject(subj)}
+                          className="cursor-pointer space-y-4 bg-slate-900 border-slate-800 hover:border-emerald-500/50 p-6"
+                        >
+                          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                            <Icon className="w-6 h-6" />
+                          </div>
+                          <div>
+                            <h3 className="font-extrabold text-base text-slate-100">{label}</h3>
+                            <p className="text-xs text-slate-400 mt-1 line-clamp-2">
+                              {subj.description || `Practice Problems for ${subj.name}`}
+                            </p>
+                          </div>
+                          <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs font-bold text-emerald-400">
+                            <span>Select Subject</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </div>
+                        </Card>
+                      );
+                    })}
                   </div>
-                  <Button variant="primary" className={`w-full font-bold ${idx % 2 === 0 ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-purple-600 hover:bg-purple-500'}`}>
-                    <span>Start Practice →</span>
-                  </Button>
-                </Card>
+                </div>
               ))}
             </div>
           )}
-        </div>
-      ) : (
-        /* VIEW 1: MY ENROLLED COURSES LIST */
-        <div className="space-y-6">
-          <div>
-            <h2 className="text-xl font-extrabold text-white">My Enrolled Courses</h2>
-            <p className="text-xs text-slate-400">Courses unlocked via your registration</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-4xl">
-            {enrolledCourses.map((c) => (
-              <Card key={c.id} className="p-6 space-y-5 bg-slate-900 border-slate-800 hover:border-emerald-500/40 transition-colors flex flex-col justify-between">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <Badge variant="blue">{c.exam_type || 'JEE'}</Badge>
-                    <h3 className="font-extrabold text-lg text-slate-100">{c.title}</h3>
-                    <p className="text-xs text-slate-400 line-clamp-2">{c.description || 'Structured JEE practice drills and tests'}</p>
-                  </div>
-                  <Badge variant="emerald" className="px-3 py-1 shrink-0">✓ Enrolled</Badge>
-                </div>
-
-                <div className="pt-3 border-t border-slate-800 flex justify-end">
-                  <Button
-                    variant="primary"
-                    onClick={() => {
-                      setActiveCourse(c);
-                      setSelectedCourse(true);
-                    }}
-                    className="gap-2 px-5 py-2.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20"
-                  >
-                    <span>Open Practice Sets</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
         </div>
       )}
     </div>
