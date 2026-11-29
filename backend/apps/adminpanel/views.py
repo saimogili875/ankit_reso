@@ -1,18 +1,22 @@
 import csv
 import uuid
 import re
+import logging
 from django.conf import settings
 from django.http import HttpResponse
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.text import slugify
 from rest_framework import viewsets, status, filters, permissions
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.throttling import SimpleRateThrottle
 from django.db import transaction
 from django.db.models import Count, Q, Avg, Max, Min, Sum, ProtectedError
-import logging
+from apps.core.exceptions import R2StorageNotConfiguredError
 
 logger = logging.getLogger(__name__)
 from django.db.models.functions import TruncDate
@@ -570,6 +574,22 @@ class ExamViewSet(viewsets.ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
 
+class AdminUploadThrottle(SimpleRateThrottle):
+    scope = 'admin_upload'
+    rate = '30/min'
+
+    def get_rate(self):
+        if hasattr(self, 'THROTTLE_RATES') and self.scope in self.THROTTLE_RATES:
+            return self.THROTTLE_RATES[self.scope]
+        return self.rate
+
+    def get_cache_key(self, request, view):
+        if request.user and request.user.is_authenticated:
+            return f"admin_upload_user_{request.user.id}"
+        ident = request.META.get('REMOTE_ADDR')
+        return f"admin_upload_ip_{ident}"
+
+
 class SubjectViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminSubjectSerializer
@@ -720,34 +740,59 @@ class CourseViewSet(viewsets.ModelViewSet):
         Enrollment.objects.filter(course=course, user_id=user_id).update(status='INACTIVE')
         return Response({'message': f"Student un-enrolled from {course.title} successfully."}, status=status.HTTP_200_OK)
 
-    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
-    def upload_image_standalone(self, request):
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image', throttle_classes=[AdminUploadThrottle])
+    def upload_standalone_image(self, request):
         uploaded_file = request.FILES.get('image') or request.FILES.get('file')
         if not uploaded_file:
             return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             image_url, _ = process_and_upload_course_image(
-                uploaded_file,
-                filename_hint=f"course-{uuid.uuid4().hex[:8]}"
+                uploaded_file, filename_hint=f"course-{uuid.uuid4().hex[:8]}"
             )
-            return Response({'image_url': image_url}, status=status.HTTP_200_OK)
+            return Response({'success': True, 'image_url': image_url}, status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as exc:
+            msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else (
+                exc.detail[0] if hasattr(exc, 'detail') and isinstance(exc.detail, list) and exc.detail else str(exc)
+            )
+            return Response({'error': str(msg)}, status=status.HTTP_400_BAD_REQUEST)
+        except R2StorageNotConfiguredError as exc:
+            detail_msg = str(getattr(exc, 'detail', str(exc)))
+            return Response(
+                {'error': 'File storage (R2) is not configured on the server.', 'detail': detail_msg},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
         except Exception as exc:
-            logger.exception("Course image upload failed: %s", exc)
+            logger.exception("Failed to upload course image: %s", exc)
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image')
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser], url_path='upload-image', throttle_classes=[AdminUploadThrottle])
     def upload_image(self, request, pk=None):
         course = self.get_object()
         uploaded_file = request.FILES.get('image') or request.FILES.get('file')
         if not uploaded_file:
             return Response({'error': 'No image file provided.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        image_url, _ = process_and_upload_course_image(uploaded_file, filename_hint=course.slug)
-        course.image = image_url
-        course.thumbnail_url = image_url
-        course.save(update_fields=['image', 'thumbnail_url'])
-        return Response({'success': True, 'image_url': image_url})
+        try:
+            image_url, _ = process_and_upload_course_image(uploaded_file, filename_hint=course.slug)
+            course.image = image_url
+            course.thumbnail_url = image_url
+            course.save(update_fields=['image', 'thumbnail_url'])
+            return Response({'success': True, 'image_url': image_url}, status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as exc:
+            msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else (
+                exc.detail[0] if hasattr(exc, 'detail') and isinstance(exc.detail, list) and exc.detail else str(exc)
+            )
+            return Response({'error': str(msg)}, status=status.HTTP_400_BAD_REQUEST)
+        except R2StorageNotConfiguredError as exc:
+            detail_msg = str(getattr(exc, 'detail', str(exc)))
+            return Response(
+                {'error': 'File storage (R2) is not configured on the server.', 'detail': detail_msg},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+        except Exception as exc:
+            logger.exception("Failed to upload course image: %s", exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=['post'], url_path='sync-features')
     def sync_features(self, request, pk=None):

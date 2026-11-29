@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from django.conf import settings
 from rest_framework import serializers
 from django.db import transaction
 from django.db.models import Q
@@ -950,8 +951,8 @@ class AdminCourseSerializer(serializers.ModelSerializer):
         queryset=AcademicClass.objects.all(),
         required=False,
         error_messages={
-            'does_not_exist': "Class with ID '{pk_value}' does not exist.",
-            'incorrect_type': "Invalid class identifier provided."
+            'does_not_exist': 'Invalid selection. Classes: please select valid classes.',
+            'incorrect_type': 'Invalid selection. Classes: please select valid classes.',
         }
     )
     subjects = serializers.PrimaryKeyRelatedField(
@@ -959,8 +960,8 @@ class AdminCourseSerializer(serializers.ModelSerializer):
         queryset=Subject.objects.all(),
         required=False,
         error_messages={
-            'does_not_exist': "Subject with ID '{pk_value}' does not exist.",
-            'incorrect_type': "Invalid subject identifier provided."
+            'does_not_exist': 'Invalid selection. Subjects: please select valid subjects.',
+            'incorrect_type': 'Invalid selection. Subjects: please select valid subjects.',
         }
     )
 
@@ -990,6 +991,28 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             qs = qs.exclude(id=self.instance.id)
         if qs.exists():
             raise serializers.ValidationError("A course with this title already exists.")
+        return trimmed
+
+    def validate_thumbnail_url(self, value):
+        if not value:
+            return value
+        trimmed = value.strip()
+        if len(trimmed) > 500:
+            raise serializers.ValidationError("Thumbnail URL cannot exceed 500 characters.")
+        lower = trimmed.lower()
+        if lower.startswith(('javascript:', 'data:', 'http://')):
+            raise serializers.ValidationError("Insecure or invalid URL format. Please provide an HTTPS URL or local image path.")
+
+        r2_url = getattr(settings, 'R2_PUBLIC_URL', '').rstrip('/')
+        is_allowed = (
+            trimmed.startswith('/images/') or
+            trimmed.startswith('https://') or
+            (r2_url and trimmed.startswith(r2_url))
+        )
+        if not is_allowed:
+            raise serializers.ValidationError(
+                "Thumbnail URL must be a path starting with '/images/', an 'https://' URL, or a Cloudflare R2 public URL."
+            )
         return trimmed
 
     def validate(self, data):
@@ -1033,11 +1056,26 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             validated_data['slug'] = slug
         if 'status' in validated_data:
             validated_data['is_published'] = (validated_data['status'] == 'PUBLISHED')
+
+        thumbnail_url = validated_data.get('thumbnail_url', '')
+        image = validated_data.get('image', '')
+        r2_url = getattr(settings, 'R2_PUBLIC_URL', '').rstrip('/')
+        if thumbnail_url and (not image or (r2_url and thumbnail_url.startswith(r2_url))):
+            validated_data['image'] = thumbnail_url
+
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
         if 'status' in validated_data:
             validated_data['is_published'] = (validated_data['status'] == 'PUBLISHED')
+
+        thumbnail_url = validated_data.get('thumbnail_url')
+        if thumbnail_url:
+            current_image = validated_data.get('image', instance.image)
+            r2_url = getattr(settings, 'R2_PUBLIC_URL', '').rstrip('/')
+            if not current_image or (r2_url and thumbnail_url.startswith(r2_url)):
+                validated_data['image'] = thumbnail_url
+
         return super().update(instance, validated_data)
 
 

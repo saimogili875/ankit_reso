@@ -772,6 +772,44 @@ To run the hierarchy migration safely on production:
    - Integration test suite (`AcademicHierarchyIntegrationTestCase`) covering cross-parent composite uniqueness, data isolation, student endpoints, and cascade deletion guards.
    - Zero-error Next.js production build (`60/60 static pages generated`).
 
+
+## Step 1.0: Course Creation UUID Fix, Direct Device Image Upload & Class/Subject Selectors
+
+### Summary of Changes:
+1. **Course Creation "Invalid pk None" Bug Fix**:
+   - Fixed Course creation in Admin > Courses (`frontend/app/admin/(panel)/courses/page.tsx`).
+   - Replaced incorrect `classes: classesList.map(c => Number(c.id))` and `subjects: subjectsList.map(s => Number(s.id))` with UUID strings.
+   - Updated TypeScript interfaces (`CourseItem`, `formData`, `OptionItem`, and API payload) to strictly type UUID primary keys as `string[]`.
+   - Audited all admin pages for `Number(id)` / `parseInt(id)` on UUID models and fixed them:
+     - `frontend/app/admin/(panel)/schedule/page.tsx`: Fixed `Number(eventFormData.subject)` to `eventFormData.subject || null`.
+     - `frontend/app/admin/(panel)/materials/page.tsx`: Fixed `Number(formData.subject)` to `formData.subject`.
+     - `frontend/app/admin/(panel)/modules/page.tsx`: Fixed `Number(chapterCategory)` and `Number(chapterClass)` to string/null.
+     - `frontend/app/admin/(panel)/questions/page.tsx`: Fixed `Number(formSubject)` to string.
+   - Added user-friendly DRF field error mapping in `courses/page.tsx` displaying clean field-level error feedback.
+
+2. **Real Class and Subject Selectors in Course Modal**:
+   - Added multi-select chip groups for Classes and Subjects with "Select All" and "Clear" controls, item badges, and selected counters.
+   - Displays subject names and their associated class labels where available.
+   - Defaults to all classes and subjects selected on new course creation, while allowing admins to deselect or clear.
+   - Added empty-state messages with direct navigation links to `/admin/modules` when no classes or subjects exist.
+
+3. **Course Image Upload from Device (New and Existing Courses)**:
+   - **Backend**:
+     - Added standalone list-level action `POST /api/admin-panel/courses/upload-image/` (`detail=False`, `MultiPartParser`, `FormParser`, admin-only, throttled via `AdminUploadThrottle` 30/min).
+     - Processes files via `process_and_upload_course_image(uploaded_file)`: validates JPG/PNG/WebP, enforces <= 5 MB, strips EXIF, converts to WebP, resizes to max 1200px width, and uploads to Cloudflare R2 public bucket.
+     - Handles errors cleanly without 500s: `DjangoValidationError` & `DRFValidationError` -> 400; `R2StorageNotConfiguredError` -> 503; missing file -> 400.
+     - Enhanced `AdminCourseSerializer`: validates `thumbnail_url` against safe schemes (`/images/`, `https://`, or `settings.R2_PUBLIC_URL`), rejecting `javascript:`, `data:`, `http://`, or strings > 500 characters. Automatically synchronizes `image` with `thumbnail_url`.
+     - Maintained existing detail route `POST /api/admin-panel/courses/<pk>/upload-image/` without breaking changes.
+   - **Frontend**:
+     - Created reusable component `frontend/components/admin/CourseImageUploader.tsx` with drag-and-drop zone, local instant preview, client-side type/size (<= 5 MB) checks, upload spinner, cancel/retry, replace/remove buttons, 16:9 aspect ratio preview, and collapsible manual URL entry.
+     - Integrated `CourseImageUploader` into `courses/page.tsx` for both creation and editing flows.
+     - Disables save/submit buttons while image upload is actively in progress.
+     - Added course thumbnail display on course cards in the admin courses list.
+
+4. **Price Input Polish**:
+   - Refactored Offer Price and Original Price inputs to store raw string representations while typing, preventing "01" leading zero bugs and permitting field clearance.
+   - Added validation alert when Offer Price exceeds Original Price.
+
 ---
 
 ## Phase 1 & Phase 2: Course Architecture, Test Series Bundles, Exams Section, Gated Rank Board & Multi-Course Scoping (Feature Release)

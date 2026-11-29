@@ -40,6 +40,7 @@ class Command(BaseCommand):
             table_columns = {}
             for table_lower, orig_table in db_tables.items():
                 desc = connection.introspection.get_table_description(cursor, orig_table)
+                # desc item: col.name or col[0]
                 cols = {getattr(col, 'name', col[0]).lower(): getattr(col, 'name', col[0]) for col in desc}
                 table_columns[table_lower] = cols
 
@@ -99,6 +100,7 @@ class Command(BaseCommand):
             for model, table, field, col in missing_columns:
                 db_type = field.db_type(connection) or "text"
                 
+                # Determine default / null clause
                 default_clause = ""
                 if field.has_default():
                     def_val = field.default
