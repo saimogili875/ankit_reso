@@ -148,22 +148,53 @@ class ClassSubjectsView(APIView):
 
 class SubjectChaptersView(APIView):
     def get(self, request, pk):
-        class_param = request.query_params.get('class', None)
+        class_param = request.query_params.get('class', None) or request.query_params.get('class_id', None) or request.query_params.get('class_slug', None)
+        exam_param = request.query_params.get('exam', None) or request.query_params.get('exam_id', None) or request.query_params.get('exam_slug', None)
+        course_param = request.query_params.get('course', None) or request.query_params.get('course_id', None)
+        
         subject = None
+        # 1. Primary lookup by exact ID (UUID or numeric)
         try:
-            subject = Subject.objects.filter(id=pk).first()
+            subject = Subject.objects.select_related('academic_class__exam').filter(id=pk).first()
         except (ValidationError, ValueError):
             pass
 
+        # 2. Secondary lookup by slug, strictly scoped by class, exam, or course if provided
         if not subject:
-            qs = Subject.objects.filter(slug=pk)
+            qs = Subject.objects.select_related('academic_class__exam').filter(slug=pk)
             if class_param:
                 qs = qs.filter(
                     models.Q(academic_class_id=class_param) |
                     models.Q(academic_class__code=class_param) |
                     models.Q(academic_class__slug=class_param)
                 )
-            subject = qs.first()
+            if exam_param:
+                qs = qs.filter(
+                    models.Q(academic_class__exam_id=exam_param) |
+                    models.Q(academic_class__exam__slug=exam_param)
+                )
+            if course_param:
+                course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
+                if course:
+                    qs = qs.filter(
+                        models.Q(academic_class=course.academic_class) |
+                        models.Q(academic_class__in=course.classes.all()) |
+                        models.Q(id__in=course.subjects.values_list('id', flat=True))
+                    )
+            
+            # If multiple subjects share the slug and no scoping param was passed,
+            # resolve by student's active enrollment to avoid showing another exam's content
+            if qs.count() > 1 and request.user and request.user.is_authenticated:
+                enrolled_classes = Enrollment.objects.filter(
+                    user=request.user,
+                    status='ACTIVE'
+                ).values_list('course__academic_class_id', flat=True)
+                scoped_match = qs.filter(academic_class_id__in=enrolled_classes).first()
+                if scoped_match:
+                    subject = scoped_match
+
+            if not subject:
+                subject = qs.first()
 
         if not subject:
             return Response({'error': 'Subject not found'}, status=status.HTTP_404_NOT_FOUND)

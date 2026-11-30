@@ -9,4 +9,5 @@ export * from './CoursePicker';
 export * from './AcademicPicker';
 export * from './FileUploader';
 export * from './ShareModal';
+export * from './ChapterShareModal';
 export * from './questions';

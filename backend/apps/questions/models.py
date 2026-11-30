@@ -17,7 +17,23 @@ class Question(TimeStampedModel):
     subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='questions', null=True, blank=True)
     chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='questions', null=True, blank=True)
     question_text = models.TextField()
+    question_image = models.ForeignKey(
+        'coursecontent.Asset',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='question_image_questions'
+    )
+    question_image_url = models.CharField(max_length=1024, blank=True, default='')
     solution_text = models.TextField(blank=True)
+    solution_image = models.ForeignKey(
+        'coursecontent.Asset',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='solution_image_questions'
+    )
+    solution_image_url = models.CharField(max_length=1024, blank=True, default='')
     solution_video_url = models.URLField(blank=True, null=True)
     difficulty = models.CharField(max_length=20, choices=Difficulty.choices, default=Difficulty.MEDIUM)
     question_type = models.CharField(max_length=20, choices=QuestionType.choices, default=QuestionType.SINGLE_CHOICE)
@@ -25,6 +41,24 @@ class Question(TimeStampedModel):
     tags = models.CharField(max_length=255, blank=True, default='')
     numerical_lower_bound = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     numerical_upper_bound = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+
+    @property
+    def effective_question_image_url(self) -> str:
+        if self.question_image_url:
+            return self.question_image_url
+        if self.question_image:
+            from storage.service import storage_service
+            return storage_service.get_public_url(self.question_image.r2_key)
+        return ''
+
+    @property
+    def effective_solution_image_url(self) -> str:
+        if self.solution_image_url:
+            return self.solution_image_url
+        if self.solution_image:
+            from storage.service import storage_service
+            return storage_service.get_public_url(self.solution_image.r2_key)
+        return ''
 
     def clean(self):
         super().clean()
@@ -47,7 +81,24 @@ class Question(TimeStampedModel):
 class QuestionOption(TimeStampedModel):
     question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name='options')
     option_text = models.TextField()
+    option_image = models.ForeignKey(
+        'coursecontent.Asset',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='option_image_options'
+    )
+    image_url = models.CharField(max_length=1024, blank=True, default='')
     is_correct = models.BooleanField(default=False)
+
+    @property
+    def effective_image_url(self) -> str:
+        if self.image_url:
+            return self.image_url
+        if self.option_image:
+            from storage.service import storage_service
+            return storage_service.get_public_url(self.option_image.r2_key)
+        return ''
 
     def __str__(self):
         return f"Option for #{self.question_id}"

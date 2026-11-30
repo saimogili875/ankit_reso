@@ -9,7 +9,7 @@ from drf_spectacular.views import (
 )
 from apps.core.views import health_check, healthz, health_deep
 from apps.accounts.views import CSRFTokenView, StudentOnboardingView
-from apps.content.views import AnnouncementListView, StudentDoubtListView
+from apps.content.views import AnnouncementListView, StudentDoubtListView, StudentDoubtImageUploadView
 from apps.content.schedule_views import (
     ScheduleListView,
     ScheduleTodayView,
@@ -67,6 +67,7 @@ urlpatterns = [
     path('api/students/onboarding/', StudentOnboardingView.as_view(), name='student-onboarding'),
     path('api/students/onboarding', StudentOnboardingView.as_view(), name='student-onboarding-noslash'),
     path('api/announcements/', AnnouncementListView.as_view(), name='announcements'),
+    path('api/doubts/upload-image/', StudentDoubtImageUploadView.as_view(), name='doubts-upload-image'),
     path('api/doubts/', StudentDoubtListView.as_view(), name='doubts'),
     path('api/doubts/my/', StudentDoubtListView.as_view(), name='doubts-my'),
     path('api/questions/', include('apps.questions.urls')),

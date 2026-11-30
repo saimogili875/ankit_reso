@@ -24,6 +24,7 @@ import { apiClient, API_BASE_URL, ApiError } from '@/lib/api-client';
 import { Badge } from '@/components/ui/badge';
 import { LoadingState } from '@/components/ui/loading-state';
 import { ErrorState } from '@/components/ui/error-state';
+import { MathText } from '@/components/ui/math-text';
 
 // Types
 interface ReviewQuestion {
@@ -31,6 +32,7 @@ interface ReviewQuestion {
   question_id: string;
   order: number;
   question_text: string;
+  question_image_url?: string;
   question_type: string;
   difficulty: string;
   subject_name: string;
@@ -49,7 +51,8 @@ interface ReviewQuestion {
   is_bookmarked: boolean;
   is_revised: boolean;
   solution_text: string;
-  options: Array<{ id: string; option_text: string; is_correct: boolean }>;
+  solution_image_url?: string;
+  options: Array<{ id: string; option_text: string; image_url?: string; is_correct: boolean }>;
 }
 
 interface ResultData {
@@ -1462,9 +1465,9 @@ export default function TestResultPage() {
               </button>
             </div>
 
-            {/* Question Text */}
+            {/* Question Text with KaTeX Math & Image */}
             <div className="text-sm text-slate-200 leading-relaxed font-medium bg-slate-950 p-4 rounded-xl border border-slate-800/80">
-              {activeModalQuestion.question_text}
+              <MathText content={activeModalQuestion.question_text} imageUrl={activeModalQuestion.question_image_url} />
             </div>
 
             {/* Options */}
@@ -1476,7 +1479,7 @@ export default function TestResultPage() {
                 return (
                   <div
                     key={opt.id}
-                    className={`p-3 rounded-xl border text-xs flex justify-between items-center ${
+                    className={`p-3 rounded-xl border text-xs flex justify-between items-center gap-3 ${
                       isCorrect
                         ? 'bg-emerald-950/40 border-emerald-600/80 text-emerald-300 font-bold'
                         : isSelected
@@ -1484,19 +1487,24 @@ export default function TestResultPage() {
                         : 'bg-slate-950 border-slate-800 text-slate-300'
                     }`}
                   >
-                    <span>{opt.option_text}</span>
-                    {isCorrect && <span className="text-[10px] text-emerald-400">Correct Answer ✓</span>}
-                    {isSelected && !isCorrect && <span className="text-[10px] text-rose-400">Your Pick ✗</span>}
+                    <div className="flex-1 min-w-0">
+                      <MathText content={opt.option_text} imageUrl={opt.image_url} />
+                    </div>
+                    {isCorrect && <span className="text-[10px] text-emerald-400 shrink-0">Correct Answer ✓</span>}
+                    {isSelected && !isCorrect && <span className="text-[10px] text-rose-400 shrink-0">Your Pick ✗</span>}
                   </div>
                 );
               })}
             </div>
 
-            {/* Verified Faculty Solution */}
+            {/* Verified Faculty Solution with KaTeX Math & Image */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Verified Solution</span>
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed font-mono whitespace-pre-wrap">
-                {activeModalQuestion.solution_text || 'Detailed LaTeX solution verified by ANKIT JEE faculties.'}
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+                <MathText
+                  content={activeModalQuestion.solution_text || 'Detailed LaTeX solution verified by ANKIT JEE faculties.'}
+                  imageUrl={activeModalQuestion.solution_image_url}
+                />
               </div>
             </div>
 

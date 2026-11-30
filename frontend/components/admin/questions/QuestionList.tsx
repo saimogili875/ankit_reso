@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { MathText } from '@/components/ui/math-text';
 import { QuestionItem } from './types';
 
 interface QuestionListProps {
@@ -231,9 +232,9 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                     </div>
 
                     {/* Question text */}
-                    <p className="text-sm text-slate-100 font-sans leading-relaxed whitespace-pre-wrap">
-                      {q.question_text}
-                    </p>
+                    <div className="text-sm text-slate-100 font-sans leading-relaxed">
+                      <MathText content={q.question_text} imageUrl={q.question_image_url} />
+                    </div>
 
                     {/* Numerical or Options preview */}
                     {q.question_type === 'NUMERICAL' ? (
@@ -255,14 +256,14 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                           return (
                             <div
                               key={opt.id || oIdx}
-                              className={`p-2 rounded-lg text-xs flex items-center gap-2 ${
+                              className={`p-2 rounded-lg text-xs flex items-start gap-2 ${
                                 opt.is_correct
                                   ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold'
                                   : 'bg-slate-950/60 border border-slate-800/80 text-slate-300'
                               }`}
                             >
                               <span
-                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 ${
                                   opt.is_correct
                                     ? 'bg-emerald-500 text-white'
                                     : 'bg-slate-800 text-slate-400'
@@ -270,8 +271,10 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                               >
                                 {labelChar}
                               </span>
-                              <span className="truncate">{opt.option_text}</span>
-                              {opt.is_correct && <CheckCircle2 className="w-3.5 h-3.5 ml-auto text-emerald-400 shrink-0" />}
+                              <div className="flex-1 min-w-0">
+                                <MathText content={opt.option_text} imageUrl={opt.image_url} />
+                              </div>
+                              {opt.is_correct && <CheckCircle2 className="w-3.5 h-3.5 ml-auto text-emerald-400 shrink-0 mt-0.5" />}
                             </div>
                           );
                         })}
@@ -279,7 +282,7 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                     )}
 
                     {/* Expandable Solution / Derivation */}
-                    {(q.solution_text || q.solution_video_url) && (
+                    {(q.solution_text || q.solution_image_url || q.solution_video_url) && (
                       <div className="pt-2">
                         <button
                           type="button"
@@ -292,10 +295,10 @@ export const QuestionList: React.FC<QuestionListProps> = ({
 
                         {isSolutionOpen && (
                           <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                            {q.solution_text && (
-                              <p className="text-slate-300 whitespace-pre-wrap leading-relaxed">
-                                {q.solution_text}
-                              </p>
+                            {(q.solution_text || q.solution_image_url) && (
+                              <div className="text-slate-300 leading-relaxed">
+                                <MathText content={q.solution_text} imageUrl={q.solution_image_url} />
+                              </div>
                             )}
                             {q.solution_video_url && (
                               <div className="flex items-center gap-2 pt-1 text-blue-400">

@@ -806,3 +806,158 @@ class StudentSidePagesAndSecurityTests(TestCase):
         self.assertFalse(res_now_entitled.data[0]['is_locked'])
         self.assertEqual(len(res_now_entitled.data[0]['tests']), 1)
 
+
+class CourseContentItemVideoTestCase(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            username='video_admin',
+            email='video_admin@example.com',
+            password='AdminPassword123!',
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.course = Course.objects.create(
+            title='Video Test Course',
+            slug='video-test-course',
+            price=1999,
+            is_published=True,
+        )
+        self.section = CourseSection.objects.create(
+            course=self.course,
+            section_type=CourseSection.SectionType.MODULES,
+            title='Lectures',
+            order=1,
+            is_published=True,
+        )
+        self.video = Video.objects.create(
+            title='Uploaded Masterclass',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            r2_object_key='originals/test_video.mp4',
+            status=Video.Status.READY,
+            is_published=True,
+        )
+
+    def test_attach_video_via_uuid_string(self):
+        res = self.client.post('/api/course-content/admin/items/', {
+            'section': str(self.section.id),
+            'title': 'Lecture 1',
+            'video_input': str(self.video.id),
+            'order': 10,
+        })
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        item = ContentItem.objects.get(id=res.data['id'])
+        self.assertEqual(item.video_id, self.video.id)
+
+    def test_attach_video_via_r2_key_string(self):
+        res = self.client.post('/api/course-content/admin/items/', {
+            'section': str(self.section.id),
+            'title': 'Lecture 2',
+            'video_input': 'originals/test_video.mp4',
+            'order': 20,
+        })
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        item = ContentItem.objects.get(id=res.data['id'])
+        self.assertEqual(item.video_id, self.video.id)
+
+
+class CleanupUnusedAssetsCommandTestCase(TestCase):
+    def setUp(self):
+        from apps.coursecontent.models import Asset
+        from django.core.management import call_command
+        import io
+
+        self.out = io.StringIO()
+        self.now = timezone.now()
+
+        # 1. Active referenced asset (old, but referenced)
+        self.active_asset = Asset.objects.create(
+            kind=Asset.Kind.PDF,
+            r2_key='assets/pdf/active_lecture.pdf',
+            original_filename='active_lecture.pdf',
+            size_bytes=1024 * 1024,
+            content_type='application/pdf',
+            sha256='a' * 64,
+        )
+        Asset.objects.filter(id=self.active_asset.id).update(
+            created_at=self.now - timedelta(days=20)
+        )
+
+        course = Course.objects.create(title='C1', slug='c1', price=100, is_published=True)
+        section = CourseSection.objects.create(course=course, title='S1', order=1)
+        ContentItem.objects.create(
+            section=section,
+            title='Lecture with PDF',
+            pdf_asset=self.active_asset,
+            order=1,
+        )
+
+        # 2. Recent unreferenced asset (newer than 7 days, so preserved)
+        self.recent_asset = Asset.objects.create(
+            kind=Asset.Kind.PDF,
+            r2_key='assets/pdf/recent_abandoned.pdf',
+            original_filename='recent_abandoned.pdf',
+            size_bytes=512 * 1024,
+            content_type='application/pdf',
+            sha256='b' * 64,
+        )
+        Asset.objects.filter(id=self.recent_asset.id).update(
+            created_at=self.now - timedelta(days=2)
+        )
+
+        # 3. Old orphaned asset (older than 7 days, unreferenced -> should be cleaned up)
+        self.orphaned_asset = Asset.objects.create(
+            kind=Asset.Kind.IMAGE,
+            r2_key='assets/image/old_orphaned.webp',
+            original_filename='old_orphaned.webp',
+            size_bytes=256 * 1024,
+            content_type='image/webp',
+            sha256='c' * 64,
+        )
+        Asset.objects.filter(id=self.orphaned_asset.id).update(
+            created_at=self.now - timedelta(days=15)
+        )
+
+    def test_dry_run_lists_orphans_without_deleting(self):
+        from apps.coursecontent.models import Asset
+        from django.core.management import call_command
+        import io
+
+        out = io.StringIO()
+        call_command('cleanup_unused_assets', days=7, stdout=out)
+        output = out.getvalue()
+
+        self.assertIn('DRY-RUN', output)
+        self.assertIn('old_orphaned.webp', output)
+        self.assertIn('1 orphaned asset', output)
+
+        # Confirm nothing was deleted
+        self.assertTrue(Asset.objects.filter(id=self.active_asset.id).exists())
+        self.assertTrue(Asset.objects.filter(id=self.recent_asset.id).exists())
+        self.assertTrue(Asset.objects.filter(id=self.orphaned_asset.id).exists())
+
+    def test_execute_deletes_only_old_orphaned_assets(self):
+        from apps.coursecontent.models import Asset
+        from django.core.management import call_command
+        import io
+
+        out = io.StringIO()
+        call_command('cleanup_unused_assets', days=7, execute=True, stdout=out)
+        output = out.getvalue()
+
+        self.assertIn('LIVE EXECUTION', output)
+        self.assertIn('Successfully deleted 1 orphaned asset', output)
+
+        # Old orphaned asset should be deleted
+        self.assertFalse(Asset.objects.filter(id=self.orphaned_asset.id).exists())
+
+        # Active referenced asset must be preserved
+        self.assertTrue(Asset.objects.filter(id=self.active_asset.id).exists())
+
+        # Recent unreferenced asset must be preserved (under 7 days cutoff)
+        self.assertTrue(Asset.objects.filter(id=self.recent_asset.id).exists())
+
+
+

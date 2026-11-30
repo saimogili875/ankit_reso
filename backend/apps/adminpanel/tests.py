@@ -1114,6 +1114,269 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res5.status_code, status.HTTP_201_CREATED, res5.data)
         self.assertEqual(res5.data['code'], 'class9foundational-2')
 
+    def test_admin_question_creation_with_image_and_maths(self):
+        """Admin can create a question with LaTeX math notation and associated image URLs."""
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/questions/'
+        payload = {
+            'chapter': str(self.chapter.id),
+            'subject': self.subject.id,
+            'question_text': r'Evaluate $\int_0^{\pi/2} \sin(x) dx$',
+            'question_image_url': 'https://pub-cdn.adepteduverse.com/assets/images/integral_graph.webp',
+            'solution_text': r'$$\left[-\cos(x)\right]_0^{\pi/2} = -0 - (-1) = 1$$',
+            'solution_image_url': 'https://pub-cdn.adepteduverse.com/assets/images/integral_sol.webp',
+            'difficulty': 'MEDIUM',
+            'question_type': 'SINGLE',
+            'options': [
+                {
+                    'option_text': r'$1$',
+                    'image_url': 'https://pub-cdn.adepteduverse.com/assets/images/opt_one.webp',
+                    'is_correct': True,
+                },
+                {
+                    'option_text': r'$0$',
+                    'image_url': '',
+                    'is_correct': False,
+                },
+            ]
+        }
+        res = self.client.post(url, payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        q_id = res.data['id']
+        q = Question.objects.get(id=q_id)
+        self.assertEqual(q.question_text, r'Evaluate $\int_0^{\pi/2} \sin(x) dx$')
+        self.assertEqual(q.question_image_url, 'https://pub-cdn.adepteduverse.com/assets/images/integral_graph.webp')
+        self.assertEqual(q.solution_text, r'$$\left[-\cos(x)\right]_0^{\pi/2} = -0 - (-1) = 1$$')
+        self.assertEqual(q.solution_image_url, 'https://pub-cdn.adepteduverse.com/assets/images/integral_sol.webp')
+        opts = list(q.options.all().order_by('created_at'))
+        self.assertEqual(len(opts), 2)
+        self.assertTrue(opts[0].is_correct)
+        self.assertEqual(opts[0].option_text, r'$1$')
+        self.assertEqual(opts[0].image_url, 'https://pub-cdn.adepteduverse.com/assets/images/opt_one.webp')
+
+    def test_admin_question_upload_image_magic_bytes(self):
+        """Image upload verifies magic bytes (rejects fake files) and uploads valid images."""
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/questions/upload-image/'
+
+        # 1. Reject file with invalid magic bytes (e.g. plain text masquerading as PNG)
+        fake_file = SimpleUploadedFile('fake.png', b'This is not an image at all', content_type='image/png')
+        res_fake = self.client.post(url, {'file': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('magic bytes', res_fake.data['error'])
+
+        # 2. Accept valid PNG with genuine magic bytes
+        from unittest.mock import patch
+        img = Image.new('RGB', (100, 100), color='blue')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('valid_diagram.png', buf.getvalue(), content_type='image/png')
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/questions/valid.webp', 'images/questions/valid.webp')
+            res_valid = self.client.post(url, {'file': valid_file}, format='multipart')
+            self.assertEqual(res_valid.status_code, status.HTTP_200_OK, res_valid.data)
+            self.assertEqual(res_valid.data['image_url'], 'https://pub-r2.example.com/images/questions/valid.webp')
+            self.assertIn('asset_id', res_valid.data)
+
+    def test_hero_slide_upload_image_standalone(self):
+        """
+        Verify POST /api/admin-panel/hero-slides/upload-image/ validates magic bytes and size,
+        and returns image_url for staging new hero slides.
+        """
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/admin-panel/hero-slides/upload-image/'
+
+        # 1. Reject invalid magic bytes
+        fake_file = SimpleUploadedFile('fake.png', b'not a real image header', content_type='image/png')
+        res_fake = self.client.post(url, {'image': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('magic bytes', res_fake.data['error'])
+
+        # 2. Reject missing image
+        res_empty = self.client.post(url, {}, format='multipart')
+        self.assertEqual(res_empty.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Accept valid PNG with genuine magic bytes
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (200, 100), color='purple')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('slide_banner.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.banners.services.process_and_upload_banner_image') as mock_banner_upload:
+            mock_banner_upload.return_value = ('https://pub-r2.example.com/images/banners/slide1.webp', 'images/banners/slide1.webp')
+            res = self.client.post(url, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/banners/slide1.webp')
+            self.assertTrue(res.data['success'])
+
+    def test_hero_slide_upload_image_detail(self):
+        """
+        Verify POST /api/admin-panel/hero-slides/{id}/upload-image/ updates slide.image_url directly.
+        """
+        from apps.content.models import HeroSlide
+        self.client.force_authenticate(user=self.admin)
+        slide = HeroSlide.objects.create(
+            title='JEE 2026 Crash Course',
+            subtitle='Ace JEE with ANKIT sir',
+            image_url='/images/hero/slide-1.jpg',
+            order=1
+        )
+        url = f'/api/admin-panel/hero-slides/{slide.id}/upload-image/'
+
+        # 1. Reject invalid magic bytes
+        fake_file = SimpleUploadedFile('fake.jpg', b'corrupted data', content_type='image/jpeg')
+        res_fake = self.client.post(url, {'image': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. Accept valid JPEG and verify slide image_url update
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (300, 150), color='green')
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('banner.jpg', buf.getvalue(), content_type='image/jpeg')
+
+        with patch('apps.banners.services.process_and_upload_banner_image') as mock_banner_upload:
+            mock_banner_upload.return_value = ('https://pub-r2.example.com/images/banners/hero_updated.webp', 'images/banners/hero_updated.webp')
+            res = self.client.post(url, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/banners/hero_updated.webp')
+            self.assertTrue(res.data['success'])
+
+            slide.refresh_from_db()
+            self.assertEqual(slide.image_url, 'https://pub-r2.example.com/images/banners/hero_updated.webp')
+
+    def test_admin_student_results_crud_and_security(self):
+        """
+        Verify:
+        1. Non-admin student cannot access /api/admin-panel/results/ (403 Forbidden).
+        2. Admin can create, list, patch (toggle is_published, ordering), and delete a StudentResult.
+        3. Public /api/content/results/ only serves entries where is_published=True AND consent_flag=True.
+        """
+        from apps.content.models import StudentResult
+        url = '/api/admin-panel/results/'
+
+        # 1. Non-admin forbidden
+        self.client.force_authenticate(user=self.student)
+        res_forbidden = self.client.get(url)
+        self.assertEqual(res_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Admin CRUD
+        self.client.force_authenticate(user=self.admin)
+
+        # Create
+        create_payload = {
+            'name': 'Rahul Verma',
+            'exam': 'JEE Advanced',
+            'rank': 'AIR 45',
+            'year': 2025,
+            'photo': 'https://pub-r2.example.com/images/toppers/rahul.webp',
+            'consent_flag': True,
+            'is_published': False,
+            'display_order': 1,
+            'notes': 'Consent letter verified on file'
+        }
+        res_create = self.client.post(url, create_payload, format='json')
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
+        item_id = res_create.data['id']
+        self.assertEqual(res_create.data['name'], 'Rahul Verma')
+        self.assertFalse(res_create.data['is_published'])
+
+        # List
+        res_list = self.client.get(url)
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(r['id'] == item_id for r in res_list.data))
+
+        # Check public endpoint: since is_published=False, must NOT be returned publicly
+        self.client.force_authenticate(user=None)
+        pub_res = self.client.get('/api/content/results/')
+        self.assertEqual(pub_res.status_code, status.HTTP_200_OK)
+        pub_items = pub_res.data.get('results', pub_res.data) if isinstance(pub_res.data, dict) else pub_res.data
+        self.assertFalse(any(str(r['id']) == str(item_id) for r in pub_items))
+
+        # Patch: toggle is_published to True
+        self.client.force_authenticate(user=self.admin)
+        res_patch = self.client.patch(f'{url}{item_id}/', {'is_published': True, 'display_order': 5}, format='json')
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_patch.data['is_published'])
+        self.assertEqual(res_patch.data['display_order'], 5)
+
+        # Now public endpoint should return it
+        self.client.force_authenticate(user=None)
+        pub_res_after = self.client.get('/api/content/results/')
+        self.assertEqual(pub_res_after.status_code, status.HTTP_200_OK)
+        pub_items_after = pub_res_after.data.get('results', pub_res_after.data) if isinstance(pub_res_after.data, dict) else pub_res_after.data
+        self.assertTrue(any(str(r['id']) == str(item_id) for r in pub_items_after))
+
+        # Delete
+        self.client.force_authenticate(user=self.admin)
+        res_del = self.client.delete(f'{url}{item_id}/')
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(StudentResult.objects.filter(id=item_id).exists())
+
+    def test_admin_student_results_photo_upload(self):
+        """
+        Verify photo upload on /api/admin-panel/results/upload-photo/ (staging and detail).
+        Validates magic bytes and size limit.
+        """
+        from apps.content.models import StudentResult
+        self.client.force_authenticate(user=self.admin)
+
+        # Staging upload
+        url_staging = '/api/admin-panel/results/upload-photo/'
+
+        # Reject corrupted magic bytes
+        fake_file = SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')
+        res_fake = self.client.post(url_staging, {'photo': fake_file}, format='multipart')
+        self.assertEqual(res_fake.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid image upload
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        img = Image.new('RGB', (150, 150), color='blue')
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        valid_file = SimpleUploadedFile('topper.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.academics.services.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/toppers/t1.webp', 'images/toppers/t1.webp')
+            res = self.client.post(url_staging, {'image': valid_file}, format='multipart')
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['image_url'], 'https://pub-r2.example.com/images/toppers/t1.webp')
+
+        # Detail upload
+        topper = StudentResult.objects.create(
+            name='Sneha Patel',
+            exam='JEE Main',
+            rank='99.9%ile',
+            year=2025,
+            consent_flag=True
+        )
+        url_detail = f'/api/admin-panel/results/{topper.id}/upload-photo/'
+        buf.seek(0)
+        valid_file2 = SimpleUploadedFile('topper2.png', buf.getvalue(), content_type='image/png')
+
+        with patch('apps.academics.services.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = ('https://pub-r2.example.com/images/toppers/t2.webp', 'images/toppers/t2.webp')
+            res_det = self.client.post(url_detail, {'photo': valid_file2}, format='multipart')
+            self.assertEqual(res_det.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_det.data['image_url'], 'https://pub-r2.example.com/images/toppers/t2.webp')
+            topper.refresh_from_db()
+            self.assertEqual(topper.photo, 'https://pub-r2.example.com/images/toppers/t2.webp')
+
 
 
 

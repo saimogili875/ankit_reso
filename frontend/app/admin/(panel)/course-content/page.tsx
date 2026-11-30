@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState, useMemo, Suspense } from 'react';
+import React, { useEffect, useState, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
+import { useVideoUpload } from '@/hooks/use-video-upload';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -33,6 +34,7 @@ import {
   ChevronUp,
   Layers,
   Share2,
+  UploadCloud,
 } from 'lucide-react';
 
 interface TestOption {
@@ -107,6 +109,11 @@ function CourseContentAdminContent() {
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const handleCloseItemModal = () => {
+    resetVideoUpload();
+    setIsItemModalOpen(false);
+  };
+
   // Section Modal
   const [isSectionModalOpen, setIsSectionModalOpen] = useState<boolean>(false);
   const [editingSection, setEditingSection] = useState<Partial<CourseSection> | null>(null);
@@ -114,6 +121,26 @@ function CourseContentAdminContent() {
   // Item Modal
   const [isItemModalOpen, setIsItemModalOpen] = useState<boolean>(false);
   const [editingItem, setEditingItem] = useState<Partial<ContentItem> & { video_input?: string } | null>(null);
+  const videoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const {
+    uploadState: videoUploadState,
+    startUpload: startVideoUpload,
+    cancelUpload: cancelVideoUpload,
+    resetUpload: resetVideoUpload,
+  } = useVideoUpload({
+    onSuccess: (res) => {
+      setEditingItem((prev) => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          video_input: res.videoId,
+          video: res.videoId,
+          video_title: res.title,
+        };
+      });
+    },
+  });
 
   // Share Modal
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
@@ -246,6 +273,7 @@ function CourseContentAdminContent() {
 
   // 4. Content Item CRUD
   const handleOpenCreateItem = (sectionId: string) => {
+    resetVideoUpload();
     const parentSection = sections.find((s) => s.id === sectionId);
     const existingCount = parentSection?.items?.length || 0;
     const isTestType = parentSection?.section_type === 'TEST_SERIES' || parentSection?.section_type === 'ADVANCED_TEST_SERIES';
@@ -277,6 +305,7 @@ function CourseContentAdminContent() {
   };
 
   const handleOpenEditItem = (item: ContentItem) => {
+    resetVideoUpload();
     setEditingItem({
       ...item,
       pdf_asset: item.pdf_asset || null,
@@ -537,6 +566,15 @@ function CourseContentAdminContent() {
                     <Button
                       variant="outline"
                       size="sm"
+                      onClick={() => setIsShareModalOpen(true)}
+                      className="text-xs border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
+                    >
+                      <Share2 className="w-3.5 h-3.5 mr-1" />
+                      Share
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => handleOpenCreateItem(section.id)}
                       className="text-xs border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
                     >
@@ -640,6 +678,15 @@ function CourseContentAdminContent() {
                           </div>
 
                           <div className="flex items-center gap-2 self-end sm:self-auto">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setIsShareModalOpen(true)}
+                              className="text-slate-400 hover:text-amber-300 text-xs px-2"
+                              title="Share to other courses"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </Button>
                             <Button
                               variant="ghost"
                               size="sm"
@@ -783,7 +830,7 @@ function CourseContentAdminContent() {
                 {editingItem.id ? 'Edit Content Item' : 'Add Content Item'}
               </h3>
               <button
-                onClick={() => setIsItemModalOpen(false)}
+                onClick={handleCloseItemModal}
                 className="text-slate-400 hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
@@ -865,26 +912,140 @@ function CourseContentAdminContent() {
                 </div>
               </div>
 
-              {/* VIDEO FIELD: Single input for YouTube URL or R2 key */}
-              <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-lg space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-200 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
+              {/* VIDEO FIELD: Single input for YouTube URL or R2 key + Upload from device */}
+              <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                     <Video className="w-4 h-4 text-red-400" />
                     Lecture / Solution Video Input
-                  </span>
+                  </label>
                   <span className="text-[11px] text-slate-400 font-normal">
-                    Single input: YouTube URL or R2 key
+                    YouTube URL, R2 Video ID, or Device Upload
                   </span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Paste YouTube URL (e.g. https://youtu.be/... or watch?v=...) or R2 Video ID"
-                  value={editingItem.video_input || ''}
-                  onChange={(e) => setEditingItem({ ...editingItem, video_input: e.target.value })}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
-                />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <input
+                    type="text"
+                    placeholder="Paste YouTube URL (e.g. https://youtu.be/...) or R2 Video ID"
+                    value={editingItem.video_input || ''}
+                    onChange={(e) => setEditingItem({ ...editingItem, video_input: e.target.value })}
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-amber-500"
+                  />
+
+                  <input
+                    type="file"
+                    ref={videoFileInputRef}
+                    className="hidden"
+                    accept="video/mp4,video/quicktime,video/webm,video/mkv,video/x-matroska"
+                    disabled={videoUploadState.isUploading}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        await startVideoUpload(file, editingItem.title || file.name);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={videoUploadState.isUploading}
+                    onClick={() => videoFileInputRef.current?.click()}
+                    className="h-9 px-3 bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-200 flex items-center gap-1.5 whitespace-nowrap text-xs shrink-0"
+                  >
+                    {videoUploadState.isUploading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    ) : (
+                      <UploadCloud className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>Upload from device</span>
+                  </Button>
+                </div>
+
+                {/* Upload in Progress Display */}
+                {(videoUploadState.isUploading || videoUploadState.progressPercent > 0) && (
+                  <div className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                        {videoUploadState.isUploading && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
+                        )}
+                        <span>{videoUploadState.statusText}</span>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-amber-400">
+                          {videoUploadState.progressPercent}%
+                        </span>
+                        {videoUploadState.isUploading && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={cancelVideoUpload}
+                            className="h-6 px-2 text-[11px] border-red-500/40 text-red-400 hover:bg-red-500/10"
+                          >
+                            Cancel
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
+                      <div
+                        className="bg-gradient-to-r from-amber-500 to-indigo-500 h-2 transition-all duration-300 rounded-full"
+                        style={{ width: `${videoUploadState.progressPercent}%` }}
+                      />
+                    </div>
+
+                    {videoUploadState.totalParts > 0 && (
+                      <div className="flex justify-between text-[11px] text-slate-500 font-mono">
+                        <span>
+                          Chunk {videoUploadState.currentPart} of {videoUploadState.totalParts} (10 MB chunks)
+                        </span>
+                        <span>
+                          {(videoUploadState.uploadedBytes / (1024 * 1024)).toFixed(1)} /{' '}
+                          {(videoUploadState.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Upload Error Display */}
+                {videoUploadState.error && (
+                  <div className="p-2 bg-red-950/40 border border-red-800/60 rounded text-xs text-red-300 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{videoUploadState.error}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={resetVideoUpload}
+                      className="text-red-400 hover:text-red-200 text-xs ml-2"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
+                {/* Upload Success Display */}
+                {!videoUploadState.isUploading && videoUploadState.videoId && (
+                  <div className="p-2 bg-emerald-950/40 border border-emerald-800/60 rounded text-xs text-emerald-300 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Video uploaded and attached to item.</span>
+                    </div>
+                    <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 text-[10px]">
+                      Attached
+                    </Badge>
+                  </div>
+                )}
+
                 <p className="text-[11px] text-slate-400">
-                  YouTube Unlisted videos are automatically parsed and embedded for normal lectures. R2 video keys are streamed via signed HLS for premium solutions.
+                  YouTube Unlisted videos are automatically parsed and embedded for normal lectures. R2 video keys/IDs are streamed via signed HLS for premium solutions.
                 </p>
               </div>
 
@@ -1101,7 +1262,7 @@ function CourseContentAdminContent() {
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => setIsItemModalOpen(false)}
+                  onClick={handleCloseItemModal}
                   className="text-slate-400"
                 >
                   Cancel

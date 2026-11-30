@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   HelpCircle,
   Radio,
@@ -11,9 +11,14 @@ import {
   X,
   Loader2,
   Sparkles,
+  Image as ImageIcon,
+  Eye,
+  Edit3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AcademicPicker } from '@/components/admin';
+import { MathText } from '@/components/ui/math-text';
+import { apiClient } from '@/lib/api-client';
 import { QuestionItem, QuestionOptionData, TreeSelection } from './types';
 
 interface QuestionFormModalProps {
@@ -43,8 +48,19 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   const [questionType, setQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('SINGLE');
   const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('MEDIUM');
   const [questionText, setQuestionText] = useState('');
+  const [questionImageUrl, setQuestionImageUrl] = useState('');
+  const [questionImageAsset, setQuestionImageAsset] = useState<string | null>(null);
   const [solutionText, setSolutionText] = useState('');
+  const [solutionImageUrl, setSolutionImageUrl] = useState('');
+  const [solutionImageAsset, setSolutionImageAsset] = useState<string | null>(null);
   const [solutionVideoUrl, setSolutionVideoUrl] = useState('');
+
+  // Active view tab in modal: Form editing vs Live KaTeX Math & Image preview
+  const [activeTab, setActiveTab] = useState<'EDIT' | 'PREVIEW'>('EDIT');
+  const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
+
+  const questionFileInputRef = useRef<HTMLInputElement>(null);
+  const solutionFileInputRef = useRef<HTMLInputElement>(null);
 
   // Numerical bounds
   const [numericalLower, setNumericalLower] = useState<string>('');
@@ -52,10 +68,10 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
 
   // MCQ Options
   const [options, setOptions] = useState<QuestionOptionData[]>([
-    { option_text: '', is_correct: false },
-    { option_text: '', is_correct: false },
-    { option_text: '', is_correct: false },
-    { option_text: '', is_correct: false },
+    { option_text: '', is_correct: false, image_url: '' },
+    { option_text: '', is_correct: false, image_url: '' },
+    { option_text: '', is_correct: false, image_url: '' },
+    { option_text: '', is_correct: false, image_url: '' },
   ]);
 
   // PYQ Meta
@@ -66,6 +82,53 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
 
   const [formError, setFormError] = useState('');
 
+  const handleUploadImage = async (file: File, target: 'question' | 'solution' | number) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError('Image size exceeds maximum allowed size of 5 MB.');
+      return;
+    }
+
+    const targetKey = typeof target === 'number' ? `option-${target}` : target;
+    setUploadingTarget(targetKey);
+    setFormError('');
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiClient.post<{ image_url: string; asset_id?: string; public_url?: string }>(
+        '/admin-panel/questions/upload-image/',
+        formData
+      );
+      const finalUrl = res.image_url || res.public_url || '';
+
+      if (target === 'question') {
+        setQuestionImageUrl(finalUrl);
+        setQuestionImageAsset(res.asset_id || null);
+      } else if (target === 'solution') {
+        setSolutionImageUrl(finalUrl);
+        setSolutionImageAsset(res.asset_id || null);
+      } else {
+        setOptions((prev) =>
+          prev.map((opt, idx) =>
+            idx === target
+              ? { ...opt, image_url: finalUrl, option_image: res.asset_id || null }
+              : opt
+          )
+        );
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Image upload failed.';
+      setFormError(msg);
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
   useEffect(() => {
     if (editingQuestion) {
       setSubjectId(editingQuestion.subject || editingQuestion.subject_id);
@@ -73,7 +136,11 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       setQuestionType(editingQuestion.question_type);
       setDifficulty(editingQuestion.difficulty);
       setQuestionText(editingQuestion.question_text || '');
+      setQuestionImageUrl(editingQuestion.question_image_url || '');
+      setQuestionImageAsset(editingQuestion.question_image || null);
       setSolutionText(editingQuestion.solution_text || '');
+      setSolutionImageUrl(editingQuestion.solution_image_url || '');
+      setSolutionImageAsset(editingQuestion.solution_image || null);
       setSolutionVideoUrl(editingQuestion.solution_video_url || '');
       setNumericalLower(
         editingQuestion.numerical_lower_bound !== undefined && editingQuestion.numerical_lower_bound !== null
@@ -90,10 +157,10 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
         setOptions(editingQuestion.options.map((o) => ({ ...o })));
       } else {
         setOptions([
-          { option_text: '', is_correct: false },
-          { option_text: '', is_correct: false },
-          { option_text: '', is_correct: false },
-          { option_text: '', is_correct: false },
+          { option_text: '', is_correct: false, image_url: '' },
+          { option_text: '', is_correct: false, image_url: '' },
+          { option_text: '', is_correct: false, image_url: '' },
+          { option_text: '', is_correct: false, image_url: '' },
         ]);
       }
 
@@ -115,15 +182,20 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       setQuestionType(defaultType);
       setDifficulty('MEDIUM');
       setQuestionText('');
+      setQuestionImageUrl('');
+      setQuestionImageAsset(null);
       setSolutionText('');
+      setSolutionImageUrl('');
+      setSolutionImageAsset(null);
       setSolutionVideoUrl('');
+      setActiveTab('EDIT');
       setNumericalLower('');
       setNumericalUpper('');
       setOptions([
-        { option_text: '', is_correct: true },
-        { option_text: '', is_correct: false },
-        { option_text: '', is_correct: false },
-        { option_text: '', is_correct: false },
+        { option_text: '', is_correct: true, image_url: '' },
+        { option_text: '', is_correct: false, image_url: '' },
+        { option_text: '', is_correct: false, image_url: '' },
+        { option_text: '', is_correct: false, image_url: '' },
       ]);
       setIsPyq(false);
       setPyqExam(exams.length > 0 ? exams[0].id : '');
@@ -230,7 +302,11 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       question_type: questionType,
       difficulty,
       question_text: questionText.trim(),
+      question_image_url: questionImageUrl.trim(),
+      question_image: questionImageAsset || null,
       solution_text: solutionText.trim(),
+      solution_image_url: solutionImageUrl.trim(),
+      solution_image: solutionImageAsset || null,
       solution_video_url: solutionVideoUrl.trim() || null,
     };
 
@@ -249,9 +325,11 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       payload.numerical_lower_bound = null;
       payload.numerical_upper_bound = null;
       payload.options = options
-        .filter((o) => o.option_text.trim())
+        .filter((o) => o.option_text.trim() || o.image_url)
         .map((o) => ({
           option_text: o.option_text.trim(),
+          image_url: o.image_url?.trim() || '',
+          option_image: o.option_image || null,
           is_correct: o.is_correct,
         }));
     }
@@ -286,9 +364,40 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
               {editingQuestion ? 'Edit Question' : 'Create New Question'}
             </h2>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1">
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-3">
+            {/* Tab switch between Edit and Live KaTeX Preview */}
+            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setActiveTab('EDIT')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  activeTab === 'EDIT'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('PREVIEW')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  activeTab === 'PREVIEW'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Preview Math & Images</span>
+              </button>
+            </div>
+
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Form Body */}
@@ -299,263 +408,500 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
             </div>
           )}
 
-          {/* Academic Scope Picker */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Syllabus Location (Subject & Chapter) *
-            </label>
-            <AcademicPicker
-              size="sm"
-              subjectId={subjectId}
-              chapterId={chapterId}
-              onChange={({ subjectId: sId, chapterId: cId }) => {
-                setSubjectId(sId);
-                setChapterId(cId);
-              }}
-            />
-          </div>
-
-          {/* Type & Difficulty Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Question Type *
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('SINGLE')}
-                  className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-                    questionType === 'SINGLE'
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-                      : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
-                  }`}
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>Single</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('MULTIPLE')}
-                  className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-                    questionType === 'MULTIPLE'
-                      ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                      : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
-                  }`}
-                >
-                  <CheckSquare className="w-3.5 h-3.5" />
-                  <span>Multiple</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuestionType('NUMERICAL')}
-                  className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
-                    questionType === 'NUMERICAL'
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-                      : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
-                  }`}
-                >
-                  <Hash className="w-3.5 h-3.5" />
-                  <span>Numerical</span>
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Difficulty Level *
-              </label>
-              <select
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value as 'EASY' | 'MEDIUM' | 'HARD')}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-              >
-                <option value="EASY">Easy</option>
-                <option value="MEDIUM">Medium (Standard JEE)</option>
-                <option value="HARD">Hard (Advanced Level)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Question Text */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Question Text *
-            </label>
-            <textarea
-              required
-              rows={4}
-              value={questionText}
-              onChange={(e) => setQuestionText(e.target.value)}
-              placeholder="Enter question problem statement... (supports LaTeX math formatting like $x^2 + y^2 = r^2$)"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-slate-100 focus:outline-none focus:border-brand-500 font-sans leading-relaxed"
-            />
-          </div>
-
-          {/* Type-Specific Answer Inputs */}
-          {questionType === 'NUMERICAL' ? (
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-              <div className="flex items-center gap-2">
-                <Hash className="w-4 h-4 text-emerald-400" />
-                <h4 className="text-xs font-bold text-slate-200">Numerical Answer Range</h4>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                For integer or single-number answers, enter the exact value in Lower Bound (Upper Bound will match automatically).
-                For range answers with tolerance, specify distinct lower and upper limits.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Lower Bound / Exact Answer *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    value={numericalLower}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setNumericalLower(val);
-                      if (!numericalUpper || numericalUpper === numericalLower) {
-                        setNumericalUpper(val);
-                      }
-                    }}
-                    placeholder="e.g. 4.5 or 12"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Upper Bound (Optional range ceiling)
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={numericalUpper}
-                    onChange={(e) => setNumericalUpper(e.target.value)}
-                    placeholder="e.g. 4.5 or 12"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-brand-500"
+          {activeTab === 'PREVIEW' ? (
+            /* Live KaTeX Math & Image Preview Tab */
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+                <span className="text-[11px] font-bold text-brand-400 uppercase tracking-wider block">
+                  Question Statement Preview
+                </span>
+                <div className="text-sm text-slate-100 leading-relaxed font-sans bg-slate-900/60 p-3.5 rounded-lg border border-slate-800/80">
+                  <MathText
+                    content={questionText || 'Enter question statement above to preview with LaTeX formatting...'}
+                    imageUrl={questionImageUrl}
                   />
                 </div>
               </div>
+
+              {questionType === 'NUMERICAL' ? (
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5">
+                  <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block">
+                    Numerical Range
+                  </span>
+                  <div className="text-xs font-mono text-emerald-300 bg-slate-900/60 p-3 rounded-lg border border-slate-800/80">
+                    Range: {numericalLower || '0'} {numericalUpper && numericalUpper !== numericalLower ? `to ${numericalUpper}` : ''}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                    Answer Options Preview
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {options.map((opt, idx) => {
+                      const letter = String.fromCharCode(65 + idx);
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-3 rounded-xl border flex items-start gap-2.5 ${
+                            opt.is_correct
+                              ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                              opt.is_correct ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {letter}
+                          </span>
+                          <div className="flex-1 min-w-0 text-xs">
+                            <MathText
+                              content={opt.option_text || `Option ${letter}`}
+                              imageUrl={opt.image_url}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(solutionText || solutionImageUrl || solutionVideoUrl) && (
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+                  <span className="text-[11px] font-bold text-brand-400 uppercase tracking-wider block">
+                    Verified Solution Preview
+                  </span>
+                  <div className="text-xs text-slate-200 leading-relaxed font-sans bg-slate-900/60 p-3.5 rounded-lg border border-slate-800/80 space-y-2">
+                    <MathText
+                      content={solutionText || 'No solution text specified.'}
+                      imageUrl={solutionImageUrl}
+                    />
+                    {solutionVideoUrl && (
+                      <p className="text-[11px] text-brand-400 font-mono mt-1">
+                        Video solution link: {solutionVideoUrl}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {questionType === 'SINGLE' ? (
-                    <Radio className="w-4 h-4 text-blue-400" />
-                  ) : (
-                    <CheckSquare className="w-4 h-4 text-purple-400" />
-                  )}
-                  <h4 className="text-xs font-bold text-slate-200">
-                    {questionType === 'SINGLE'
-                      ? 'Answer Options (Select the 1 correct answer via radio)'
-                      : 'Answer Options (Select all correct answers via checkboxes)'}
-                  </h4>
-                </div>
-                <button
-                  type="button"
-                  onClick={addOption}
-                  className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-semibold"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Option</span>
-                </button>
+            /* Form Edit Tab */
+            <>
+              {/* Academic Scope Picker */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Syllabus Location (Subject & Chapter) *
+                </label>
+                <AcademicPicker
+                  size="sm"
+                  subjectId={subjectId}
+                  chapterId={chapterId}
+                  onChange={({ subjectId: sId, chapterId: cId }) => {
+                    setSubjectId(sId);
+                    setChapterId(cId);
+                  }}
+                />
               </div>
 
-              <div className="space-y-2.5">
-                {options.map((opt, idx) => {
-                  const labelChar = String.fromCharCode(65 + idx); // A, B, C, D...
-                  return (
-                    <div
-                      key={idx}
-                      className={`flex items-center gap-2.5 p-2 rounded-xl border transition-colors ${
-                        opt.is_correct
-                          ? 'bg-brand-500/10 border-brand-500/40'
-                          : 'bg-slate-900/80 border-slate-800'
+              {/* Type & Difficulty Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Question Type *
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setQuestionType('SINGLE')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                        questionType === 'SINGLE'
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
                       }`}
                     >
-                      {/* Selection selector */}
-                      {questionType === 'SINGLE' ? (
-                        <button
-                          type="button"
-                          onClick={() => handleSingleSelect(idx)}
-                          className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${
-                            opt.is_correct
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                          }`}
-                        >
-                          {labelChar}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleMultipleToggle(idx)}
-                          className={`w-6 h-6 rounded-md flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${
-                            opt.is_correct
-                              ? 'bg-purple-600 text-white'
-                              : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                          }`}
-                        >
-                          {labelChar}
-                        </button>
-                      )}
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>Single</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionType('MULTIPLE')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                        questionType === 'MULTIPLE'
+                          ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span>Multiple</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionType('NUMERICAL')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                        questionType === 'NUMERICAL'
+                          ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <Hash className="w-3.5 h-3.5" />
+                      <span>Numerical</span>
+                    </button>
+                  </div>
+                </div>
 
-                      <input
-                        type="text"
-                        required
-                        value={opt.option_text}
-                        onChange={(e) => handleOptionChange(idx, e.target.value)}
-                        placeholder={`Option ${labelChar} text...`}
-                        className="flex-1 bg-transparent border-0 text-xs text-slate-100 focus:outline-none"
-                      />
-
-                      {options.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() => removeOption(idx)}
-                          className="text-slate-500 hover:text-rose-400 p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Difficulty Level *
+                  </label>
+                  <select
+                    value={difficulty}
+                    onChange={(e) => setDifficulty(e.target.value as 'EASY' | 'MEDIUM' | 'HARD')}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="EASY">Easy</option>
+                    <option value="MEDIUM">Medium (Standard JEE)</option>
+                    <option value="HARD">Hard (Advanced Level)</option>
+                  </select>
+                </div>
               </div>
-            </div>
+
+              {/* Question Text */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    Question Text *{' '}
+                    <span className="text-[11px] text-slate-500 font-normal">
+                      (supports $inline$ and $$block$$ math)
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      ref={questionFileInputRef}
+                      className="hidden"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadImage(f, 'question');
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => questionFileInputRef.current?.click()}
+                      disabled={uploadingTarget === 'question'}
+                      className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-semibold"
+                    >
+                      {uploadingTarget === 'question' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-400" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      )}
+                      <span>{questionImageUrl ? 'Change Problem Image' : 'Attach Problem Image'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <textarea
+                  required
+                  rows={4}
+                  value={questionText}
+                  onChange={(e) => setQuestionText(e.target.value)}
+                  placeholder="Enter question problem statement... (supports LaTeX math formatting like $x^2 + y^2 = r^2$)"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-slate-100 focus:outline-none focus:border-brand-500 font-sans leading-relaxed"
+                />
+
+                {questionImageUrl && (
+                  <div className="mt-2 p-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={questionImageUrl}
+                        alt="Question Diagram"
+                        className="w-14 h-14 rounded-lg object-contain bg-slate-900 border border-slate-700/60 p-0.5"
+                      />
+                      <div className="text-xs min-w-0">
+                        <p className="text-slate-200 font-medium truncate max-w-xs">{questionImageUrl.split('/').pop()}</p>
+                        <p className="text-emerald-400 text-[11px]">Problem diagram attached</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuestionImageUrl('');
+                        setQuestionImageAsset(null);
+                      }}
+                      className="text-slate-400 hover:text-rose-400 p-1 text-xs"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Type-Specific Answer Inputs */}
+              {questionType === 'NUMERICAL' ? (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Hash className="w-4 h-4 text-emerald-400" />
+                    <h4 className="text-xs font-bold text-slate-200">Numerical Answer Range</h4>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    For integer or single-number answers, enter the exact value in Lower Bound (Upper Bound will match automatically).
+                    For range answers with tolerance, specify distinct lower and upper limits.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                        Lower Bound / Exact Answer *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        required
+                        value={numericalLower}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setNumericalLower(val);
+                          if (!numericalUpper || numericalUpper === numericalLower) {
+                            setNumericalUpper(val);
+                          }
+                        }}
+                        placeholder="e.g. 4.5 or 12"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                        Upper Bound (Optional range ceiling)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={numericalUpper}
+                        onChange={(e) => setNumericalUpper(e.target.value)}
+                        placeholder="e.g. 4.5 or 12"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-brand-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      {questionType === 'SINGLE' ? (
+                        <Radio className="w-4 h-4 text-blue-400" />
+                      ) : (
+                        <CheckSquare className="w-4 h-4 text-purple-400" />
+                      )}
+                      <h4 className="text-xs font-bold text-slate-200">
+                        {questionType === 'SINGLE'
+                          ? 'Answer Options (Select the 1 correct answer via radio)'
+                          : 'Answer Options (Select all correct answers via checkboxes)'}
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addOption}
+                      className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Option</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {options.map((opt, idx) => {
+                      const labelChar = String.fromCharCode(65 + idx); // A, B, C, D...
+                      return (
+                        <div
+                          key={idx}
+                          className={`flex items-center gap-2.5 p-2 rounded-xl border transition-colors ${
+                            opt.is_correct
+                              ? 'bg-brand-500/10 border-brand-500/40'
+                              : 'bg-slate-900/80 border-slate-800'
+                          }`}
+                        >
+                          {/* Selection selector */}
+                          {questionType === 'SINGLE' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleSingleSelect(idx)}
+                              className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${
+                                opt.is_correct
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                              }`}
+                            >
+                              {labelChar}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleMultipleToggle(idx)}
+                              className={`w-6 h-6 rounded-md flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${
+                                opt.is_correct
+                                  ? 'bg-purple-600 text-white'
+                                  : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                              }`}
+                            >
+                              {labelChar}
+                            </button>
+                          )}
+
+                          <input
+                            type="text"
+                            value={opt.option_text}
+                            onChange={(e) => handleOptionChange(idx, e.target.value)}
+                            placeholder={`Option ${labelChar} text (supports $...$ math)...`}
+                            className="flex-1 bg-transparent border-0 text-xs text-slate-100 focus:outline-none"
+                          />
+
+                          {/* Option Image Attachment Button */}
+                          <label className="cursor-pointer text-slate-400 hover:text-brand-400 p-1 shrink-0" title="Attach option image">
+                            <input
+                              type="file"
+                              className="hidden"
+                              accept="image/jpeg,image/png,image/webp"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleUploadImage(f, idx);
+                                e.target.value = '';
+                              }}
+                            />
+                            {uploadingTarget === `option-${idx}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-400" />
+                            ) : (
+                              <ImageIcon className={`w-3.5 h-3.5 ${opt.image_url ? 'text-brand-400' : ''}`} />
+                            )}
+                          </label>
+
+                          {opt.image_url && (
+                            <div className="relative group shrink-0">
+                              <img
+                                src={opt.image_url}
+                                alt={`Option ${labelChar}`}
+                                className="w-7 h-7 rounded object-contain border border-brand-500/40 bg-slate-950 p-0.5"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOptions((prev) =>
+                                    prev.map((o, i) => (i === idx ? { ...o, image_url: '', option_image: null } : o))
+                                  );
+                                }}
+                                className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px]"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+
+                          {options.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => removeOption(idx)}
+                              className="text-slate-500 hover:text-rose-400 p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Solution & Video Explanation */}
+              <div className="space-y-3 pt-1">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-300">
+                      Step-by-step Solution Text (Optional)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="file"
+                        ref={solutionFileInputRef}
+                        className="hidden"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleUploadImage(f, 'solution');
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => solutionFileInputRef.current?.click()}
+                        disabled={uploadingTarget === 'solution'}
+                        className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-semibold"
+                      >
+                        {uploadingTarget === 'solution' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-400" />
+                        ) : (
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        )}
+                        <span>{solutionImageUrl ? 'Change Solution Image' : 'Attach Solution Image'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={solutionText}
+                    onChange={(e) => setSolutionText(e.target.value)}
+                    placeholder="Detailed derivation or reasoning shown after student submits... (supports $...$ and $$...$$ math)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-100 focus:outline-none focus:border-brand-500 leading-relaxed font-sans"
+                  />
+
+                  {solutionImageUrl && (
+                    <div className="mt-2 p-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={solutionImageUrl}
+                          alt="Solution Illustration"
+                          className="w-14 h-14 rounded-lg object-contain bg-slate-900 border border-slate-700/60 p-0.5"
+                        />
+                        <div className="text-xs min-w-0">
+                          <p className="text-slate-200 font-medium truncate max-w-xs">{solutionImageUrl.split('/').pop()}</p>
+                          <p className="text-emerald-400 text-[11px]">Solution diagram attached</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSolutionImageUrl('');
+                          setSolutionImageAsset(null);
+                        }}
+                        className="text-slate-400 hover:text-rose-400 p-1 text-xs"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Video Solution URL (Optional YouTube or video link)
+                  </label>
+                  <input
+                    type="text"
+                    value={solutionVideoUrl}
+                    onChange={(e) => setSolutionVideoUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500 font-mono"
+                  />
+                </div>
+              </div>
+            </>
           )}
-
-          {/* Solution & Video Explanation */}
-          <div className="space-y-3 pt-1">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Step-by-step Solution Text (Optional)
-              </label>
-              <textarea
-                rows={3}
-                value={solutionText}
-                onChange={(e) => setSolutionText(e.target.value)}
-                placeholder="Detailed derivation or reasoning shown after student submits..."
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-100 focus:outline-none focus:border-brand-500 leading-relaxed font-sans"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Video Solution URL (Optional YouTube or video link)
-              </label>
-              <input
-                type="text"
-                value={solutionVideoUrl}
-                onChange={(e) => setSolutionVideoUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=..."
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500 font-mono"
-              />
-            </div>
-          </div>
 
           {/* PYQ Tag Toggle */}
           <div className="pt-2 border-t border-slate-800">

@@ -132,3 +132,85 @@ class CBTTestSubmitC4Tests(TestCase):
         self.assertEqual(re_response.status_code, status.HTTP_200_OK)
         self.assertIn('already submitted', re_response.data.get('message', ''))
         self.assertEqual(re_response.data.get('score'), 12.0)
+
+    def test_student_attempt_and_result_screen_shows_maths_and_solution_image(self):
+        """
+        Verify student launch endpoint provides question maths and question image,
+        and results review endpoint provides question maths, question image, solution maths, and solution image.
+        """
+        # Create a question with maths & images
+        math_q = Question.objects.create(
+            chapter=self.chapter,
+            question_text=r'Solve for $x$: $x^2 - 4 = 0$',
+            question_image_url='https://pub-cdn.adepteduverse.com/assets/images/quad_curve.webp',
+            solution_text=r'$$\implies (x-2)(x+2) = 0 \implies x = \pm 2$$',
+            solution_image_url='https://pub-cdn.adepteduverse.com/assets/images/quad_sol.webp',
+            question_type=Question.QuestionType.SINGLE_CHOICE
+        )
+        opt_correct = QuestionOption.objects.create(
+            question=math_q,
+            option_text=r'$x = \pm 2$',
+            image_url='https://pub-cdn.adepteduverse.com/assets/images/opt_pm2.webp',
+            is_correct=True
+        )
+        opt_wrong = QuestionOption.objects.create(
+            question=math_q,
+            option_text=r'$x = 4$',
+            image_url='',
+            is_correct=False
+        )
+        TestQuestion.objects.create(
+            test=self.test,
+            section=self.section,
+            question=math_q,
+            order=4,
+            positive_marks=4,
+            negative_marks=1
+        )
+
+        # Clear launch cache to load updated test questions
+        from django.core.cache import cache
+        cache.delete(f"cbt_test_layout_{self.test.id}")
+
+        # 1. Test student launch endpoint
+        launch_res = self.client.post(f'/api/tests/{self.test.id}/start/')
+        self.assertEqual(launch_res.status_code, status.HTTP_200_OK)
+        questions = launch_res.data['questions']
+        target_q = next((q for q in questions if q['id'] == str(math_q.id)), None)
+        self.assertIsNotNone(target_q)
+        self.assertIn(r'$x^2 - 4 = 0$', target_q['question_text'])
+        self.assertEqual(target_q['question_image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/quad_curve.webp')
+        target_opt = next((o for o in target_q['options'] if o['id'] == str(opt_correct.id)), None)
+        self.assertIsNotNone(target_opt)
+        self.assertEqual(target_opt['image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/opt_pm2.webp')
+
+        # 2. Test student result review serializer contains solution image & maths
+        from apps.tests.models import QuestionAttemptLog
+        from apps.tests.serializers import QuestionReviewSerializer
+
+        log = QuestionAttemptLog.objects.create(
+            attempt=self.attempt,
+            question=math_q,
+            selected_answer=str(opt_correct.id),
+            is_correct=True,
+            status=QuestionAttemptLog.Status.CORRECT,
+            marks_awarded=Decimal('4.00')
+        )
+        ser = QuestionReviewSerializer(log)
+        self.assertIn(r'$x^2 - 4 = 0$', ser.data['question_text'])
+        self.assertEqual(ser.data['question_image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/quad_curve.webp')
+        self.assertIn(r'$$\implies (x-2)(x+2) = 0 \implies x = \pm 2$$', ser.data['solution_text'])
+        self.assertEqual(ser.data['solution_image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/quad_sol.webp')
+        opts = ser.data['options']
+        self.assertEqual(len(opts), 2)
+        correct_ser_opt = next(o for o in opts if o['id'] == str(opt_correct.id))
+        self.assertEqual(correct_ser_opt['image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/opt_pm2.webp')
+
+        # Also test via the review endpoint
+        review_res = self.client.get(f'/api/tests/attempts/{self.attempt.id}/questions/')
+        self.assertEqual(review_res.status_code, status.HTTP_200_OK)
+        review_questions = review_res.data['questions']
+        review_target_q = next((rq for rq in review_questions if rq['question_id'] == str(math_q.id)), None)
+        self.assertIsNotNone(review_target_q)
+        self.assertEqual(review_target_q['solution_image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/quad_sol.webp')
+        self.assertIn(r'$$\implies (x-2)(x+2) = 0 \implies x = \pm 2$$', review_target_q['solution_text'])

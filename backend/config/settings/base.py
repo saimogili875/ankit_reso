@@ -273,6 +273,7 @@ REST_FRAMEWORK = {
         'otp_verify': '15/minute',
         'password_reset': '5/minute',
         'test_submit': '15/minute',
+        'doubt_upload': '10/minute',
         'book_order_create_ip_min': '5/min',
         'book_order_create_ip_hour': '20/hour',
         'book_order_create_phone': '3/hour',

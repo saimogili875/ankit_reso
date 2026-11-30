@@ -7,6 +7,7 @@ from .views import (
     ExamViewSet,
     HeroSlideViewSet,
     QuickAccessViewSet,
+    AdminStudentResultViewSet,
     SubjectViewSet,
     CategoryViewSet,
     TopicViewSet,
@@ -54,6 +55,8 @@ router.register('pricing-cards', PricingCardAdminViewSet, basename='admin-pricin
 router.register('landing-banners', LandingBannerViewSet, basename='admin-landing-banners')
 router.register('hero-slides', HeroSlideViewSet, basename='admin-hero-slides')
 router.register('quick-access', QuickAccessViewSet, basename='admin-quick-access')
+router.register('results', AdminStudentResultViewSet, basename='admin-results')
+router.register('student-results', AdminStudentResultViewSet, basename='admin-student-results')
 router.register('exams', ExamViewSet, basename='admin-exams')
 router.register('classes', AcademicClassViewSet, basename='admin-classes')
 router.register('subjects', SubjectViewSet, basename='admin-subjects')

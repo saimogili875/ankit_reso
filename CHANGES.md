@@ -1,5 +1,292 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Cross-Exam Content Reuse Without Hierarchy Merging
+
+### Problem Solved
+- Academic content (Chapters, Lectures, Videos, Study Materials, and Course Content items) could not be reused across exam curricula (e.g. JEE Main -> NEET) without duplicating media files or merging the academic hierarchy.
+- Merging hierarchies broke strict single-parent ownership (`Exam -> Class -> Subject -> Chapter`) and caused name collisions (e.g. two "physics" slugs in different exams) and ambiguous progress labels ("Physics • Kinematics" without Exam or Class).
+- Media deletion risked breaking active courses when an asset or video was referenced in multiple places.
+
+### Implemented Fixes
+1. **Academic Provenance & Sharing Schema (`backend/apps/academics/models.py`, `backend/apps/coursecontent/models.py`)**:
+   - Strictly preserved `Exam -> Class -> Subject -> Chapter` hierarchy with one parent each.
+   - Added provenance tracking fields:
+     - `Chapter`: `source_chapter` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`).
+     - `Lecture`: `source_lecture` (`ForeignKey('self')`), `video` (`ForeignKey('content.Video')`), `share_mode` (`LINK` or `COPY`), and dynamic `effective_video` property.
+     - `CourseSection`: `source_section` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`).
+     - `ContentItem`: `source_item` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`), and dynamic `effective_video`, `effective_pdf_asset`, `effective_solution_pdf_asset` properties.
+2. **"Share to..." Action on Chapter (`backend/apps/adminpanel/views.py`)**:
+   - `POST /api/admin-panel/chapters/<id>/share/`:
+     - Accepts target Subject IDs (`target_subject_ids`) and mode (`LINK` or `COPY`).
+     - **LINK Mode**: Target chapter points to source chapter; lectures point to source lectures with `effective_video` resolving dynamically (*"Fix once, updated everywhere"*).
+     - **COPY Mode**: Creates independent editable clone of chapter and lectures with cloned `Video` records attached.
+     - **Zero Re-uploading**: Both modes reuse the exact same Video source (YouTube URL or R2 object key) and Asset (PDF).
+   - `GET /api/admin-panel/chapters/academic-tree/`: Returns structured `Exam > Class > Subject` hierarchy with immutable IDs for tree selection.
+3. **Course Content Sharing (`backend/apps/coursecontent/views.py`)**:
+   - Updated `ShareContentToCoursesView` to set `share_mode` (`LINK`/`COPY`), reuse existing `Asset` records directly without duplicate asset creations, and clone `Video` entities in COPY mode referencing existing video sources.
+4. **Usage Tracking & Deletion Conflict Protection (`HTTP 409 Conflict`)**:
+   - `get_video_used_in(video)` and `get_asset_used_in(asset)` in `apps/adminpanel/serializers.py`:
+     - Dynamically computes usages across Course Content items (including shared copies) and Lectures/Study Materials (including linked copies).
+     - Exposes `used_in`, `used_in_courses_count`, and `used_in_courses_label` on `AdminVideoSerializer` and `AdminAssetSerializer`.
+   - Strictly blocks deletion with `409 Conflict` in:
+     - `VideoViewSet.destroy` (`/api/admin-panel/videos/<id>/`)
+     - `VideoDetailDeleteView.delete` (`/api/content/videos/<id>/delete/`)
+     - `AssetViewSet.destroy` (`/api/admin-panel/assets/<id>/`)
+5. **Independent Student Progress (`backend/apps/progress/views.py`)**:
+   - `VideoProgressUpdateView`: Prioritizes lecture-scoped tracking (`lookup = {'user': user, 'lecture': lecture}`).
+   - Even when lectures in JEE and NEET share the same underlying video in LINK mode, student progress stays strictly per course/lecture and never leaks.
+6. **Disambiguated Lookups & Labels (`backend/apps/academics/views.py`, `backend/apps/progress/views.py`)**:
+   - `SubjectChaptersView`: Looks up Subject by ID first; if using slug, strictly scopes by `class`, `exam`, `course`, or student active enrollment to prevent cross-exam collisions between identical slugs (e.g. `physics`).
+   - `RecentActivityView`: Generates fully prefixed labels: `f"{exam_name} • {class_name} • {subject_name} • {chapter_name}"`.
+7. **Frontend Admin UI**:
+   - Created `ChapterShareModal` (`frontend/components/admin/ChapterShareModal.tsx`) with interactive `Exam > Class > Subject` checkbox tree and `LINK` vs `COPY` mode selector.
+   - Added "Share to..." button on Chapter cards in `/admin/modules` (`frontend/app/admin/(panel)/modules/page.tsx`).
+   - Added "Share" buttons on Section headers and Content item rows in `/admin/course-content` (`frontend/app/admin/(panel)/course-content/page.tsx`).
+   - Displayed "Used in N courses" badges on videos (`/admin/videos`) and attached PDF assets (`FileUploader.tsx`).
+8. **Automated Verification & Unit Tests (`backend/apps/academics/tests/test_content_sharing.py`)**:
+   - `test_share_chapter_link_mode_and_edit_video_once`: Shares Kinematics from JEE Class 11 to NEET Class 11 in LINK mode, edits the video once, and asserts both JEE and NEET resolve the updated video.
+   - `test_used_in_courses_count_and_deletion_protection`: Verifies used in N courses badge calculation and 409 Conflict blocking on video and asset deletion while in use.
+   - `test_student_progress_stays_strictly_per_course`: Asserts progress on JEE lecture does not mark NEET lecture as watched.
+   - `test_subject_lookup_by_id_and_scoped_slug`: Asserts correct resolution when two exams have subjects with the same slug (`physics`).
+   - Ran complete suite: all 244 Django tests passed (`OK`), TypeScript typecheck passed (0 errors), ESLint passed (0 errors), Next.js build succeeded (62/62 static routes).
+
+---
+
+## Step 7 — Consistency and Safety for Every Uploader & Orphan Cleanup Command
+
+### Problem Solved
+- File uploaders across the platform had divergent validation, error reporting, and retry logic. In particular:
+  - If Cloudflare R2 storage credentials were not configured or failed to initialize, users received raw opaque 503 or generic Axios errors rather than an explicit, actionable explanation.
+  - Image and document uploaders lacked unified progress percentage reporting, cancelation handlers, and one-click retry mechanisms.
+  - Abandoned or test uploads over time accumulated in the database and object storage with no automated mechanism to identify and purge unreferenced files.
+  - Administrative staff lacked a consolidated reference guide outlining where to upload which media type, file formats, size boundaries, and security rules.
+
+### Implemented Fixes
+1. **Shared File Validation & Error Formatting Utilities (`frontend/lib/upload-utils.ts`)**:
+   - `validateUploadFile(file, rules)`: Standardizes client-side validation across all kinds (`PDF`, `IMAGE`, `VIDEO`, `ANY`), enforcing size limits (100 MB for PDF, 5 MB for images, 2 GB for videos) and MIME/extension matching before network transfer begins.
+   - `formatUploadErrorMessage(error)`: Translates raw HTTP and network exceptions into clear messages:
+     - Detects R2 storage misconfigurations and 503 errors -> *"Cloudflare R2 storage is not configured on the server. Please check the backend R2_* environment variables or contact the system administrator."*
+     - Detects magic byte or image corruption failures -> *"The uploaded file appears corrupted or has an invalid file signature (magic bytes). Please re-save or re-export the original file and try again."*
+     - Handles 413 file size limits, 429 rate throttling, 401/403 authorization timeouts, network connection drops, and explicit cancelations.
+2. **Reusable Upload Hook (`frontend/hooks/use-file-upload.ts`)**:
+   - Supports live progress reporting (`0-100%`), XMLHttpRequest `AbortController` cancelation, one-click `retry()` of the last uploaded file, and automated error translation.
+3. **Enhanced Admin & Student Uploaders**:
+   - **`ImageUploader` (`frontend/components/admin/ImageUploader.tsx`)**: Upgraded with live progress bar percentage, cancel button during in-flight uploads, retry button on error, clear status messages, and URL fallback.
+   - **`FileUploader` (`frontend/components/admin/FileUploader.tsx`)**: Integrated client-side size limits, enhanced error message translation for R2 storage failures, and interactive retry button.
+   - **`DoubtSolver` (`frontend/app/doubt-solver/page.tsx`)**: Integrated standardized file validation and error formatting.
+4. **Orphan Cleanup Management Command (`backend/apps/coursecontent/management/commands/cleanup_unused_assets.py`)**:
+   - Identifies orphaned `Asset` objects and uploaded files not referenced by any database record across `ContentItem`, `StudyMaterial`, `Course`, `HeroSlide`, `Question`, `QuestionOption`, `StudentResult`, `Doubt`, and `BookProduct`.
+   - Protects active and recently uploaded files: enforces `--days` cutoff (default 7 days) so in-progress uploads are never prematurely deleted.
+   - **Dry-run by default**: executing `python manage.py cleanup_unused_assets` lists orphaned files, file sizes, creation timestamps, and recoverable megabytes without modifying any records.
+   - Live deletion requires explicit flag: `python manage.py cleanup_unused_assets --execute`.
+5. **Comprehensive Automated Unit Tests (`backend/apps/coursecontent/tests.py`)**:
+   - `test_dry_run_lists_orphans_without_deleting`: Verifies dry-run identifies orphaned assets older than 7 days, preserves referenced assets and recent assets, and executes zero deletions.
+   - `test_execute_deletes_only_old_orphaned_assets`: Verifies live execution safely purges unreferenced assets older than 7 days while preserving active referenced assets and recent files.
+6. **Admin Upload Guide (`docs/ADMIN_UPLOAD_GUIDE.md`)**:
+   - Authored comprehensive quick-reference matrix and detailed section guide covering all platform uploads: Hero Slides, Course Thumbnails, Course Content PDFs & Videos, Study Materials, Question Bank images & KaTeX math, Student Results & consent requirements, Book covers & private PDFs, and Student Doubts.
+7. **Verification**:
+   - Backend tests: All 236 tests in the complete Django test suite passed with zero errors (`OK`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` succeeded generating all 62/62 static routes.
+
+---
+
+## Step 6 — Student Doubt Solver: Attach Image with Secure Student-Scoped Upload & Throttling
+
+### Problem Solved
+- In `frontend/app/doubt-solver/page.tsx`, the doubt submission form only had a plain text input asking students to paste an image URL (`"Image URL (optional)"`). Students had no way to upload photos of handwritten notes, question papers, diagrams, or textbook problems from their mobile phone or computer.
+- There was no authenticated, rate-limited, student-scoped endpoint for uploading doubt attachments.
+- Security requirement: Students must not be able to list, overwrite, or access other students' files. The endpoint required rate-limiting (to prevent storage denial-of-service), magic byte checking, 5 MB file size limit, and per-user directory isolation.
+
+### Implemented Fixes
+1. **Backend Student-Scoped Doubt Image Upload API (`backend/apps/content/views.py`)**:
+   - Created `StudentDoubtUploadThrottle` (`SimpleRateThrottle`, scope `'doubt_upload'`, limit `10/minute` per authenticated student).
+   - Configured `'doubt_upload': '10/minute'` in `REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']` (`backend/config/settings/base.py`).
+   - Created `StudentDoubtImageUploadView`:
+     - Requires authentication (`IsAuthenticated`).
+     - Applies rate limit (`StudentDoubtUploadThrottle`).
+     - Validates max file size 5 MB (5 * 1024 * 1024 bytes).
+     - Validates genuine magic bytes (`\xff\xd8\xff` for JPEG, `\x89PNG` for PNG, `RIFF...WEBP` for WebP).
+     - Validates image integrity using Pillow (`Image.open().verify()`).
+     - Normalizes images (strips EXIF metadata, resizes max dimension 1920px with Lanczos filter, converts to WebP).
+     - Uploads to R2 public bucket under a per-user prefix: `images/doubts/{request.user.id}/{uuid}.webp`, ensuring students cannot overwrite or collide with other students' files.
+     - Returns `{ "image_url": "...", "filename": "...", "size": ... }`.
+   - Wired routes in `backend/apps/content/urls.py` (`/api/content/doubts/upload-image/`) and `backend/config/urls.py` (`/api/doubts/upload-image/`).
+2. **Frontend Interactive Image Picker (`frontend/app/doubt-solver/page.tsx`)**:
+   - Replaced raw text input with full drag-and-drop file picker.
+   - Client-side size check (5 MB limit) and MIME type validation (`image/jpeg`, `image/png`, `image/webp`).
+   - Displays animated uploading progress spinner with disabled state while processing.
+   - Shows attached image preview card with thumbnail, link to full-resolution image in new tab, and one-click Remove button.
+   - Integrated image thumbnail previews into the doubt history list cards so students can immediately see the attached image for past doubts.
+3. **Automated Unit Tests (`backend/apps/content/tests/test_doubt_upload.py`)**:
+   - `test_anonymous_upload_denied`: Asserts anonymous upload is rejected with 401.
+   - `test_upload_no_file_rejected`: Asserts 400 when no file is provided.
+   - `test_upload_invalid_magic_bytes_rejected`: Asserts fake images (e.g. text/exe renamed to .jpg) are rejected.
+   - `test_upload_oversized_file_rejected`: Asserts files exceeding 5 MB are rejected.
+   - `test_student_upload_success_isolated_prefix`: Verifies upload succeeds, converts to WebP, and saves under `images/doubts/{user.id}/`.
+   - `test_student_upload_throttled`: Verifies rate limiting triggers 429 when exceeding 10 uploads in a minute.
+   - `test_doubt_creation_with_uploaded_image_url`: Verifies end-to-end doubt creation referencing the uploaded image.
+4. **Verification**:
+   - Backend tests: All 19 tests in `apps.content` passed cleanly.
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (62/62 static pages generated).
+
+---
+
+## Step 5 — Student Results (Toppers) Admin Page & Management API
+
+### Problem Solved
+- While the platform had a public endpoint (`/api/content/results/`) and seed script for displaying student results and exam ranks, there was no admin interface or admin API to manage, create, edit, toggle visibility, order, or upload student photos for `StudentResult`.
+- Admins could only manage results via Django admin or manual database scripts.
+- Minor privacy and consent verification required internal tracking to prevent unauthorized display of students' names, exam ranks, and photos without parental consent on file.
+
+### Implemented Fixes
+1. **Backend Admin ViewSet & Serializer (`backend/apps/adminpanel/`)**:
+   - Created `AdminStudentResultSerializer` in `apps/adminpanel/serializers.py` serializing all `StudentResult` fields (`id`, `name`, `exam`, `rank`, `year`, `photo`, `consent_flag`, `is_published`, `display_order`, `notes`, timestamps).
+   - Created `AdminStudentResultViewSet` in `apps/adminpanel/views.py` with `permission_classes = [IsAdminRole]`, supporting full CRUD, search, and ordering.
+   - Added photo upload endpoints with max 5 MB size limit and magic-byte validation (`\xff\xd8\xff`, `\x89PNG`, `RIFF...WEBP`):
+     - `POST /api/admin-panel/results/upload-photo/` (collection/staging upload for new entries)
+     - `POST /api/admin-panel/results/<id>/upload-photo/` (detail upload, updating model `photo` directly)
+     - Aliased with `upload-image` paths for consistency across admin uploaders.
+   - Registered routes in `backend/apps/adminpanel/urls.py` (`/api/admin-panel/results/` and alias `/api/admin-panel/student-results/`).
+   - Verified that the public student-facing endpoint (`GET /api/content/results/`) remains unchanged, strictly returning only entries where `is_published=True` and `consent_flag=True`.
+2. **Frontend Admin Results Page (`frontend/app/admin/(panel)/results/page.tsx`)**:
+   - Created complete admin dashboard for student results and toppers (`/admin/results`).
+   - Summary metric badges: Total Entries, Live on Website, and Needs Consent on File.
+   - Real-time search by name, exam, rank, or internal verification notes, plus exam filter and status filter (All, Published, Draft, No Consent).
+   - Result cards displaying student photo avatar, name, rank badge, exam, batch year, consent status, display order, and verification notes.
+   - Quick one-click visibility toggle (`is_published`) via inline API patch.
+   - Full Create / Edit modal integrating:
+     - Name, Exam, Rank, Year, and Display Order.
+     - Reusable `ImageUploader` for student photo upload directly to R2 public CDN with drag-and-drop and live preview.
+     - Explicit Parental/Student Consent on file toggle with safety warning for minors.
+     - Public visibility toggle and internal notes textarea.
+   - Delete confirmation with optimistic state updates.
+3. **Admin Navigation (`frontend/components/admin/admin-nav.ts`)**:
+   - Added `Results` (`/admin/results`) to `adminNavGroups` under `Students` with the `Award` icon.
+4. **Automated Unit Tests**:
+   - Added `test_admin_student_results_crud_and_security` in `backend/apps/adminpanel/tests.py`:
+     - Asserts student user is forbidden (403).
+     - Tests full Admin CRUD (create, list, patch `is_published` and `display_order`, delete).
+     - Asserts draft entries are hidden from public `/api/content/results/` until published.
+   - Added `test_admin_student_results_photo_upload` in `backend/apps/adminpanel/tests.py`:
+     - Verifies rejection of invalid magic bytes.
+     - Verifies valid staging photo upload.
+     - Verifies detail photo upload updates record `photo` URL.
+5. **Verification**:
+   - Backend tests: All 42 tests in `apps.adminpanel` passed cleanly.
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (62/62 static pages generated).
+
+---
+
+## Step 4 — Home & Slides: Hero Slide Image Uploading & Shared ImageUploader
+
+### Problem Solved
+- In `frontend/app/admin/(panel)/home/page.tsx`, the Hero Slide creation modal forced a hardcoded local fallback image (`image_url: '/images/hero/slide-1.jpg'`).
+- The admin modal lacked an image upload component or preview to upload custom promotional banners.
+- Slide cards in the admin list lacked visual image previews.
+- In backend `HeroSlideViewSet` (`backend/apps/adminpanel/views.py`), image upload was only available as a detail action (`/api/admin-panel/hero-slides/<id>/upload-image/`), leaving no staging endpoint for slides that were not yet created.
+
+### Implemented Fixes
+1. **Generic Reusable `ImageUploader` Component (`frontend/components/admin/ImageUploader.tsx`)**:
+   - Extracted and generalized image upload flow into a modular React component.
+   - Validates client-side MIME types (`image/jpeg`, `image/png`, `image/webp`) and enforces max 5 MB size limit.
+   - Provides drag-and-drop file zone, visual upload spinner with state feedback, error messages, and success alerts.
+   - Displays real-time preview card with fallback handling, image URL badge, and Clear button.
+   - Includes manual URL input fallback for pre-existing assets or external CDN links.
+   - Refactored `CourseImageUploader.tsx` to wrap `ImageUploader`, eliminating code duplication while preserving full backwards compatibility.
+2. **Integrated into Admin Home Page (`frontend/app/admin/(panel)/home/page.tsx`)**:
+   - Removed hardcoded default image (`/images/hero/slide-1.jpg`) when creating a new slide.
+   - Wired `ImageUploader` to `/admin-panel/hero-slides/${editingSlide.id}/upload-image/` when editing an existing slide, and `/admin-panel/hero-slides/upload-image/` for staging new slides.
+   - Added banner thumbnail previews with fallback support directly inside the hero slide cards in the admin list.
+3. **Backend Hero Slide Upload Endpoints (`backend/apps/adminpanel/views.py`)**:
+   - Added collection-level staging action `@action(detail=False, methods=['post'], url_path='upload-image')` on `HeroSlideViewSet`.
+   - Updated detail action `@action(detail=True, methods=['post'], url_path='upload-image')` on `HeroSlideViewSet`.
+   - Validates genuine magic bytes (`\xff\xd8\xff`, `\x89PNG`, `RIFF...WEBP`) and max 5 MB size.
+   - Auto-resizes banners to max 1600px width with Lanczos resampling, strips EXIF metadata, converts to WebP, and uploads to R2 public bucket under `images/banners/`.
+4. **Automated Unit Tests**:
+   - Added `test_hero_slide_upload_image_standalone` in `backend/apps/adminpanel/tests.py`: verifies magic-byte rejection, missing image rejection, and successful staging upload returning `image_url`.
+   - Added `test_hero_slide_upload_image_detail` in `backend/apps/adminpanel/tests.py`: verifies magic-byte rejection and successful slide `image_url` update on database record.
+5. **Verification**:
+   - Backend tests: 40 tests in `apps.adminpanel` and 12 tests in `apps.content` passed (52/52 passed).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
+## Step 3 — Question Images and KaTeX Math Rendering
+
+### Problem Solved
+- Questions, options, and solutions previously only supported plain text strings without inline/block mathematical notation or image attachments.
+- Math equations like `$x^2 - 4 = 0$` or `$$\implies x = \pm 2$$` were rendered as raw ASCII strings rather than properly formatted mathematical typesetting.
+- Neither admin previews nor student exam/result screens supported rich math rendering or attached diagrams/curves.
+
+### Implemented Fixes
+1. **KaTeX Integration & Safe MathText Component (`frontend/components/ui/math-text.tsx`)**:
+   - Installed `katex` and `@types/katex` in `frontend/`.
+   - Imported `katex/dist/katex.min.css` in root `app/layout.tsx`.
+   - Created safe `MathText` component that parses `$$...$$` (display math) and `$...$` (inline math) via `katex.renderToString({ displayMode, throwOnError: false })`.
+   - Renders non-math text as pure React text nodes (preventing raw HTML/XSS injection).
+   - Renders associated images within responsive bounds (`max-h-72 max-w-full object-contain rounded-lg border border-border/50`).
+2. **Backend Models & Storage (`backend/apps/questions/models.py`)**:
+   - Added `question_image`, `question_image_url`, `solution_image`, `solution_image_url` to `Question`.
+   - Added `option_image`, `image_url` to `QuestionOption`.
+   - Added model properties `effective_question_image_url`, `effective_solution_image_url`, and `effective_image_url` resolving to R2 public CDN URLs.
+   - Generated and ran migration `0005_question_question_image_question_question_image_url_and_more.py`.
+3. **Backend Image Upload Endpoint & Magic-Byte Validation (`backend/apps/adminpanel/views.py`)**:
+   - Added `@action(detail=False, methods=['post'], url_path='upload-image')` to `QuestionViewSet`.
+   - Validates file size (max 5 MB) and magic bytes (JPEG `\xff\xd8\xff`, PNG `\x89PNG`, WebP `RIFF...WEBP`).
+   - Converts uploaded image to optimized WebP format via Pillow and uploads to Cloudflare R2 public bucket.
+4. **Serializers & Student Views (`backend/apps/questions/`, `apps/adminpanel/`, `apps/tests/`)**:
+   - Updated `AdminQuestionSerializer` and `AdminQuestionOptionSerializer` in `apps/adminpanel/serializers.py` to accept and serialize images and Asset FKs.
+   - Updated `QuestionSerializer` and `QuestionOptionSerializer` in `apps/questions/serializers.py`.
+   - Updated `CBTQuestionSerializer`, `CBTQuestionOptionSerializer`, and `QuestionReviewSerializer` in `apps/tests/serializers.py` to expose `question_image_url`, `solution_image_url`, and option `image_url`.
+   - Updated `TestStartView` and `TestQuestionsReviewView` in `apps/tests/views.py`.
+5. **Frontend Admin & Student Interfaces**:
+   - Added image attachment pickers to Problem Statement, Options A-D, and Solution in `frontend/components/admin/questions/QuestionFormModal.tsx`.
+   - Added live KaTeX Math & Image Preview tab in `QuestionFormModal.tsx`.
+   - Rendered question text, options, and solutions with `MathText` in `QuestionList.tsx`.
+   - Rendered student test questions and options with `MathText` in `frontend/app/tests/[id]/attempt/page.tsx`.
+   - Rendered student test questions, options, and verified solutions with `MathText` in `frontend/app/tests/[id]/result/page.tsx`.
+6. **Automated Unit Tests**:
+   - Added `test_admin_question_creation_with_image_and_maths` and `test_admin_question_upload_image_magic_bytes` in `backend/apps/adminpanel/tests.py`.
+   - Added `test_student_attempt_and_result_screen_shows_maths_and_solution_image` in `backend/apps/tests/tests/test_cbt_submit_c4.py`.
+7. **Verification**:
+   - Backend tests: 3 unit tests passed (`apps.adminpanel` and `apps.tests`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
+## Step 2 — Course Content Device Video Upload & Shared useVideoUpload Hook
+
+### Problem Solved
+- Course Content item editor (`frontend/app/admin/(panel)/course-content/page.tsx`) previously only offered a text input for manually pasting YouTube URLs or pre-existing R2 Video IDs. Admins could not upload lecture or solution video files directly from their device inside the content item modal.
+- Multipart R2 video upload logic was duplicated/embedded in the standalone videos page (`videos/page.tsx`).
+
+### Implemented Fixes
+1. **Shared `useVideoUpload` Hook (`frontend/hooks/use-video-upload.ts`)**:
+   - Extracted complete multipart Cloudflare R2 upload flow into a reusable, type-safe React hook:
+     - Step 1: `/content/videos/upload/initiate/` allocates the R2 multipart session, generating unique keys and creating the backend `Video` model in `UPLOADED` state.
+     - Step 2: Sequential chunked streaming (10 MB chunks) using presigned PUT URLs via `/content/videos/upload/part-url/` with automatic exponential retry and ETag capture.
+     - Step 3: `/content/videos/upload/complete/` finalizes the R2 multipart upload and enqueues Celery HLS transcoding.
+     - Abort & Error Cleanup: Automatic `/content/videos/upload/abort/` on error or cancellation, with `AbortController` cancellation support.
+     - Provides clean state tracking: `progressPercent`, `uploadedBytes`, `totalBytes`, `currentPart`, `totalParts`, `statusText`, and error reporting.
+2. **Integrated into Item Form (`frontend/app/admin/(panel)/course-content/page.tsx`)**:
+   - Added an **"Upload from device"** button next to the YouTube URL / R2 Video ID input.
+   - Wired to file selector (`video/mp4`, `video/quicktime`, `video/webm`, `video/mkv`).
+   - Displays real-time upload progress with animated gradient bar, percentage, chunk counter (e.g., `Chunk 2 of 5 (10 MB chunks)`), and byte size counter.
+   - Includes a **"Cancel"** button during upload.
+   - If an upload fails or is canceled, all other item fields (`title`, `description`, `pdf_asset`, `is_published`, etc.) are completely preserved without form data loss.
+   - On completion, attaches the new `Video` ID to `editingItem.video_input` and displays a confirmation badge.
+3. **Backend Support (`backend/apps/coursecontent/serializers.py`)**:
+   - Enhanced `_handle_video_input` in `ContentItemAdminSerializer` to resolve videos by UUID `id`, `r2_object_key`, or `original_key`, ensuring seamless linking whether a UUID or R2 key is provided.
+4. **Automated Unit Tests**:
+   - Added `CourseContentItemVideoTestCase` in `backend/apps/coursecontent/tests.py`:
+     - `test_attach_video_via_uuid_string`: Verifies attaching an uploaded video to a course content item via UUID string.
+     - `test_attach_video_via_r2_key_string`: Verifies attaching an uploaded video to a course content item via R2 object key.
+5. **Verification**:
+   - Backend tests: 32 tests passed (`apps.coursecontent` and `apps.content`).
+   - Frontend: `npx tsc --noEmit` passed (0 errors), `npm run lint` passed (0 errors), `npm run build` completed successfully (61/61 static pages generated).
+
+---
+
 ## Step 1 — Courses Page Reliability & Backend Query Optimization
 
 ### Problem Solved
