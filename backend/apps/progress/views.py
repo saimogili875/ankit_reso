@@ -136,14 +136,25 @@ class RecentActivityView(APIView):
 
         # Recent video progress
         vps = VideoProgress.objects.filter(user=user).select_related(
-            'video', 'lecture', 'video__lecture', 'lecture__chapter', 'lecture__chapter__category__subject'
+            'video', 'lecture', 'video__lecture',
+            'lecture__chapter__subject__academic_class__exam',
+            'lecture__chapter__category__subject__academic_class__exam'
         ).order_by('-updated_at')[:6]
         for vp in vps:
             lecture = vp.lecture or (vp.video.lecture if vp.video else None)
             video = vp.video
             chap = lecture.chapter if lecture else None
-            subject_name = chap.category.subject.name if (chap and chap.category and chap.category.subject) else 'JEE Prep'
+            subject = (chap.subject if chap else None) or (chap.category.subject if (chap and chap.category) else None)
+            subject_name = subject.name if subject else 'Prep'
             chapter_name = chap.name if chap else 'Lecture Series'
+
+            exam_name = ''
+            class_name = ''
+            if subject and getattr(subject, 'academic_class', None):
+                class_name = subject.academic_class.name
+                if getattr(subject.academic_class, 'exam', None):
+                    exam_name = subject.academic_class.exam.name
+
             duration = (video.duration_seconds if video else (lecture.duration_seconds if lecture else 1800)) or 1800
             max_seen = max(vp.watched_seconds, vp.last_position_seconds)
             percent = 100 if vp.completed else min(99, int((max_seen / duration) * 100))
@@ -151,7 +162,8 @@ class RecentActivityView(APIView):
             target_lecture_id = str(lecture.id) if lecture else (str(video.id) if video else '')
 
             topic_title = lecture.title if lecture else (video.title if video else 'Lecture Video')
-            sub_meta = f"{subject_name} • {chapter_name}"
+            meta_parts = [p for p in [exam_name, class_name, subject_name, chapter_name] if p]
+            sub_meta = ' • '.join(meta_parts)
 
             activities.append({
                 'id': str(vp.id),
@@ -170,12 +182,26 @@ class RecentActivityView(APIView):
             })
 
         # Recent DPP attempts
-        attempts = DPPAttempt.objects.filter(user=user).select_related('dpp', 'dpp__chapter', 'dpp__chapter__category__subject').order_by('-completed_at')[:4]
+        attempts = DPPAttempt.objects.filter(user=user).select_related(
+            'dpp', 'dpp__chapter__subject__academic_class__exam',
+            'dpp__chapter__category__subject__academic_class__exam'
+        ).order_by('-completed_at')[:4]
         for att in attempts:
-            chapter_name = att.dpp.chapter.name if att.dpp.chapter else 'Practice'
-            subject_name = att.dpp.chapter.category.subject.name if att.dpp.chapter and att.dpp.chapter.category and att.dpp.chapter.category.subject else 'JEE'
+            chap = att.dpp.chapter if att.dpp else None
+            chapter_name = chap.name if chap else 'Practice'
+            subject = (chap.subject if chap else None) or (chap.category.subject if (chap and chap.category) else None)
+            subject_name = subject.name if subject else 'Prep'
+
+            exam_name = ''
+            class_name = ''
+            if subject and getattr(subject, 'academic_class', None):
+                class_name = subject.academic_class.name
+                if getattr(subject.academic_class, 'exam', None):
+                    exam_name = subject.academic_class.exam.name
+
             dpp_title = att.dpp.title
-            dpp_sub = f"{subject_name} • {chapter_name}"
+            meta_parts = [p for p in [exam_name, class_name, subject_name, chapter_name] if p]
+            dpp_sub = ' • '.join(meta_parts)
 
             activities.append({
                 'id': str(att.id),
@@ -214,14 +240,14 @@ class VideoProgressUpdateView(APIView):
         video = None
         lecture = None
 
-        if video_id:
-            video = Video.objects.filter(id=video_id).first()
-            if video and video.lecture:
-                lecture = video.lecture
-        if not video and lecture_id:
+        if lecture_id:
             lecture = Lecture.objects.filter(id=lecture_id).first()
             if lecture:
-                video = Video.objects.filter(lecture=lecture).first()
+                video = lecture.effective_video
+        if not video and video_id:
+            video = Video.objects.filter(id=video_id).first()
+            if video and video.lecture and not lecture:
+                lecture = video.lecture
 
         if not video and not lecture:
             return Response({'error': 'Video or Lecture not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -234,12 +260,12 @@ class VideoProgressUpdateView(APIView):
 
         is_completed = completed or (completion_percent >= 90.0)
 
-        # Upsert single progress record
+        # Upsert single progress record - strictly scoped per lecture/course if lecture is known
         lookup = {'user': user}
-        if video:
-            lookup['video'] = video
-        elif lecture:
+        if lecture:
             lookup['lecture'] = lecture
+        elif video:
+            lookup['video'] = video
 
         vp, created = VideoProgress.objects.get_or_create(
             **lookup,

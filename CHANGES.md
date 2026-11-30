@@ -1,5 +1,57 @@
 # AdeptEduverse / ANKIT JEE — Full-Stack Platform Update
 
+## Cross-Exam Content Reuse Without Hierarchy Merging
+
+### Problem Solved
+- Academic content (Chapters, Lectures, Videos, Study Materials, and Course Content items) could not be reused across exam curricula (e.g. JEE Main -> NEET) without duplicating media files or merging the academic hierarchy.
+- Merging hierarchies broke strict single-parent ownership (`Exam -> Class -> Subject -> Chapter`) and caused name collisions (e.g. two "physics" slugs in different exams) and ambiguous progress labels ("Physics • Kinematics" without Exam or Class).
+- Media deletion risked breaking active courses when an asset or video was referenced in multiple places.
+
+### Implemented Fixes
+1. **Academic Provenance & Sharing Schema (`backend/apps/academics/models.py`, `backend/apps/coursecontent/models.py`)**:
+   - Strictly preserved `Exam -> Class -> Subject -> Chapter` hierarchy with one parent each.
+   - Added provenance tracking fields:
+     - `Chapter`: `source_chapter` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`).
+     - `Lecture`: `source_lecture` (`ForeignKey('self')`), `video` (`ForeignKey('content.Video')`), `share_mode` (`LINK` or `COPY`), and dynamic `effective_video` property.
+     - `CourseSection`: `source_section` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`).
+     - `ContentItem`: `source_item` (`ForeignKey('self')`), `share_mode` (`LINK` or `COPY`), and dynamic `effective_video`, `effective_pdf_asset`, `effective_solution_pdf_asset` properties.
+2. **"Share to..." Action on Chapter (`backend/apps/adminpanel/views.py`)**:
+   - `POST /api/admin-panel/chapters/<id>/share/`:
+     - Accepts target Subject IDs (`target_subject_ids`) and mode (`LINK` or `COPY`).
+     - **LINK Mode**: Target chapter points to source chapter; lectures point to source lectures with `effective_video` resolving dynamically (*"Fix once, updated everywhere"*).
+     - **COPY Mode**: Creates independent editable clone of chapter and lectures with cloned `Video` records attached.
+     - **Zero Re-uploading**: Both modes reuse the exact same Video source (YouTube URL or R2 object key) and Asset (PDF).
+   - `GET /api/admin-panel/chapters/academic-tree/`: Returns structured `Exam > Class > Subject` hierarchy with immutable IDs for tree selection.
+3. **Course Content Sharing (`backend/apps/coursecontent/views.py`)**:
+   - Updated `ShareContentToCoursesView` to set `share_mode` (`LINK`/`COPY`), reuse existing `Asset` records directly without duplicate asset creations, and clone `Video` entities in COPY mode referencing existing video sources.
+4. **Usage Tracking & Deletion Conflict Protection (`HTTP 409 Conflict`)**:
+   - `get_video_used_in(video)` and `get_asset_used_in(asset)` in `apps/adminpanel/serializers.py`:
+     - Dynamically computes usages across Course Content items (including shared copies) and Lectures/Study Materials (including linked copies).
+     - Exposes `used_in`, `used_in_courses_count`, and `used_in_courses_label` on `AdminVideoSerializer` and `AdminAssetSerializer`.
+   - Strictly blocks deletion with `409 Conflict` in:
+     - `VideoViewSet.destroy` (`/api/admin-panel/videos/<id>/`)
+     - `VideoDetailDeleteView.delete` (`/api/content/videos/<id>/delete/`)
+     - `AssetViewSet.destroy` (`/api/admin-panel/assets/<id>/`)
+5. **Independent Student Progress (`backend/apps/progress/views.py`)**:
+   - `VideoProgressUpdateView`: Prioritizes lecture-scoped tracking (`lookup = {'user': user, 'lecture': lecture}`).
+   - Even when lectures in JEE and NEET share the same underlying video in LINK mode, student progress stays strictly per course/lecture and never leaks.
+6. **Disambiguated Lookups & Labels (`backend/apps/academics/views.py`, `backend/apps/progress/views.py`)**:
+   - `SubjectChaptersView`: Looks up Subject by ID first; if using slug, strictly scopes by `class`, `exam`, `course`, or student active enrollment to prevent cross-exam collisions between identical slugs (e.g. `physics`).
+   - `RecentActivityView`: Generates fully prefixed labels: `f"{exam_name} • {class_name} • {subject_name} • {chapter_name}"`.
+7. **Frontend Admin UI**:
+   - Created `ChapterShareModal` (`frontend/components/admin/ChapterShareModal.tsx`) with interactive `Exam > Class > Subject` checkbox tree and `LINK` vs `COPY` mode selector.
+   - Added "Share to..." button on Chapter cards in `/admin/modules` (`frontend/app/admin/(panel)/modules/page.tsx`).
+   - Added "Share" buttons on Section headers and Content item rows in `/admin/course-content` (`frontend/app/admin/(panel)/course-content/page.tsx`).
+   - Displayed "Used in N courses" badges on videos (`/admin/videos`) and attached PDF assets (`FileUploader.tsx`).
+8. **Automated Verification & Unit Tests (`backend/apps/academics/tests/test_content_sharing.py`)**:
+   - `test_share_chapter_link_mode_and_edit_video_once`: Shares Kinematics from JEE Class 11 to NEET Class 11 in LINK mode, edits the video once, and asserts both JEE and NEET resolve the updated video.
+   - `test_used_in_courses_count_and_deletion_protection`: Verifies used in N courses badge calculation and 409 Conflict blocking on video and asset deletion while in use.
+   - `test_student_progress_stays_strictly_per_course`: Asserts progress on JEE lecture does not mark NEET lecture as watched.
+   - `test_subject_lookup_by_id_and_scoped_slug`: Asserts correct resolution when two exams have subjects with the same slug (`physics`).
+   - Ran complete suite: all 244 Django tests passed (`OK`), TypeScript typecheck passed (0 errors), ESLint passed (0 errors), Next.js build succeeded (62/62 static routes).
+
+---
+
 ## Step 7 — Consistency and Safety for Every Uploader & Orphan Cleanup Command
 
 ### Problem Solved

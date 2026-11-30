@@ -22,6 +22,9 @@ export interface AssetDetails {
   size_bytes: number;
   content_type: string;
   sha256: string;
+  used_in?: Array<{ course_id: string; course_title: string; section_title: string; item_title: string }>;
+  used_in_courses_count?: number;
+  used_in_courses_label?: string;
   created_at?: string;
 }
 
@@ -228,6 +231,11 @@ export function FileUploader({
                 <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-emerald-500/40 text-emerald-400 bg-emerald-950/30">
                   Attached
                 </Badge>
+                {(currentAsset.used_in_courses_label || (currentAsset.used_in && currentAsset.used_in.length > 0)) && (
+                  <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-purple-500/40 text-purple-400 bg-purple-950/30">
+                    {currentAsset.used_in_courses_label || `Used in ${currentAsset.used_in?.length} course${currentAsset.used_in?.length !== 1 ? 's' : ''}`}
+                  </Badge>
+                )}
               </div>
             </div>
           </div>

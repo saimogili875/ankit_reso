@@ -492,6 +492,7 @@ class AdminShareView(APIView):
                             release_at=s_item.release_at,
                             solution_release_at=s_item.solution_release_at,
                             source_item=s_item,
+                            share_mode='LINK',
                         )
                         course_created += 1
                     else:  # mode == 'copy'
@@ -519,6 +520,33 @@ class AdminShareView(APIView):
                                 uploaded_by=request.user,
                             )
 
+                        cloned_video = None
+                        if s_item.video:
+                            v_orig = s_item.video
+                            cloned_video = Video.objects.create(
+                                title=v_orig.title,
+                                description=v_orig.description,
+                                duration_seconds=v_orig.duration_seconds,
+                                video_source_type=v_orig.video_source_type,
+                                status=v_orig.status,
+                                processing_progress=v_orig.processing_progress,
+                                original_key=v_orig.original_key,
+                                r2_object_key=v_orig.r2_object_key,
+                                hls_manifest_key=v_orig.hls_manifest_key,
+                                poster_key=v_orig.poster_key,
+                                sprite_key=v_orig.sprite_key,
+                                vtt_key=v_orig.vtt_key,
+                                thumbnail_key=v_orig.thumbnail_key,
+                                source_width=v_orig.source_width,
+                                source_height=v_orig.source_height,
+                                source_fps=v_orig.source_fps,
+                                file_size=v_orig.file_size,
+                                renditions=v_orig.renditions,
+                                youtube_video_id=v_orig.youtube_video_id,
+                                is_free_preview=v_orig.is_free_preview,
+                                is_published=v_orig.is_published,
+                            )
+
                         cloned_exam = None
                         if s_item.exam:
                             cloned_exam = clone_test_for_course(s_item.exam, target)
@@ -539,12 +567,13 @@ class AdminShareView(APIView):
                             solution_pdf=s_item.solution_pdf,
                             pdf_asset=pdf_asset_copy or s_item.pdf_asset,
                             solution_pdf_asset=sol_asset_copy or s_item.solution_pdf_asset,
-                            video=s_item.video,
+                            video=cloned_video or s_item.video,
                             exam=cloned_exam or s_item.exam,
                             is_exam=s_item.is_exam,
                             release_at=s_item.release_at,
                             solution_release_at=s_item.solution_release_at,
                             source_item=s_item,
+                            share_mode='COPY',
                         )
                         course_created += 1
 

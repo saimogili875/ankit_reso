@@ -49,13 +49,15 @@ class LectureVideoView(APIView):
         if not video:
             try:
                 lecture = Lecture.objects.get(id=pk)
-                return Response({
-                    'id': None,
-                    'lecture_id': str(lecture.id),
-                    'title': lecture.title,
-                    'video_url': None,
-                    'message': 'No video uploaded yet for this lecture.',
-                }, status=status.HTTP_404_NOT_FOUND)
+                video = lecture.effective_video
+                if not video:
+                    return Response({
+                        'id': None,
+                        'lecture_id': str(lecture.id),
+                        'title': lecture.title,
+                        'video_url': None,
+                        'message': 'No video uploaded yet for this lecture.',
+                    }, status=status.HTTP_404_NOT_FOUND)
             except (Lecture.DoesNotExist, Exception):
                 return Response({'error': 'Video or Lecture not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -338,6 +340,18 @@ class VideoDetailDeleteView(APIView):
 
     def delete(self, request, pk):
         video = get_object_or_404(Video, id=pk)
+
+        # Safeguard: Block deletion while video is in use across course content or lectures
+        from apps.adminpanel.serializers import get_video_used_in
+        used_in = get_video_used_in(video)
+        if used_in:
+            return Response(
+                {
+                    'detail': f"Cannot delete video '{video.title}'. It is currently used in {len(used_in)} course item(s).",
+                    'used_in': used_in,
+                },
+                status=status.HTTP_409_CONFLICT
+            )
 
         # 1. Purge R2 HLS directory (videos/{id}/)
         hls_prefix = f"videos/{video.id}/"

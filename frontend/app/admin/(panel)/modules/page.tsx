@@ -21,10 +21,11 @@ import {
   X,
   Sparkles,
   FileQuestion,
+  Share2,
 } from 'lucide-react';
 
 import { AcademicPicker } from '@/components/admin/AcademicPicker';
-import { useAdminCourse, CourseHeader } from '@/components/admin';
+import { useAdminCourse, CourseHeader, ChapterShareModal } from '@/components/admin';
 
 interface SubjectOption {
   id: string;
@@ -161,6 +162,9 @@ function AdminModulesContent() {
   const [deleteTarget, setDeleteTarget] = useState<{ type: TabType; item: DeleteItem } | null>(null);
   const [cascadeInfo, setCascadeInfo] = useState<CascadeInfo | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Cross-exam chapter sharing state
+  const [sharingChapter, setSharingChapter] = useState<ChapterItem | null>(null);
 
   // Forms open state
   const [isChapterFormOpen, setIsChapterFormOpen] = useState(false);
@@ -1167,6 +1171,15 @@ function AdminModulesContent() {
                         <Button
                           variant="outline"
                           size="sm"
+                          onClick={() => setSharingChapter(ch)}
+                          className="border-slate-800 text-xs py-1 h-7 px-2.5 gap-1 hover:text-indigo-400 hover:border-indigo-800/40"
+                        >
+                          <Share2 className="w-3 h-3" />
+                          <span>Share to...</span>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
                           onClick={() => openEditChapter(ch)}
                           className="border-slate-800 text-xs py-1 h-7 px-2.5 gap-1 hover:text-indigo-400"
                         >
@@ -1408,6 +1421,16 @@ function AdminModulesContent() {
           </Card>
         </div>
       )}
+
+      {/* Cross-Exam Chapter Sharing Modal */}
+      <ChapterShareModal
+        isOpen={!!sharingChapter}
+        onClose={() => setSharingChapter(null)}
+        chapter={sharingChapter}
+        onSuccess={() => {
+          fetchAllData();
+        }}
+      />
     </div>
   );
 }

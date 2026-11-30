@@ -566,6 +566,15 @@ function CourseContentAdminContent() {
                     <Button
                       variant="outline"
                       size="sm"
+                      onClick={() => setIsShareModalOpen(true)}
+                      className="text-xs border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
+                    >
+                      <Share2 className="w-3.5 h-3.5 mr-1" />
+                      Share
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => handleOpenCreateItem(section.id)}
                       className="text-xs border-amber-500/30 text-amber-300 hover:bg-amber-950/30"
                     >
@@ -669,6 +678,15 @@ function CourseContentAdminContent() {
                           </div>
 
                           <div className="flex items-center gap-2 self-end sm:self-auto">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setIsShareModalOpen(true)}
+                              className="text-slate-400 hover:text-amber-300 text-xs px-2"
+                              title="Share to other courses"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </Button>
                             <Button
                               variant="ghost"
                               size="sm"

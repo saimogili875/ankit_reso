@@ -283,6 +283,7 @@ class AdminChapterSerializer(serializers.ModelSerializer):
     exam_id = serializers.UUIDField(source='subject.academic_class.exam.id', read_only=True)
     exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True, default='')
+    source_chapter_id = serializers.UUIDField(source='source_chapter.id', read_only=True, allow_null=True)
 
     lectures_count = serializers.SerializerMethodField()
     dpps_count = serializers.SerializerMethodField()
@@ -295,7 +296,8 @@ class AdminChapterSerializer(serializers.ModelSerializer):
             'academic_class_id', 'academic_class_name', 'class_id', 'class_name',
             'exam_id', 'exam_name',
             'category', 'category_name', 'name', 'slug', 'order',
-            'description', 'lectures_count', 'dpps_count', 'questions_count',
+            'description', 'source_chapter', 'source_chapter_id', 'share_mode',
+            'lectures_count', 'dpps_count', 'questions_count',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
@@ -369,6 +371,7 @@ class AdminLectureSerializer(serializers.ModelSerializer):
     class_name = serializers.CharField(source='chapter.subject.academic_class.name', read_only=True, default='')
     exam_id = serializers.UUIDField(source='chapter.subject.academic_class.exam.id', read_only=True, allow_null=True)
     exam_name = serializers.CharField(source='chapter.subject.academic_class.exam.name', read_only=True, default='')
+    source_lecture_id = serializers.UUIDField(source='source_lecture.id', read_only=True, allow_null=True)
     video = serializers.SerializerMethodField()
 
     class Meta:
@@ -377,7 +380,7 @@ class AdminLectureSerializer(serializers.ModelSerializer):
             'id', 'chapter', 'chapter_name', 'subject_id', 'subject_name',
             'subject_label', 'class_id', 'class_name', 'exam_id', 'exam_name', 'lecture_number',
             'title', 'slug', 'description', 'duration_seconds', 'is_published',
-            'order', 'video', 'created_at', 'updated_at'
+            'order', 'source_lecture', 'source_lecture_id', 'share_mode', 'video', 'created_at', 'updated_at'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
         validators = []
@@ -388,7 +391,7 @@ class AdminLectureSerializer(serializers.ModelSerializer):
         return obj.chapter.subject.name if (obj.chapter and obj.chapter.subject) else ''
 
     def get_video(self, obj):
-        v = obj.videos.first()
+        v = obj.effective_video
         if not v:
             return None
         return {
@@ -421,9 +424,154 @@ class AdminLectureSerializer(serializers.ModelSerializer):
         return data
 
 
+def get_asset_used_in(obj):
+    from apps.coursecontent.models import ContentItem
+    from apps.materials.models import StudyMaterial
+    from apps.academics.models import Course
+
+    res = []
+    seen = set()
+
+    items = ContentItem.objects.filter(
+        Q(pdf_asset=obj) | Q(solution_pdf_asset=obj) |
+        Q(source_item__pdf_asset=obj) | Q(source_item__solution_pdf_asset=obj)
+    ).select_related('section__course', 'section')
+    for it in items:
+        if it.section and it.section.course:
+            key = ('course_content', str(it.section.course.id), it.title)
+            if key not in seen:
+                seen.add(key)
+                res.append({
+                    'type': 'course_content',
+                    'course_id': str(it.section.course.id),
+                    'course_title': it.section.course.title,
+                    'section_title': it.section.title,
+                    'item_title': it.title,
+                })
+
+    mats = StudyMaterial.objects.filter(asset=obj).select_related('chapter__subject__academic_class__exam')
+    for m in mats:
+        chap = m.chapter
+        subject = m.subject or (chap.subject if chap else None)
+        academic_class = subject.academic_class if subject else None
+        exam = academic_class.exam if academic_class else None
+        exam_name = exam.name if exam else ''
+        class_name = academic_class.name if academic_class else ''
+        subject_name = subject.name if subject else ''
+        chapter_name = chap.name if chap else ''
+        hierarchy = ' • '.join([p for p in [exam_name, class_name, subject_name, chapter_name] if p])
+
+        courses = Course.objects.filter(
+            Q(classes=academic_class) | Q(subjects=subject)
+        ).distinct() if (academic_class or subject) else []
+
+        if courses:
+            for c in courses:
+                key = ('material', str(c.id), m.title)
+                if key not in seen:
+                    seen.add(key)
+                    res.append({
+                        'type': 'material',
+                        'course_id': str(c.id),
+                        'course_title': c.title,
+                        'section_title': hierarchy or 'Study Materials',
+                        'item_title': m.title,
+                    })
+        else:
+            key = ('material', hierarchy, m.title)
+            if key not in seen:
+                seen.add(key)
+                res.append({
+                    'type': 'material',
+                    'course_id': '',
+                    'course_title': f"{exam_name} {class_name}".strip() or hierarchy or 'Study Materials',
+                    'section_title': hierarchy or 'Study Materials',
+                    'item_title': m.title,
+                })
+    return res
+
+
+def get_video_used_in(obj):
+    from apps.coursecontent.models import ContentItem
+    from apps.academics.models import Lecture, Course
+
+    res = []
+    seen = set()
+
+    # 1. CourseContent items (direct and linked)
+    items = ContentItem.objects.filter(
+        Q(video=obj) | Q(source_item__video=obj)
+    ).select_related('section__course', 'section')
+    for it in items:
+        if it.section and it.section.course:
+            key = ('course_content', str(it.section.course.id), it.title)
+            if key not in seen:
+                seen.add(key)
+                res.append({
+                    'type': 'course_content',
+                    'course_id': str(it.section.course.id),
+                    'course_title': it.section.course.title,
+                    'section_title': it.section.title,
+                    'item_title': it.title,
+                })
+
+    # 2. Lectures (direct or assigned or linked)
+    direct_lecs = Lecture.objects.filter(
+        Q(video=obj) | Q(videos=obj)
+    ).select_related('chapter__subject__academic_class__exam')
+
+    linked_lecs = Lecture.objects.filter(
+        share_mode='LINK',
+        source_lecture__in=direct_lecs
+    ).select_related('chapter__subject__academic_class__exam')
+
+    all_lecs = list(direct_lecs) + list(linked_lecs)
+    for lec in all_lecs:
+        chap = lec.chapter
+        subject = chap.subject if chap else None
+        academic_class = subject.academic_class if subject else None
+        exam = academic_class.exam if academic_class else None
+        exam_name = exam.name if exam else ''
+        class_name = academic_class.name if academic_class else ''
+        subject_name = subject.name if subject else ''
+        chapter_name = chap.name if chap else ''
+        hierarchy = ' • '.join([p for p in [exam_name, class_name, subject_name, chapter_name] if p])
+
+        courses = Course.objects.filter(
+            Q(classes=academic_class) | Q(subjects=subject)
+        ).distinct() if (academic_class or subject) else []
+
+        if courses:
+            for c in courses:
+                key = ('lecture', str(c.id), lec.title)
+                if key not in seen:
+                    seen.add(key)
+                    res.append({
+                        'type': 'lecture',
+                        'course_id': str(c.id),
+                        'course_title': c.title,
+                        'section_title': hierarchy,
+                        'item_title': lec.title,
+                    })
+        else:
+            key = ('lecture', hierarchy, lec.title)
+            if key not in seen:
+                seen.add(key)
+                res.append({
+                    'type': 'lecture',
+                    'course_id': '',
+                    'course_title': f"{exam_name} {class_name}".strip() or hierarchy or 'Academic Hierarchy',
+                    'section_title': hierarchy,
+                    'item_title': lec.title,
+                })
+    return res
+
+
 class AdminAssetSerializer(serializers.ModelSerializer):
     uploaded_by_email = serializers.CharField(source='uploaded_by.email', read_only=True, default='')
     used_in = serializers.SerializerMethodField()
+    used_in_courses_count = serializers.SerializerMethodField()
+    used_in_courses_label = serializers.SerializerMethodField()
     public_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -431,7 +579,8 @@ class AdminAssetSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'kind', 'r2_key', 'original_filename', 'size_bytes',
             'content_type', 'sha256', 'uploaded_by', 'uploaded_by_email',
-            'used_in', 'public_url', 'created_at', 'updated_at'
+            'used_in', 'used_in_courses_count', 'used_in_courses_label',
+            'public_url', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
@@ -440,27 +589,18 @@ class AdminAssetSerializer(serializers.ModelSerializer):
         return storage_service.get_public_url(obj.r2_key)
 
     def get_used_in(self, obj):
-        res = []
-        items = ContentItem.objects.filter(
-            Q(pdf_asset=obj) | Q(solution_pdf_asset=obj)
-        ).select_related('section__course')
-        for it in items:
-            if it.section and it.section.course:
-                res.append({
-                    'course_id': str(it.section.course.id),
-                    'course_title': it.section.course.title,
-                    'section_title': it.section.title,
-                    'item_title': it.title,
-                })
-        mats = StudyMaterial.objects.filter(asset=obj)
-        for m in mats:
-            res.append({
-                'course_id': '',
-                'course_title': 'Study Materials',
-                'section_title': m.title,
-                'item_title': m.title,
-            })
-        return res
+        return get_asset_used_in(obj)
+
+    def get_used_in_courses_count(self, obj):
+        used = self.get_used_in(obj)
+        courses = {u['course_title'] for u in used if u.get('course_title')}
+        return len(courses)
+
+    def get_used_in_courses_label(self, obj):
+        count = self.get_used_in_courses_count(obj)
+        if count == 0:
+            return "Not in use"
+        return f"Used in {count} course{'s' if count != 1 else ''}"
 
 
 class AdminVideoSerializer(serializers.ModelSerializer):
@@ -468,6 +608,8 @@ class AdminVideoSerializer(serializers.ModelSerializer):
     chapter_name = serializers.CharField(source='lecture.chapter.name', read_only=True)
     topic_name = serializers.CharField(source='topic.name', read_only=True)
     used_in = serializers.SerializerMethodField()
+    used_in_courses_count = serializers.SerializerMethodField()
+    used_in_courses_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
@@ -478,21 +620,24 @@ class AdminVideoSerializer(serializers.ModelSerializer):
             'original_key', 'hls_manifest_key', 'poster_key', 'sprite_key', 'vtt_key',
             'source_width', 'source_height', 'source_fps', 'file_size', 'renditions',
             'youtube_video_id', 'r2_object_key', 'thumbnail_key',
-            'is_free_preview', 'is_published', 'processed_at', 'used_in', 'created_at', 'updated_at'
+            'is_free_preview', 'is_published', 'processed_at',
+            'used_in', 'used_in_courses_count', 'used_in_courses_label',
+            'created_at', 'updated_at'
         ]
 
     def get_used_in(self, obj):
-        res = []
-        items = ContentItem.objects.filter(video=obj).select_related('section__course')
-        for it in items:
-            if it.section and it.section.course:
-                res.append({
-                    'course_id': str(it.section.course.id),
-                    'course_title': it.section.course.title,
-                    'section_title': it.section.title,
-                    'item_title': it.title,
-                })
-        return res
+        return get_video_used_in(obj)
+
+    def get_used_in_courses_count(self, obj):
+        used = self.get_used_in(obj)
+        courses = {u['course_title'] for u in used if u.get('course_title')}
+        return len(courses)
+
+    def get_used_in_courses_label(self, obj):
+        count = self.get_used_in_courses_count(obj)
+        if count == 0:
+            return "Not in use"
+        return f"Used in {count} course{'s' if count != 1 else ''}"
 
     def validate(self, data):
         lecture = data.get('lecture', getattr(self.instance, 'lecture', None))

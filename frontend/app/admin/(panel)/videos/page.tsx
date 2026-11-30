@@ -69,6 +69,8 @@ interface VideoItem {
   is_free_preview: boolean;
   is_published?: boolean;
   used_in?: Array<{ course_id: string; course_title: string; section_title: string; item_title: string }>;
+  used_in_courses_count?: number;
+  used_in_courses_label?: string;
   processed_at?: string;
   created_at?: string;
 }
@@ -1014,9 +1016,9 @@ export default function AdminVideosPage() {
                         </span>
                       )}
 
-                      {vid.used_in && vid.used_in.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                          USED IN {vid.used_in.length} COURSE{vid.used_in.length !== 1 ? 'S' : ''}
+                      {(vid.used_in_courses_label || (vid.used_in && vid.used_in.length > 0)) && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20 uppercase">
+                          {vid.used_in_courses_label || `USED IN ${vid.used_in?.length} COURSE${vid.used_in?.length !== 1 ? 'S' : ''}`}
                         </span>
                       )}
                     </div>

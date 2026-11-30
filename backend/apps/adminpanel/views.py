@@ -1270,6 +1270,189 @@ class ChapterViewSet(viewsets.ModelViewSet):
                     raise ValidationError({"subject": f"Subject '{subject.name}' does not belong to the selected course."})
         serializer.save()
 
+    @action(detail=False, methods=['get'], url_path='academic-tree')
+    def academic_tree(self, request):
+        """
+        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
+        """
+        exams = Exam.objects.filter(is_active=True).prefetch_related(
+            'classes__subjects'
+        ).order_by('order', 'name')
+
+        tree = []
+        for exam in exams:
+            exam_data = {
+                'id': str(exam.id),
+                'name': exam.name,
+                'slug': exam.slug,
+                'classes': []
+            }
+            for cls in exam.classes.all().order_by('order', 'name'):
+                class_data = {
+                    'id': str(cls.id),
+                    'name': cls.name,
+                    'code': cls.code,
+                    'subjects': []
+                }
+                for subj in cls.subjects.all().order_by('order', 'name'):
+                    class_data['subjects'].append({
+                        'id': str(subj.id),
+                        'name': subj.name,
+                        'slug': subj.slug,
+                    })
+                exam_data['classes'].append(class_data)
+            tree.append(exam_data)
+
+        return Response(tree)
+
+    @action(detail=True, methods=['post'], url_path='share')
+    def share(self, request, pk=None):
+        """
+        Share this chapter to target subject(s).
+        Payload:
+        {
+            "target_subject_ids": ["uuid-or-id", ...],
+            "mode": "LINK" | "COPY"
+        }
+        """
+        source_chapter = self.get_object()
+        target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
+        if not target_subject_ids or not isinstance(target_subject_ids, list):
+            return Response({'error': 'target_subject_ids must be a non-empty list of Subject IDs.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        mode = (request.data.get('mode') or 'LINK').upper()
+        if mode not in ['LINK', 'COPY']:
+            return Response({'error': "mode must be either 'LINK' or 'COPY'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        created_chapters = []
+        skipped_count = 0
+
+        with transaction.atomic():
+            for subj_id in target_subject_ids:
+                target_subject = Subject.objects.filter(id=subj_id).first()
+                if not target_subject:
+                    continue
+                if target_subject.id == source_chapter.subject_id:
+                    skipped_count += 1
+                    continue
+
+                # Check if chapter already exists under target subject
+                existing = Chapter.objects.filter(
+                    subject=target_subject,
+                    source_chapter=source_chapter
+                ).first()
+                if existing:
+                    skipped_count += 1
+                    continue
+
+                # Ensure unique slug under target subject
+                candidate_slug = source_chapter.slug
+                if Chapter.objects.filter(subject=target_subject, slug=candidate_slug).exists():
+                    candidate_slug = f"{source_chapter.slug}-{target_subject.id}"[:200]
+
+                new_chap = Chapter.objects.create(
+                    subject=target_subject,
+                    name=source_chapter.name,
+                    slug=candidate_slug,
+                    order=target_subject.chapters.count(),
+                    description=source_chapter.description,
+                    source_chapter=source_chapter,
+                    share_mode=mode,
+                )
+
+                # Propagate Lectures
+                for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
+                    lec_slug = f"{src_lec.slug}-{str(new_chap.id)[:8]}"[:200]
+                    if mode == 'LINK':
+                        # LINK mode: target points to same lecture and its effective_video
+                        new_lec = Lecture.objects.create(
+                            chapter=new_chap,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            video=src_lec.effective_video,
+                            share_mode='LINK',
+                        )
+                    else:
+                        # COPY mode: independent clone of lecture and video record reusing same video sources
+                        v_src = src_lec.effective_video
+                        cloned_video = None
+                        if v_src:
+                            cloned_video = Video.objects.create(
+                                title=v_src.title,
+                                description=v_src.description,
+                                duration_seconds=v_src.duration_seconds,
+                                video_source_type=v_src.video_source_type,
+                                status=v_src.status,
+                                processing_progress=v_src.processing_progress,
+                                original_key=v_src.original_key,
+                                r2_object_key=v_src.r2_object_key,
+                                hls_manifest_key=v_src.hls_manifest_key,
+                                poster_key=v_src.poster_key,
+                                sprite_key=v_src.sprite_key,
+                                vtt_key=v_src.vtt_key,
+                                thumbnail_key=v_src.thumbnail_key,
+                                source_width=v_src.source_width,
+                                source_height=v_src.source_height,
+                                source_fps=v_src.source_fps,
+                                file_size=v_src.file_size,
+                                renditions=v_src.renditions,
+                                youtube_video_id=v_src.youtube_video_id,
+                                is_free_preview=v_src.is_free_preview,
+                                is_published=v_src.is_published,
+                            )
+                        new_lec = Lecture.objects.create(
+                            chapter=new_chap,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            video=cloned_video,
+                            share_mode='COPY',
+                        )
+                        if cloned_video:
+                            cloned_video.lecture = new_lec
+                            cloned_video.save(update_fields=['lecture'])
+
+                # Propagate StudyMaterials (both modes reuse same Asset PDF or r2 key, no re-upload)
+                from apps.materials.models import StudyMaterial
+                for mat in source_chapter.materials.all():
+                    StudyMaterial.objects.create(
+                        subject=target_subject,
+                        chapter=new_chap,
+                        title=mat.title,
+                        description=mat.description,
+                        material_type=mat.material_type,
+                        asset=mat.asset,
+                        r2_object_key=mat.r2_object_key,
+                        file_size_bytes=mat.file_size_bytes,
+                        is_published=mat.is_published,
+                    )
+
+                created_chapters.append({
+                    'id': str(new_chap.id),
+                    'name': new_chap.name,
+                    'subject_id': str(target_subject.id),
+                    'subject_name': target_subject.name,
+                })
+
+        return Response({
+            'status': 'success',
+            'mode': mode,
+            'created_count': len(created_chapters),
+            'skipped_count': skipped_count,
+            'created_chapters': created_chapters,
+        }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
+
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
         chapter = self.get_object()
@@ -1281,6 +1464,396 @@ class ChapterViewSet(viewsets.ModelViewSet):
             'questions_count': chapter.questions.count(),
             'materials_count': StudyMaterial.objects.filter(chapter=chapter).count(),
         }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='share')
+    def share(self, request, pk=None):
+        """
+        Share this Chapter to one or more target Subjects (identified by ID).
+        mode: 'LINK' or 'COPY'.
+        - LINK: Target chapter and lectures point to source (fix once, updated everywhere).
+        - COPY: Independent clone of chapter, lectures and video records reusing same sources.
+        Both modes reuse the same Video sources (YouTube / R2) and Asset (PDFs).
+        """
+        source_chapter = self.get_object()
+        target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
+        mode = (request.data.get('mode') or 'LINK').upper()
+
+        if not target_subject_ids or not isinstance(target_subject_ids, list):
+            return Response(
+                {'error': 'target_subject_ids must be a non-empty list of Subject IDs.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if mode not in ['LINK', 'COPY']:
+            return Response(
+                {'error': "mode must be either 'LINK' or 'COPY'."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        target_subjects = Subject.objects.filter(id__in=target_subject_ids).exclude(id=source_chapter.subject_id)
+        if not target_subjects.exists():
+            return Response(
+                {'error': 'No valid target subjects found (target cannot be the source subject).'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        created_chapters = []
+        skipped_subjects = []
+
+        with transaction.atomic():
+            for target_subj in target_subjects:
+                existing = Chapter.objects.filter(subject=target_subj, source_chapter=source_chapter).first()
+                if existing:
+                    skipped_subjects.append({
+                        'subject_id': target_subj.id,
+                        'subject_name': target_subj.name,
+                        'reason': 'Already shared to this subject'
+                    })
+                    continue
+
+                base_slug = source_chapter.slug
+                slug = base_slug
+                counter = 1
+                while Chapter.objects.filter(subject=target_subj, slug=slug).exists():
+                    slug = f"{base_slug}-{counter}"
+                    counter += 1
+
+                new_order = target_subj.chapters.count()
+                target_chapter = Chapter.objects.create(
+                    subject=target_subj,
+                    name=source_chapter.name,
+                    slug=slug,
+                    order=new_order,
+                    description=source_chapter.description,
+                    source_chapter=source_chapter,
+                    share_mode=mode,
+                )
+
+                # Share lectures
+                for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
+                    lec_slug = f"{src_lec.slug}-{str(target_chapter.id)[:8]}"[:200]
+                    if mode == 'LINK':
+                        Lecture.objects.create(
+                            chapter=target_chapter,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            share_mode='LINK',
+                            video=src_lec.effective_video,
+                        )
+                    else:  # COPY mode
+                        new_lec = Lecture.objects.create(
+                            chapter=target_chapter,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            share_mode='COPY',
+                        )
+                        eff_vid = src_lec.effective_video
+                        if eff_vid:
+                            cloned_vid = Video.objects.create(
+                                lecture=new_lec,
+                                title=eff_vid.title,
+                                description=eff_vid.description,
+                                duration_seconds=eff_vid.duration_seconds,
+                                video_source_type=eff_vid.video_source_type,
+                                status=eff_vid.status,
+                                processing_progress=eff_vid.processing_progress,
+                                original_key=eff_vid.original_key,
+                                r2_object_key=eff_vid.r2_object_key,
+                                hls_manifest_key=eff_vid.hls_manifest_key,
+                                poster_key=eff_vid.poster_key,
+                                sprite_key=eff_vid.sprite_key,
+                                vtt_key=eff_vid.vtt_key,
+                                thumbnail_key=eff_vid.thumbnail_key,
+                                source_width=eff_vid.source_width,
+                                source_height=eff_vid.source_height,
+                                source_fps=eff_vid.source_fps,
+                                file_size=eff_vid.file_size,
+                                renditions=eff_vid.renditions,
+                                youtube_video_id=eff_vid.youtube_video_id,
+                                is_free_preview=eff_vid.is_free_preview,
+                                is_published=eff_vid.is_published,
+                            )
+                            new_lec.video = cloned_vid
+                            new_lec.save(update_fields=['video'])
+
+                # Share Study Materials (reusing asset / r2_key directly, no re-upload)
+                for mat in StudyMaterial.objects.filter(chapter=source_chapter):
+                    StudyMaterial.objects.create(
+                        subject=target_subj,
+                        chapter=target_chapter,
+                        title=mat.title,
+                        description=mat.description,
+                        material_type=mat.material_type,
+                        asset=mat.asset,
+                        r2_object_key=mat.r2_object_key,
+                        file_size_bytes=mat.file_size_bytes,
+                        is_published=mat.is_published,
+                    )
+
+                created_chapters.append({
+                    'chapter_id': target_chapter.id,
+                    'chapter_name': target_chapter.name,
+                    'subject_id': target_subj.id,
+                    'subject_name': target_subj.name,
+                    'lectures_count': target_chapter.lectures.count(),
+                    'mode': mode,
+                })
+
+        return Response({
+            'success': True,
+            'mode': mode,
+            'created_count': len(created_chapters),
+            'skipped_count': len(skipped_subjects),
+            'created': created_chapters,
+            'skipped': skipped_subjects,
+        }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='academic-tree')
+    def academic_tree(self, request):
+        """
+        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
+        """
+        exams = Exam.objects.filter(is_active=True).prefetch_related(
+            'classes__subjects'
+        ).order_by('order', 'name')
+        
+        tree = []
+        for exam in exams:
+            exam_data = {
+                'id': str(exam.id),
+                'name': exam.name,
+                'slug': exam.slug,
+                'classes': []
+            }
+            for cls in exam.classes.all().order_by('order', 'name'):
+                class_data = {
+                    'id': str(cls.id),
+                    'name': cls.name,
+                    'code': cls.code,
+                    'subjects': []
+                }
+                for subj in cls.subjects.all().order_by('order', 'name'):
+                    class_data['subjects'].append({
+                        'id': str(subj.id),
+                        'name': subj.name,
+                        'slug': subj.slug,
+                    })
+                exam_data['classes'].append(class_data)
+            tree.append(exam_data)
+
+        return Response(tree)
+
+    @action(detail=True, methods=['post'], url_path='share')
+    def share(self, request, pk=None):
+        """
+        Share this Chapter to target Subject(s) across exams/classes.
+        Maintains strict single-parent hierarchy (Exam -> Class -> Subject -> Chapter).
+        mode:
+        - LINK: Target chapter and lectures point to source (fix once, updated everywhere).
+        - COPY: Independent clone of chapter, lectures, and video records.
+        Both modes reuse the same Video sources (YouTube URL / R2 key) and Asset (PDFs); nothing is re-uploaded.
+        """
+        source_chapter = self.get_object()
+        target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
+        mode = str(request.data.get('mode', 'LINK')).upper()
+
+        if not target_subject_ids or not isinstance(target_subject_ids, list):
+            return Response(
+                {'error': 'target_subject_ids must be a non-empty list of Subject IDs.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if mode not in ['LINK', 'COPY']:
+            return Response(
+                {'error': "mode must be either 'LINK' or 'COPY'."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        target_subjects = Subject.objects.filter(id__in=target_subject_ids).exclude(id=source_chapter.subject_id)
+        if not target_subjects.exists():
+            return Response(
+                {'error': 'No valid target subjects found (target cannot be the source subject).'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        created_chapters = []
+        skipped_subjects = []
+
+        with transaction.atomic():
+            for target_subj in target_subjects:
+                # Check if already shared
+                existing = Chapter.objects.filter(
+                    subject=target_subj,
+                    source_chapter=source_chapter
+                ).first()
+                if existing:
+                    skipped_subjects.append({
+                        'subject_id': str(target_subj.id),
+                        'subject_name': target_subj.name,
+                        'reason': 'Already shared to this subject'
+                    })
+                    continue
+
+                # Ensure slug uniqueness within target_subj
+                base_slug = source_chapter.slug
+                slug = base_slug
+                counter = 1
+                while Chapter.objects.filter(subject=target_subj, slug=slug).exists():
+                    slug = f"{base_slug}-{counter}"
+                    counter += 1
+
+                new_order = target_subj.chapters.count()
+                target_chapter = Chapter.objects.create(
+                    subject=target_subj,
+                    name=source_chapter.name,
+                    slug=slug,
+                    order=new_order,
+                    description=source_chapter.description,
+                    source_chapter=source_chapter,
+                    share_mode=mode,
+                )
+
+                # Propagate Lectures
+                for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
+                    lec_slug = f"{src_lec.slug}-{str(target_chapter.id)[:8]}"[:200]
+                    if mode == 'LINK':
+                        # LINK mode: target lecture points to source_lecture and effective_video
+                        Lecture.objects.create(
+                            chapter=target_chapter,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            video=src_lec.effective_video,
+                            share_mode='LINK',
+                        )
+                    else:
+                        # COPY mode: independent clone of lecture and video record reusing same sources
+                        v_src = src_lec.effective_video
+                        cloned_video = None
+                        if v_src:
+                            cloned_video = Video.objects.create(
+                                title=v_src.title,
+                                description=v_src.description,
+                                duration_seconds=v_src.duration_seconds,
+                                video_source_type=v_src.video_source_type,
+                                status=v_src.status,
+                                processing_progress=v_src.processing_progress,
+                                original_key=v_src.original_key,
+                                r2_object_key=v_src.r2_object_key,
+                                hls_manifest_key=v_src.hls_manifest_key,
+                                poster_key=v_src.poster_key,
+                                sprite_key=v_src.sprite_key,
+                                vtt_key=v_src.vtt_key,
+                                thumbnail_key=v_src.thumbnail_key,
+                                source_width=v_src.source_width,
+                                source_height=v_src.source_height,
+                                source_fps=v_src.source_fps,
+                                file_size=v_src.file_size,
+                                renditions=v_src.renditions,
+                                youtube_video_id=v_src.youtube_video_id,
+                                is_free_preview=v_src.is_free_preview,
+                                is_published=v_src.is_published,
+                            )
+                        new_lec = Lecture.objects.create(
+                            chapter=target_chapter,
+                            lecture_number=src_lec.lecture_number,
+                            title=src_lec.title,
+                            slug=lec_slug,
+                            description=src_lec.description,
+                            duration_seconds=src_lec.duration_seconds,
+                            is_published=src_lec.is_published,
+                            order=src_lec.order,
+                            source_lecture=src_lec,
+                            video=cloned_video,
+                            share_mode='COPY',
+                        )
+                        if cloned_video:
+                            cloned_video.lecture = new_lec
+                            cloned_video.save(update_fields=['lecture'])
+
+                # Propagate StudyMaterials (both modes reuse same Asset PDF or r2 key, no re-upload)
+                for mat in source_chapter.materials.all():
+                    StudyMaterial.objects.create(
+                        subject=target_subj,
+                        chapter=target_chapter,
+                        title=mat.title,
+                        description=mat.description,
+                        material_type=mat.material_type,
+                        asset=mat.asset,
+                        r2_object_key=mat.r2_object_key,
+                        file_size_bytes=mat.file_size_bytes,
+                        is_published=mat.is_published,
+                    )
+
+                created_chapters.append({
+                    'id': str(target_chapter.id),
+                    'name': target_chapter.name,
+                    'subject_id': str(target_subj.id),
+                    'subject_name': target_subj.name,
+                    'class_name': target_subj.academic_class.name if target_subj.academic_class else '',
+                    'exam_name': target_subj.academic_class.exam.name if (target_subj.academic_class and target_subj.academic_class.exam) else '',
+                    'lectures_count': target_chapter.lectures.count(),
+                    'mode': mode,
+                })
+
+        return Response({
+            'success': True,
+            'mode': mode,
+            'created_count': len(created_chapters),
+            'skipped_count': len(skipped_subjects),
+            'created_chapters': created_chapters,
+            'skipped_subjects': skipped_subjects,
+        }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='academic-tree')
+    def academic_tree(self, request):
+        """
+        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
+        """
+        exams = Exam.objects.filter(is_active=True).prefetch_related(
+            'classes__subjects'
+        ).order_by('order', 'name')
+
+        tree = []
+        for exam in exams:
+            exam_data = {
+                'id': str(exam.id),
+                'name': exam.name,
+                'slug': exam.slug,
+                'classes': []
+            }
+            for cls in exam.classes.all().order_by('order', 'name'):
+                class_data = {
+                    'id': str(cls.id),
+                    'name': cls.name,
+                    'code': cls.code,
+                    'subjects': []
+                }
+                for subj in cls.subjects.all().order_by('order', 'name'):
+                    class_data['subjects'].append({
+                        'id': str(subj.id),
+                        'name': subj.name,
+                        'slug': subj.slug,
+                    })
+                exam_data['classes'].append(class_data)
+            tree.append(exam_data)
+
+        return Response(tree, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         chapter = self.get_object()

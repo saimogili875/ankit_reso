@@ -46,12 +46,14 @@ def resolve_pdf_key(item, solution: bool = False) -> str:
     if not item:
         return ''
     if solution:
-        if getattr(item, 'solution_pdf_asset', None):
-            return item.solution_pdf_asset.r2_key
+        asset = getattr(item, 'effective_solution_pdf_asset', None) or getattr(item, 'solution_pdf_asset', None)
+        if asset:
+            return asset.r2_key
         return getattr(item, 'solution_pdf', '') or ''
     else:
-        if getattr(item, 'pdf_asset', None):
-            return item.pdf_asset.r2_key
+        asset = getattr(item, 'effective_pdf_asset', None) or getattr(item, 'pdf_asset', None)
+        if asset:
+            return asset.r2_key
         return getattr(item, 'pdf', '') or ''
 
 
@@ -80,6 +82,20 @@ class CourseSection(TimeStampedModel):
     title = models.CharField(max_length=255)
     order = models.IntegerField(default=0)
     is_published = models.BooleanField(default=True, db_index=True)
+    source_section = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='shared_copies',
+        help_text="Provenance tracking for sections shared/copied across courses"
+    )
+    share_mode = models.CharField(
+        max_length=10,
+        choices=[('LINK', 'Link'), ('COPY', 'Copy')],
+        default='LINK',
+        blank=True
+    )
 
     class Meta:
         ordering = ['order', 'created_at']
@@ -160,6 +176,36 @@ class ContentItem(TimeStampedModel):
         related_name='shared_copies',
         help_text="Provenance tracking for items shared/copied from another course"
     )
+    share_mode = models.CharField(
+        max_length=10,
+        choices=[('LINK', 'Link'), ('COPY', 'Copy')],
+        default='LINK',
+        blank=True
+    )
+
+    @property
+    def effective_video(self):
+        if self.video_id:
+            return self.video
+        if self.source_item_id and self.share_mode == 'LINK':
+            return self.source_item.effective_video
+        return None
+
+    @property
+    def effective_pdf_asset(self):
+        if self.pdf_asset_id:
+            return self.pdf_asset
+        if self.source_item_id and self.share_mode == 'LINK':
+            return self.source_item.effective_pdf_asset
+        return None
+
+    @property
+    def effective_solution_pdf_asset(self):
+        if self.solution_pdf_asset_id:
+            return self.solution_pdf_asset
+        if self.source_item_id and self.share_mode == 'LINK':
+            return self.source_item.effective_solution_pdf_asset
+        return None
 
     # Associated media / test entities
     video = models.ForeignKey(

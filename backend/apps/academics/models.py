@@ -147,6 +147,20 @@ class Chapter(TimeStampedModel):
     slug = models.SlugField(max_length=200)
     order = models.IntegerField(default=0)
     description = models.TextField(blank=True)
+    source_chapter = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='shared_copies',
+        help_text="Provenance tracking for chapters shared/copied across subjects"
+    )
+    share_mode = models.CharField(
+        max_length=10,
+        choices=[('LINK', 'Link'), ('COPY', 'Copy')],
+        default='LINK',
+        blank=True
+    )
 
     class Meta:
         ordering = ['order', 'name']
@@ -188,8 +202,47 @@ class Lecture(TimeStampedModel):
     is_published = models.BooleanField(default=True)
     order = models.IntegerField(default=0)
 
+    # Cross-exam content sharing & direct video binding
+    source_lecture = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='shared_copies',
+        help_text="Original lecture if linked/copied from another chapter"
+    )
+    video = models.ForeignKey(
+        'content.Video',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='assigned_lectures',
+        help_text="Direct video attachment or shared reference"
+    )
+    share_mode = models.CharField(
+        max_length=10,
+        choices=[('LINK', 'Link'), ('COPY', 'Copy')],
+        default='LINK',
+        blank=True
+    )
+
     class Meta:
         ordering = ['order', 'lecture_number']
+
+    @property
+    def effective_video(self):
+        """
+        Resolves video directly attached or from linked source lecture.
+        Fix once in source, updated everywhere.
+        """
+        if self.video_id:
+            return self.video
+        direct = self.videos.first()
+        if direct:
+            return direct
+        if self.source_lecture_id and self.share_mode == 'LINK':
+            return self.source_lecture.effective_video
+        return None
 
     def __str__(self):
         return f"Lec {self.lecture_number}: {self.title}"
