@@ -89,6 +89,7 @@ class BookProductListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = BookProductPublicSerializer
     queryset = BookProduct.objects.filter(is_published=True).order_by('display_order', 'created_at')
+    pagination_class = None
 
 
 class BookProductDetailView(generics.RetrieveAPIView):
@@ -470,7 +471,7 @@ class BookProductAdminViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
     serializer_class = BookProductAdminSerializer
     queryset = BookProduct.objects.all().order_by('display_order', 'created_at')
-    pagination_class = AdminPagination
+    pagination_class = None
 
     def destroy(self, request, *args, **kwargs):
         product = self.get_object()

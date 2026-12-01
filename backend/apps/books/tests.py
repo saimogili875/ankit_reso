@@ -69,7 +69,9 @@ class BookGuestCheckoutTests(TestCase):
         """Public catalog must NEVER leak private pdf_key."""
         res = self.client.get('/api/books/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        results = res.json().get('results', res.json())
+        payload = res.json()
+        self.assertIsInstance(payload, list)
+        results = payload
         self.assertGreaterEqual(len(results), 1)
         first_book = results[0]
         self.assertEqual(first_book['slug'], self.book.slug)
