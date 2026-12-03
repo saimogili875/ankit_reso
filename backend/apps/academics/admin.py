@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Exam, AcademicClass, Subject, Course, Category, Chapter, Topic, Lecture, Enrollment
+from .models import Exam, AcademicClass, Subject, Course, CourseChapter, Category, Chapter, Topic, Lecture, Enrollment
 
 @admin.register(Exam)
 class ExamAdmin(admin.ModelAdmin):
@@ -8,14 +8,13 @@ class ExamAdmin(admin.ModelAdmin):
 
 @admin.register(AcademicClass)
 class AcademicClassAdmin(admin.ModelAdmin):
-    list_display = ['name', 'exam', 'code', 'slug', 'order']
-    list_filter = ['exam']
+    list_display = ['name', 'code', 'slug', 'order']
     ordering = ['order', 'name']
 
 @admin.register(Subject)
 class SubjectAdmin(admin.ModelAdmin):
     list_display = ['name', 'academic_class', 'slug', 'color_hex', 'order', 'is_visible']
-    list_filter = ['academic_class__exam', 'academic_class', 'is_visible']
+    list_filter = ['academic_class', 'is_visible']
 
 @admin.register(Course)
 class CourseAdmin(admin.ModelAdmin):
@@ -31,8 +30,13 @@ class CategoryAdmin(admin.ModelAdmin):
 @admin.register(Chapter)
 class ChapterAdmin(admin.ModelAdmin):
     list_display = ['name', 'subject', 'category', 'order']
-    list_filter = ['subject__academic_class__exam', 'subject__academic_class', 'subject']
+    list_filter = ['subject__academic_class', 'subject']
     search_fields = ['name']
+
+@admin.register(CourseChapter)
+class CourseChapterAdmin(admin.ModelAdmin):
+    list_display = ['course', 'chapter', 'order', 'is_published']
+    list_filter = ['is_published', 'course']
 
 @admin.register(Topic)
 class TopicAdmin(admin.ModelAdmin):
@@ -40,8 +44,8 @@ class TopicAdmin(admin.ModelAdmin):
 
 @admin.register(Lecture)
 class LectureAdmin(admin.ModelAdmin):
-    list_display = ['title', 'chapter', 'lecture_number', 'duration_seconds', 'is_published']
-    list_filter = ['is_published', 'chapter__category__subject']
+    list_display = ['title', 'course', 'chapter', 'lecture_number', 'duration_seconds', 'is_published']
+    list_filter = ['is_published', 'course', 'chapter__subject']
     search_fields = ['title']
 
 @admin.register(Enrollment)

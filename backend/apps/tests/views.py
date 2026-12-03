@@ -32,6 +32,29 @@ from .analysis import compute_test_attempt_analysis
 from apps.questions.models import Question, QuestionOption
 
 
+def _filter_tests_for_user_audience(queryset, user):
+    """Filter Tests to only those the given user is allowed to see and write."""
+    if not user or not user.is_authenticated:
+        return queryset.none()
+    if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
+        return queryset
+    enrolled_course_ids = list(
+        Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
+    )
+    return queryset.filter(
+        Q(audience=Test.Audience.ALL_LOGGED_IN)
+        | (Q(audience=Test.Audience.SELECTED_STUDENTS) & Q(audience_students=user))
+        | (
+            Q(audience=Test.Audience.SELECTED_COURSES)
+            & (
+                Q(audience_courses__in=enrolled_course_ids)
+                | (Q(audience_courses__isnull=True) & Q(course_id__in=enrolled_course_ids))
+                | (Q(audience_courses__isnull=True) & Q(test_series__course_id__in=enrolled_course_ids))
+            )
+        )
+    ).distinct()
+
+
 class TestListView(generics.ListAPIView):
     """
     List published tests with tabs: all | upcoming | available | attempted
@@ -42,6 +65,7 @@ class TestListView(generics.ListAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = Test.objects.filter(is_published=True).select_related('exam', 'course').prefetch_related('test_questions')
+        queryset = _filter_tests_for_user_audience(queryset, user)
         now = timezone.now()
 
         test_type = self.request.query_params.get('type')
@@ -85,6 +109,13 @@ class TestStartView(APIView):
             return Response({'error': 'Test not found or not published.'}, status=status.HTTP_404_NOT_FOUND)
 
         user = request.user
+        is_admin = bool(user.is_staff or getattr(user, 'role', '') == 'ADMIN')
+        if not test.is_user_in_audience(user):
+            return Response({'error': 'You are not part of the permitted audience for this exam.'}, status=status.HTTP_403_FORBIDDEN)
+
+        now = timezone.now()
+        if not is_admin and test.start_time and now < test.start_time:
+            return Response({'error': 'This exam has not started yet.'}, status=status.HTTP_403_FORBIDDEN)
 
         # Check existing in-progress attempt
         attempt = TestAttempt.objects.filter(
@@ -107,6 +138,9 @@ class TestStartView(APIView):
                     'already_submitted': True,
                     'attempt_id': str(completed.id)
                 }, status=status.HTTP_200_OK)
+
+            if not is_admin and test.end_time and now > test.end_time:
+                return Response({'error': 'This exam window has closed.'}, status=status.HTTP_403_FORBIDDEN)
 
             # Create new attempt
             attempt = TestAttempt.objects.create(
@@ -1029,10 +1063,11 @@ class ExamsListView(APIView):
         course_id = request.query_params.get('course')
         now = timezone.now()
 
-        # 1. Fetch published tests
+        # 1. Fetch published tests visible to this student's audience
         tests_qs = Test.objects.filter(is_published=True).select_related('exam', 'course', 'test_series')
+        tests_qs = _filter_tests_for_user_audience(tests_qs, request.user)
         if course_id:
-            tests_qs = tests_qs.filter(course_id=course_id)
+            tests_qs = tests_qs.filter(Q(course_id=course_id) | Q(audience_courses=course_id)).distinct()
 
         tests_list = list(tests_qs)
         test_ids = [t.id for t in tests_list]

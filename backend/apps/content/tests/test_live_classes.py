@@ -44,7 +44,7 @@ class LiveClassScheduleTests(TestCase):
 
         # Create academic hierarchy
         self.exam = Exam.objects.create(name='JEE Main Live', slug='jee-main-live')
-        self.academic_class = AcademicClass.objects.create(exam=self.exam, name='Class 12', slug='class-12')
+        self.academic_class = AcademicClass.objects.create(name='Class 12', slug='class-12')
         self.subject = Subject.objects.create(academic_class=self.academic_class, name='Physics', slug='physics')
 
         # Courses

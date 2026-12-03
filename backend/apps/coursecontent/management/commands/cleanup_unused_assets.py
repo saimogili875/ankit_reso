@@ -73,10 +73,6 @@ class Command(BaseCommand):
         # 2. Collect all active string keys and URLs across models
         referenced_keys_and_urls = set()
 
-        for val in ContentItem.objects.exclude(pdf='').values_list('pdf', flat=True):
-            if val: referenced_keys_and_urls.add(val.strip())
-        for val in ContentItem.objects.exclude(solution_pdf='').values_list('solution_pdf', flat=True):
-            if val: referenced_keys_and_urls.add(val.strip())
         for val in StudyMaterial.objects.exclude(r2_object_key='').values_list('r2_object_key', flat=True):
             if val: referenced_keys_and_urls.add(val.strip())
         for val in Course.objects.exclude(image='').values_list('image', flat=True):

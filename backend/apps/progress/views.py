@@ -60,7 +60,7 @@ class ProgressOverviewView(APIView):
                 current_check = current_check - timedelta(days=1)
 
         # 4. Subject Accuracy Breakdown (keyed by Subject ID, scoped to isolated class)
-        subjects = Subject.objects.filter(is_visible=True).select_related('academic_class', 'academic_class__exam').order_by('order', 'name')
+        subjects = Subject.objects.filter(is_visible=True).select_related('academic_class').order_by('order', 'name')
         subject_breakdown = []
 
         for subj in subjects:
@@ -83,7 +83,6 @@ class ProgressOverviewView(APIView):
                 'slug': subj.slug,
                 'subject_label': label,
                 'class_name': cls_name,
-                'exam_name': subj.academic_class.exam.name if (subj.academic_class and subj.academic_class.exam) else '',
                 'accuracy': s_acc,
                 'questions_attempted': s_total,
                 'questions_correct': s_correct,
@@ -136,24 +135,22 @@ class RecentActivityView(APIView):
 
         # Recent video progress
         vps = VideoProgress.objects.filter(user=user).select_related(
-            'video', 'lecture', 'video__lecture',
-            'lecture__chapter__subject__academic_class__exam',
-            'lecture__chapter__category__subject__academic_class__exam'
+            'video', 'lecture', 'lecture__course__exam',
+            'lecture__chapter__subject__academic_class',
+            'lecture__chapter__category__subject__academic_class'
         ).order_by('-updated_at')[:6]
         for vp in vps:
-            lecture = vp.lecture or (vp.video.lecture if vp.video else None)
+            lecture = vp.lecture or (Lecture.objects.select_related(
+                'course__exam', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+            ).filter(video=vp.video).first() if vp.video else None)
             video = vp.video
             chap = lecture.chapter if lecture else None
             subject = (chap.subject if chap else None) or (chap.category.subject if (chap and chap.category) else None)
             subject_name = subject.name if subject else 'Prep'
             chapter_name = chap.name if chap else 'Lecture Series'
 
-            exam_name = ''
-            class_name = ''
-            if subject and getattr(subject, 'academic_class', None):
-                class_name = subject.academic_class.name
-                if getattr(subject.academic_class, 'exam', None):
-                    exam_name = subject.academic_class.exam.name
+            exam_name = lecture.course.exam.name if (lecture and lecture.course and lecture.course.exam) else ''
+            class_name = subject.academic_class.name if (subject and getattr(subject, 'academic_class', None)) else ''
 
             duration = (video.duration_seconds if video else (lecture.duration_seconds if lecture else 1800)) or 1800
             max_seen = max(vp.watched_seconds, vp.last_position_seconds)
@@ -183,8 +180,8 @@ class RecentActivityView(APIView):
 
         # Recent DPP attempts
         attempts = DPPAttempt.objects.filter(user=user).select_related(
-            'dpp', 'dpp__chapter__subject__academic_class__exam',
-            'dpp__chapter__category__subject__academic_class__exam'
+            'dpp', 'dpp__course__exam', 'dpp__chapter__subject__academic_class',
+            'dpp__chapter__category__subject__academic_class'
         ).order_by('-completed_at')[:4]
         for att in attempts:
             chap = att.dpp.chapter if att.dpp else None
@@ -192,12 +189,8 @@ class RecentActivityView(APIView):
             subject = (chap.subject if chap else None) or (chap.category.subject if (chap and chap.category) else None)
             subject_name = subject.name if subject else 'Prep'
 
-            exam_name = ''
-            class_name = ''
-            if subject and getattr(subject, 'academic_class', None):
-                class_name = subject.academic_class.name
-                if getattr(subject.academic_class, 'exam', None):
-                    exam_name = subject.academic_class.exam.name
+            exam_name = att.dpp.course.exam.name if (att.dpp and att.dpp.course and att.dpp.course.exam) else ''
+            class_name = subject.academic_class.name if (subject and getattr(subject, 'academic_class', None)) else ''
 
             dpp_title = att.dpp.title
             meta_parts = [p for p in [exam_name, class_name, subject_name, chapter_name] if p]
@@ -246,8 +239,8 @@ class VideoProgressUpdateView(APIView):
                 video = lecture.effective_video
         if not video and video_id:
             video = Video.objects.filter(id=video_id).first()
-            if video and video.lecture and not lecture:
-                lecture = video.lecture
+            if video and not lecture:
+                lecture = Lecture.objects.filter(video=video).first()
 
         if not video and not lecture:
             return Response({'error': 'Video or Lecture not found'}, status=status.HTTP_404_NOT_FOUND)

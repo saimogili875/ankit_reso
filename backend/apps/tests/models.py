@@ -44,6 +44,11 @@ class Test(TimeStampedModel):
         CHAPTER = 'CHAPTER', 'Chapter Wise Test'
         SECTIONAL = 'SECTIONAL', 'Sectional Test'
 
+    class Audience(models.TextChoices):
+        ALL_LOGGED_IN = 'ALL_LOGGED_IN', 'All Logged-In Students'
+        SELECTED_COURSES = 'SELECTED_COURSES', 'Selected Courses'
+        SELECTED_STUDENTS = 'SELECTED_STUDENTS', 'Selected Students'
+
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     exam = models.ForeignKey(Exam, on_delete=models.SET_NULL, related_name='tests', null=True, blank=True)
@@ -55,6 +60,24 @@ class Test(TimeStampedModel):
         null=True,
         blank=True,
         help_text="Optional test series bundle this test belongs to."
+    )
+    audience = models.CharField(
+        max_length=30,
+        choices=Audience.choices,
+        default=Audience.ALL_LOGGED_IN,
+        db_index=True,
+    )
+    audience_courses = models.ManyToManyField(
+        Course,
+        related_name='targeted_tests',
+        blank=True,
+        help_text="Courses whose active students can see and write this exam when audience=SELECTED_COURSES"
+    )
+    audience_students = models.ManyToManyField(
+        User,
+        related_name='targeted_tests',
+        blank=True,
+        help_text="Specific students who can see and write this exam when audience=SELECTED_STUDENTS"
     )
     test_type = models.CharField(max_length=20, choices=TestType.choices, default=TestType.MOCK)
     duration_minutes = models.IntegerField(default=180)
@@ -78,6 +101,31 @@ class Test(TimeStampedModel):
             models.Index(fields=['course', 'is_published']),
             models.Index(fields=['test_series', 'is_published']),
         ]
+
+    def is_user_in_audience(self, user, enrolled_course_ids=None) -> bool:
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
+            return True
+        if self.audience == self.Audience.ALL_LOGGED_IN:
+            return True
+        if self.audience == self.Audience.SELECTED_STUDENTS:
+            return self.audience_students.filter(id=user.id).exists()
+        if self.audience == self.Audience.SELECTED_COURSES:
+            if enrolled_course_ids is None:
+                from apps.academics.models import Enrollment
+                enrolled_course_ids = set(
+                    Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
+                )
+            if not enrolled_course_ids:
+                return False
+            target_course_ids = set(self.audience_courses.values_list('id', flat=True))
+            if not target_course_ids and self.course_id:
+                target_course_ids.add(self.course_id)
+            if not target_course_ids and self.test_series_id and self.test_series:
+                target_course_ids.add(self.test_series.course_id)
+            return bool(target_course_ids & enrolled_course_ids)
+        return False
 
     def __str__(self):
         return f"{self.title} ({self.test_type})"

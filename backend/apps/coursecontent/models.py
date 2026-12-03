@@ -41,20 +41,15 @@ class Asset(TimeStampedModel):
 def resolve_pdf_key(item, solution: bool = False) -> str:
     """
     Returns the Cloudflare R2 object key for item's primary or solution PDF,
-    resolving from Asset FK if set, falling back to legacy key strings.
+    resolving from Asset FK (direct or LINK-inherited).
     """
     if not item:
         return ''
     if solution:
         asset = getattr(item, 'effective_solution_pdf_asset', None) or getattr(item, 'solution_pdf_asset', None)
-        if asset:
-            return asset.r2_key
-        return getattr(item, 'solution_pdf', '') or ''
-    else:
-        asset = getattr(item, 'effective_pdf_asset', None) or getattr(item, 'pdf_asset', None)
-        if asset:
-            return asset.r2_key
-        return getattr(item, 'pdf', '') or ''
+        return asset.r2_key if asset else ''
+    asset = getattr(item, 'effective_pdf_asset', None) or getattr(item, 'pdf_asset', None)
+    return asset.r2_key if asset else ''
 
 
 class CourseSection(TimeStampedModel):
@@ -110,15 +105,25 @@ class CourseSection(TimeStampedModel):
 
 class ContentItem(TimeStampedModel):
     """
-    Individual content item belonging to a CourseSection:
-    - PDF modules / view-only documents
-    - Solution PDFs
+    Individual content item belonging to a Course/Chapter (via CourseSection or direct course/chapter):
+    - PDF modules / short notes (view-only via Asset)
+    - Solution PDFs (via Asset)
     - Lecture / solution videos (YouTube or Cloudflare R2 HLS)
     - CBT Mock Exams / Online Tests
     """
+    course = models.ForeignKey(
+        'academics.Course',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='content_items',
+        help_text="Course this item is scoped to"
+    )
     section = models.ForeignKey(
         CourseSection,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name='items'
     )
     title = models.CharField(max_length=255)
@@ -149,9 +154,7 @@ class ContentItem(TimeStampedModel):
         help_text="Grouping label e.g. 'JEE Mains', 'JEE Advanced', 'Olympiad', 'Week 1', 'Month 2'"
     )
 
-    # Protected Cloudflare R2 keys & Asset relationships
-    pdf = models.CharField(max_length=500, blank=True, help_text="Cloudflare R2 key for primary view-only PDF")
-    solution_pdf = models.CharField(max_length=500, blank=True, help_text="Cloudflare R2 key for solution PDF")
+    # Asset relationships (protected Cloudflare R2 storage)
     pdf_asset = models.ForeignKey(
         Asset,
         on_delete=models.SET_NULL,
@@ -244,12 +247,19 @@ class ContentItem(TimeStampedModel):
         ordering = ['order', 'created_at']
         indexes = [
             models.Index(fields=['section', 'is_published']),
+            models.Index(fields=['course', 'chapter', 'is_published']),
             models.Index(fields=['group_label']),
             models.Index(fields=['year']),
         ]
 
+    def save(self, *args, **kwargs):
+        if self.section_id and not self.course_id and self.section:
+            self.course_id = self.section.course_id
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.section.title} -> {self.title}"
+        prefix = self.section.title if self.section else (self.course.title if self.course else 'Unscoped')
+        return f"{prefix} -> {self.title}"
 
 
 class ContentItemAccessLog(models.Model):

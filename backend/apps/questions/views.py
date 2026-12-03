@@ -18,6 +18,12 @@ class DPPListView(generics.ListAPIView):
         queryset = DPP.objects.filter(is_published=True)
         chapter_param = self.request.query_params.get('chapter', None)
         subject_param = self.request.query_params.get('subject', None)
+        course_param = self.request.query_params.get('course', None)
+
+        if course_param:
+            queryset = queryset.filter(
+                models.Q(course_id=course_param) | models.Q(course__isnull=True)
+            )
 
         if chapter_param:
             try:
@@ -31,11 +37,16 @@ class DPPListView(generics.ListAPIView):
         if subject_param:
             try:
                 queryset = queryset.filter(
+                    models.Q(chapter__subject_id=subject_param) |
+                    models.Q(chapter__subject__slug=subject_param) |
                     models.Q(chapter__category__subject_id=subject_param) |
                     models.Q(chapter__category__subject__slug=subject_param)
                 )
             except (ValidationError, ValueError):
-                queryset = queryset.filter(chapter__category__subject__slug=subject_param)
+                queryset = queryset.filter(
+                    models.Q(chapter__subject__slug=subject_param) |
+                    models.Q(chapter__category__subject__slug=subject_param)
+                )
 
         return queryset.order_by('dpp_number', 'title')
 

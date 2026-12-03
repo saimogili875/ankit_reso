@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils.text import slugify
 
 from apps.academics.models import (
-    Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, Enrollment
+    Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, CourseChapter, Enrollment
 )
 from apps.content.models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt,
@@ -99,8 +99,6 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
     subject_label = serializers.SerializerMethodField()
     class_id = serializers.UUIDField(source='subject.academic_class.id', read_only=True, allow_null=True)
     class_name = serializers.CharField(source='subject.academic_class.name', read_only=True, default='')
-    exam_id = serializers.UUIDField(source='subject.academic_class.exam.id', read_only=True, allow_null=True)
-    exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
     topic_name = serializers.CharField(source='topic.name', read_only=True)
 
@@ -108,7 +106,7 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
         model = Question
         fields = [
             'id', 'topic', 'topic_name', 'subject', 'subject_id', 'subject_name', 'subject_label',
-            'class_id', 'class_name', 'exam_id', 'exam_name',
+            'class_id', 'class_name',
             'chapter', 'chapter_name', 'question_text', 'question_image', 'question_image_url',
             'solution_text', 'solution_image', 'solution_image_url',
             'solution_video_url', 'difficulty', 'question_type',
@@ -280,8 +278,6 @@ class AdminChapterSerializer(serializers.ModelSerializer):
     academic_class_name = serializers.CharField(source='subject.academic_class.name', read_only=True)
     class_id = serializers.UUIDField(source='subject.academic_class.id', read_only=True)
     class_name = serializers.CharField(source='subject.academic_class.name', read_only=True)
-    exam_id = serializers.UUIDField(source='subject.academic_class.exam.id', read_only=True)
-    exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True, default='')
     source_chapter_id = serializers.UUIDField(source='source_chapter.id', read_only=True, allow_null=True)
 
@@ -294,7 +290,6 @@ class AdminChapterSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'subject', 'subject_id', 'subject_name', 'subject_label',
             'academic_class_id', 'academic_class_name', 'class_id', 'class_name',
-            'exam_id', 'exam_name',
             'category', 'category_name', 'name', 'slug', 'order',
             'description', 'source_chapter', 'source_chapter_id', 'share_mode',
             'lectures_count', 'dpps_count', 'questions_count',
@@ -363,24 +358,27 @@ class AdminChapterSerializer(serializers.ModelSerializer):
 
 
 class AdminLectureSerializer(serializers.ModelSerializer):
+    course_title = serializers.CharField(source='course.title', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
     subject_id = serializers.IntegerField(source='chapter.subject.id', read_only=True)
     subject_name = serializers.CharField(source='chapter.subject.name', read_only=True)
     subject_label = serializers.SerializerMethodField()
     class_id = serializers.UUIDField(source='chapter.subject.academic_class.id', read_only=True, allow_null=True)
     class_name = serializers.CharField(source='chapter.subject.academic_class.name', read_only=True, default='')
-    exam_id = serializers.UUIDField(source='chapter.subject.academic_class.exam.id', read_only=True, allow_null=True)
-    exam_name = serializers.CharField(source='chapter.subject.academic_class.exam.name', read_only=True, default='')
     source_lecture_id = serializers.UUIDField(source='source_lecture.id', read_only=True, allow_null=True)
+    video_id = serializers.PrimaryKeyRelatedField(
+        source='video', queryset=Video.objects.all(), required=False, allow_null=True, write_only=True
+    )
     video = serializers.SerializerMethodField()
 
     class Meta:
         model = Lecture
         fields = [
-            'id', 'chapter', 'chapter_name', 'subject_id', 'subject_name',
-            'subject_label', 'class_id', 'class_name', 'exam_id', 'exam_name', 'lecture_number',
+            'id', 'course', 'course_title', 'chapter', 'chapter_name', 'subject_id', 'subject_name',
+            'subject_label', 'class_id', 'class_name', 'lecture_number',
             'title', 'slug', 'description', 'duration_seconds', 'is_published',
-            'order', 'source_lecture', 'source_lecture_id', 'share_mode', 'video', 'created_at', 'updated_at'
+            'order', 'source_lecture', 'source_lecture_id', 'share_mode', 'video', 'video_id',
+            'created_at', 'updated_at'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
         validators = []
@@ -435,31 +433,30 @@ def get_asset_used_in(obj):
     items = ContentItem.objects.filter(
         Q(pdf_asset=obj) | Q(solution_pdf_asset=obj) |
         Q(source_item__pdf_asset=obj) | Q(source_item__solution_pdf_asset=obj)
-    ).select_related('section__course', 'section')
+    ).select_related('course', 'section__course', 'section')
     for it in items:
-        if it.section and it.section.course:
-            key = ('course_content', str(it.section.course.id), it.title)
+        c = it.course or (it.section.course if it.section else None)
+        if c:
+            key = ('course_content', str(c.id), it.title)
             if key not in seen:
                 seen.add(key)
                 res.append({
                     'type': 'course_content',
-                    'course_id': str(it.section.course.id),
-                    'course_title': it.section.course.title,
-                    'section_title': it.section.title,
+                    'course_id': str(c.id),
+                    'course_title': c.title,
+                    'section_title': it.section.title if it.section else 'Course Content',
                     'item_title': it.title,
                 })
 
-    mats = StudyMaterial.objects.filter(asset=obj).select_related('chapter__subject__academic_class__exam')
+    mats = StudyMaterial.objects.filter(asset=obj).select_related('chapter__subject__academic_class', 'subject__academic_class')
     for m in mats:
         chap = m.chapter
         subject = m.subject or (chap.subject if chap else None)
         academic_class = subject.academic_class if subject else None
-        exam = academic_class.exam if academic_class else None
-        exam_name = exam.name if exam else ''
         class_name = academic_class.name if academic_class else ''
         subject_name = subject.name if subject else ''
         chapter_name = chap.name if chap else ''
-        hierarchy = ' • '.join([p for p in [exam_name, class_name, subject_name, chapter_name] if p])
+        hierarchy = ' • '.join([p for p in [class_name, subject_name, chapter_name] if p])
 
         courses = Course.objects.filter(
             Q(classes=academic_class) | Q(subjects=subject)
@@ -484,7 +481,7 @@ def get_asset_used_in(obj):
                 res.append({
                     'type': 'material',
                     'course_id': '',
-                    'course_title': f"{exam_name} {class_name}".strip() or hierarchy or 'Study Materials',
+                    'course_title': class_name or hierarchy or 'Study Materials',
                     'section_title': hierarchy or 'Study Materials',
                     'item_title': m.title,
                 })
@@ -501,45 +498,49 @@ def get_video_used_in(obj):
     # 1. CourseContent items (direct and linked)
     items = ContentItem.objects.filter(
         Q(video=obj) | Q(source_item__video=obj)
-    ).select_related('section__course', 'section')
+    ).select_related('course', 'section__course', 'section')
     for it in items:
-        if it.section and it.section.course:
-            key = ('course_content', str(it.section.course.id), it.title)
+        c = it.course or (it.section.course if it.section else None)
+        if c:
+            key = ('course_content', str(c.id), it.title)
             if key not in seen:
                 seen.add(key)
                 res.append({
                     'type': 'course_content',
-                    'course_id': str(it.section.course.id),
-                    'course_title': it.section.course.title,
-                    'section_title': it.section.title,
+                    'course_id': str(c.id),
+                    'course_title': c.title,
+                    'section_title': it.section.title if it.section else 'Course Content',
                     'item_title': it.title,
                 })
 
-    # 2. Lectures (direct or assigned or linked)
+    # 2. Lectures (direct or linked)
     direct_lecs = Lecture.objects.filter(
-        Q(video=obj) | Q(videos=obj)
-    ).select_related('chapter__subject__academic_class__exam')
+        Q(video=obj)
+    ).select_related('course', 'chapter__subject__academic_class')
 
     linked_lecs = Lecture.objects.filter(
         share_mode='LINK',
         source_lecture__in=direct_lecs
-    ).select_related('chapter__subject__academic_class__exam')
+    ).select_related('course', 'chapter__subject__academic_class')
 
     all_lecs = list(direct_lecs) + list(linked_lecs)
     for lec in all_lecs:
         chap = lec.chapter
         subject = chap.subject if chap else None
         academic_class = subject.academic_class if subject else None
-        exam = academic_class.exam if academic_class else None
-        exam_name = exam.name if exam else ''
         class_name = academic_class.name if academic_class else ''
         subject_name = subject.name if subject else ''
         chapter_name = chap.name if chap else ''
-        hierarchy = ' • '.join([p for p in [exam_name, class_name, subject_name, chapter_name] if p])
+        hierarchy = ' • '.join([p for p in [class_name, subject_name, chapter_name] if p])
 
-        courses = Course.objects.filter(
-            Q(classes=academic_class) | Q(subjects=subject)
-        ).distinct() if (academic_class or subject) else []
+        if lec.course:
+            courses = [lec.course]
+        elif academic_class or subject:
+            courses = Course.objects.filter(
+                Q(classes=academic_class) | Q(subjects=subject)
+            ).distinct()
+        else:
+            courses = []
 
         if courses:
             for c in courses:
@@ -560,7 +561,7 @@ def get_video_used_in(obj):
                 res.append({
                     'type': 'lecture',
                     'course_id': '',
-                    'course_title': f"{exam_name} {class_name}".strip() or hierarchy or 'Academic Hierarchy',
+                    'course_title': class_name or hierarchy or 'Academic Hierarchy',
                     'section_title': hierarchy,
                     'item_title': lec.title,
                 })
@@ -604,8 +605,11 @@ class AdminAssetSerializer(serializers.ModelSerializer):
 
 
 class AdminVideoSerializer(serializers.ModelSerializer):
-    lecture_title = serializers.CharField(source='lecture.title', read_only=True)
-    chapter_name = serializers.CharField(source='lecture.chapter.name', read_only=True)
+    lecture = serializers.PrimaryKeyRelatedField(
+        queryset=Lecture.objects.all(), required=False, allow_null=True, write_only=True
+    )
+    lecture_title = serializers.SerializerMethodField()
+    chapter_name = serializers.SerializerMethodField()
     topic_name = serializers.CharField(source='topic.name', read_only=True)
     used_in = serializers.SerializerMethodField()
     used_in_courses_count = serializers.SerializerMethodField()
@@ -625,6 +629,14 @@ class AdminVideoSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at'
         ]
 
+    def get_lecture_title(self, obj):
+        lec = obj.assigned_lectures.first()
+        return lec.title if lec else None
+
+    def get_chapter_name(self, obj):
+        lec = obj.assigned_lectures.select_related('chapter').first()
+        return lec.chapter.name if (lec and lec.chapter) else None
+
     def get_used_in(self, obj):
         return get_video_used_in(obj)
 
@@ -640,11 +652,6 @@ class AdminVideoSerializer(serializers.ModelSerializer):
         return f"Used in {count} course{'s' if count != 1 else ''}"
 
     def validate(self, data):
-        lecture = data.get('lecture', getattr(self.instance, 'lecture', None))
-        topic = data.get('topic', getattr(self.instance, 'topic', None))
-        if not lecture and not topic:
-            raise serializers.ValidationError("At least one of 'lecture' or 'topic' is required.")
-
         duration = data.get('duration_seconds', getattr(self.instance, 'duration_seconds', 0))
         if duration is not None and duration < 0:
             raise serializers.ValidationError({"duration_seconds": "Duration must be greater than or equal to 0."})
@@ -664,6 +671,22 @@ class AdminVideoSerializer(serializers.ModelSerializer):
 
         return data
 
+    def create(self, validated_data):
+        lecture = validated_data.pop('lecture', None)
+        video = super().create(validated_data)
+        if lecture:
+            lecture.video = video
+            lecture.save(update_fields=['video'])
+        return video
+
+    def update(self, instance, validated_data):
+        lecture = validated_data.pop('lecture', None)
+        video = super().update(instance, validated_data)
+        if lecture:
+            lecture.video = video
+            lecture.save(update_fields=['video'])
+        return video
+
 
 class AdminDPPQuestionSerializer(serializers.ModelSerializer):
     question_text = serializers.CharField(source='question.question_text', read_only=True)
@@ -679,14 +702,13 @@ class AdminDPPQuestionSerializer(serializers.ModelSerializer):
 
 
 class AdminDPPSerializer(serializers.ModelSerializer):
+    course_title = serializers.CharField(source='course.title', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
     subject_id = serializers.IntegerField(source='chapter.subject.id', read_only=True)
     subject_name = serializers.CharField(source='chapter.subject.name', read_only=True)
     subject_label = serializers.SerializerMethodField()
     class_id = serializers.UUIDField(source='chapter.subject.academic_class.id', read_only=True, allow_null=True)
     class_name = serializers.CharField(source='chapter.subject.academic_class.name', read_only=True, default='')
-    exam_id = serializers.UUIDField(source='chapter.subject.academic_class.exam.id', read_only=True, allow_null=True)
-    exam_name = serializers.CharField(source='chapter.subject.academic_class.exam.name', read_only=True, default='')
     dpp_questions = AdminDPPQuestionSerializer(many=True, read_only=True)
     questions_count = serializers.SerializerMethodField()
 
@@ -699,12 +721,14 @@ class AdminDPPSerializer(serializers.ModelSerializer):
     class Meta:
         model = DPP
         fields = [
-            'id', 'chapter', 'chapter_name', 'subject_id', 'subject_name',
-            'subject_label', 'class_id', 'class_name', 'exam_id', 'exam_name', 'dpp_number',
+            'id', 'course', 'course_title', 'chapter', 'chapter_name', 'subject_id', 'subject_name',
+            'subject_label', 'class_id', 'class_name', 'dpp_number',
             'title', 'description', 'duration_minutes', 'is_published',
+            'source_dpp', 'share_mode',
             'questions_count', 'dpp_questions', 'question_ids',
             'positive_marks', 'negative_marks', 'created_at', 'updated_at'
         ]
+        validators = []
 
     def get_subject_label(self, obj):
         if obj.chapter and obj.chapter.subject and obj.chapter.subject.academic_class:
@@ -794,18 +818,18 @@ class AdminStudentResultSerializer(serializers.ModelSerializer):
 
 class AdminExamSerializer(serializers.ModelSerializer):
     slug = serializers.SlugField(required=False, allow_blank=True)
-    classes_count = serializers.SerializerMethodField()
+    courses_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Exam
         fields = [
             'id', 'name', 'slug', 'description', 'order', 'is_active',
-            'classes_count', 'created_at', 'updated_at'
+            'courses_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
 
-    def get_classes_count(self, obj):
-        return obj.classes.count()
+    def get_courses_count(self, obj):
+        return obj.courses.count()
 
     def validate_name(self, value):
         trimmed = value.strip() if value else ''
@@ -833,15 +857,13 @@ class AdminExamSerializer(serializers.ModelSerializer):
 class AdminAcademicClassSerializer(serializers.ModelSerializer):
     slug = serializers.SlugField(required=False, allow_blank=True)
     code = serializers.CharField(required=False, allow_blank=True)
-    exam_id = serializers.UUIDField(source='exam.id', read_only=True)
-    exam_name = serializers.CharField(source='exam.name', read_only=True)
     subjects_count = serializers.SerializerMethodField()
     chapters_count = serializers.SerializerMethodField()
 
     class Meta:
         model = AcademicClass
         fields = [
-            'id', 'exam', 'exam_id', 'exam_name', 'name', 'slug', 'code',
+            'id', 'name', 'slug', 'code',
             'order', 'subjects_count', 'chapters_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
@@ -854,43 +876,39 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
         return Chapter.objects.filter(subject__academic_class=obj).count()
 
     def validate(self, data):
-        exam = data.get('exam') or getattr(self.instance, 'exam', None)
-        if not exam:
-            raise serializers.ValidationError({"exam": "Exam is required for an academic class."})
-
         name = data.get('name') or getattr(self.instance, 'name', '')
-        name = name.strip()
+        name = " ".join(name.split()).strip()
         if not name:
             raise serializers.ValidationError({"name": "Class name cannot be empty."})
+        data['name'] = name
 
         code = data.get('code') or getattr(self.instance, 'code', '')
         code = code.strip() if code else ''
 
-        qs_name = AcademicClass.objects.filter(exam=exam, name__iexact=name)
+        qs_name = AcademicClass.objects.filter(name__iexact=name)
         if self.instance:
             qs_name = qs_name.exclude(pk=self.instance.pk)
         if qs_name.exists():
-            raise serializers.ValidationError({"name": f"Class '{name}' already exists in exam '{exam.name}'."})
+            raise serializers.ValidationError({"name": f"Class '{name}' already exists."})
 
         if code:
-            qs_code = AcademicClass.objects.filter(exam=exam, code=code)
+            qs_code = AcademicClass.objects.filter(code=code)
             if self.instance:
                 qs_code = qs_code.exclude(pk=self.instance.pk)
             if qs_code.exists():
-                raise serializers.ValidationError({"code": f"Class code '{code}' already exists in exam '{exam.name}'."})
+                raise serializers.ValidationError({"code": f"Class code '{code}' already exists."})
         else:
-            # Generate code when missing (slugified name without hyphens or slug-based, unique within exam)
             clean_code = slugify(name).replace('-', '') or 'class'
             candidate_code = clean_code[:20]
             counter = 2
-            qs_code = AcademicClass.objects.filter(exam=exam, code=candidate_code)
+            qs_code = AcademicClass.objects.filter(code=candidate_code)
             if self.instance:
                 qs_code = qs_code.exclude(pk=self.instance.pk)
             while qs_code.exists():
                 suffix = f"-{counter}"
                 candidate_code = f"{clean_code[:20 - len(suffix)]}{suffix}"
                 counter += 1
-                qs_code = AcademicClass.objects.filter(exam=exam, code=candidate_code)
+                qs_code = AcademicClass.objects.filter(code=candidate_code)
                 if self.instance:
                     qs_code = qs_code.exclude(pk=self.instance.pk)
             data['code'] = candidate_code
@@ -899,13 +917,13 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
             base_slug = slugify(name) or 'class'
             slug = base_slug
             counter = 1
-            qs_slug = AcademicClass.objects.filter(exam=exam, slug=slug)
+            qs_slug = AcademicClass.objects.filter(slug=slug)
             if self.instance:
                 qs_slug = qs_slug.exclude(pk=self.instance.pk)
             while qs_slug.exists():
                 slug = f"{base_slug}-{counter}"
                 counter += 1
-                qs_slug = AcademicClass.objects.filter(exam=exam, slug=slug)
+                qs_slug = AcademicClass.objects.filter(slug=slug)
                 if self.instance:
                     qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
@@ -918,8 +936,6 @@ class AdminSubjectSerializer(serializers.ModelSerializer):
     academic_class_id = serializers.UUIDField(source='academic_class.id', read_only=True)
     class_id = serializers.UUIDField(source='academic_class.id', read_only=True)
     class_name = serializers.CharField(source='academic_class.name', read_only=True)
-    exam_id = serializers.UUIDField(source='academic_class.exam.id', read_only=True)
-    exam_name = serializers.CharField(source='academic_class.exam.name', read_only=True)
     subject_id = serializers.IntegerField(source='id', read_only=True)
     subject_name = serializers.CharField(source='name', read_only=True)
     subject_label = serializers.SerializerMethodField()
@@ -930,7 +946,7 @@ class AdminSubjectSerializer(serializers.ModelSerializer):
         model = Subject
         fields = [
             'id', 'academic_class', 'academic_class_id', 'class_id', 'class_name',
-            'exam_id', 'exam_name', 'subject_id', 'subject_name', 'name', 'slug', 'subject_label',
+            'subject_id', 'subject_name', 'name', 'slug', 'subject_label',
             'description', 'icon', 'color_hex', 'topics', 'order',
             'is_visible', 'categories_count', 'chapters_count', 'created_at', 'updated_at'
         ]
@@ -1089,7 +1105,6 @@ class AdminCourseSerializer(serializers.ModelSerializer):
     exam_name = serializers.CharField(source='exam.name', read_only=True, default='')
     category_name = serializers.CharField(source='category.name', read_only=True, default='')
     category_slug = serializers.CharField(source='category.slug', read_only=True, default='')
-    academic_class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
 
     classes = serializers.PrimaryKeyRelatedField(
         many=True,
@@ -1117,7 +1132,6 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             'image', 'thumbnail_url', 'exam', 'exam_name', 'exam_type', 'price', 'original_price',
             'discount_badge', 'is_free', 'features', 'has_live_classes', 'display_order',
             'category', 'category_name', 'category_slug',
-            'academic_class', 'academic_class_name',
             'start_date', 'end_date',
             'is_published', 'allow_self_enrollment',
             'classes', 'subjects', 'classes_names', 'subjects_names',
@@ -1161,15 +1175,7 @@ class AdminCourseSerializer(serializers.ModelSerializer):
         return trimmed
 
     def validate(self, data):
-        exam = data.get('exam') or (self.instance.exam if self.instance else None)
         classes = data.get('classes')
-        if classes is not None and exam:
-            for cls in classes:
-                if cls.exam_id != exam.id:
-                    raise serializers.ValidationError({
-                        "classes": f"Class '{cls.name}' belongs to exam '{cls.exam.name}', not '{exam.name}'."
-                    })
-
         subjects = data.get('subjects')
         if subjects is not None:
             allowed_classes = set(classes) if classes is not None else (set(self.instance.classes.all()) if self.instance else set())
@@ -1293,12 +1299,20 @@ class AdminTestSerializer(serializers.ModelSerializer):
             )
         return val_mapped
 
+    audience_courses = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=Course.objects.all(), required=False
+    )
+    audience_students = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=User.objects.all(), required=False
+    )
+
     class Meta:
         model = Test
         fields = [
             'id', 'title', 'description', 'exam', 'exam_name',
             'course', 'course_title',
             'test_series', 'test_series_title',
+            'audience', 'audience_courses', 'audience_students',
             'test_type', 'duration_minutes', 'total_marks', 'cutoff_score',
             'start_time', 'end_time', 'publish_results_immediately',
             'instructions', 'is_published', 'priority', 'rank_board_enabled', 'rank_publish_time',
@@ -1374,8 +1388,6 @@ class AdminStudyMaterialSerializer(serializers.ModelSerializer):
     subject_label = serializers.SerializerMethodField()
     class_id = serializers.UUIDField(source='subject.academic_class.id', read_only=True, allow_null=True)
     class_name = serializers.CharField(source='subject.academic_class.name', read_only=True, default='')
-    exam_id = serializers.UUIDField(source='subject.academic_class.exam.id', read_only=True, allow_null=True)
-    exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
 
     asset = serializers.PrimaryKeyRelatedField(
@@ -1388,7 +1400,7 @@ class AdminStudyMaterialSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'description', 'material_type',
             'subject', 'subject_id', 'subject_name', 'subject_label',
-            'class_id', 'class_name', 'exam_id', 'exam_name',
+            'class_id', 'class_name',
             'chapter', 'chapter_name',
             'asset', 'asset_details',
             'r2_object_key', 'file_size_bytes', 'is_published', 'created_at', 'updated_at'
@@ -1486,11 +1498,12 @@ class AdminStudentSerializer(serializers.ModelSerializer):
 
 
 class AdminScheduleEventSerializer(serializers.ModelSerializer):
-    course_title = serializers.CharField(source='course.title', read_only=True)
+    course_title = serializers.CharField(source='course.title', read_only=True, default=None)
+    student_email = serializers.CharField(source='student.email', read_only=True, default=None)
+    student_name = serializers.SerializerMethodField()
     subject_name = serializers.CharField(source='subject.name', read_only=True)
     subject_label = serializers.SerializerMethodField()
     class_name = serializers.CharField(source='subject.academic_class.name', read_only=True, default='')
-    exam_name = serializers.CharField(source='subject.academic_class.exam.name', read_only=True, default='')
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
     test_title = serializers.CharField(source='test.title', read_only=True)
     dpp_title = serializers.CharField(source='dpp.title', read_only=True)
@@ -1501,8 +1514,9 @@ class AdminScheduleEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = ScheduleEvent
         fields = [
-            'id', 'course', 'course_title', 'event_type', 'live_platform', 'title', 'description',
-            'subject', 'subject_name', 'subject_label', 'class_name', 'exam_name',
+            'id', 'course', 'course_title', 'student', 'student_email', 'student_name',
+            'event_type', 'live_platform', 'title', 'description',
+            'subject', 'subject_name', 'subject_label', 'class_name',
             'chapter', 'chapter_name',
             'start_time', 'end_time', 'link',
             'recording_video', 'recording_video_title', 'recording_video_details',
@@ -1512,10 +1526,17 @@ class AdminScheduleEventSerializer(serializers.ModelSerializer):
             'is_published', 'created_at', 'updated_at'
         ]
 
+    def get_student_name(self, obj):
+        if not obj.student:
+            return None
+        full = f"{obj.student.first_name} {obj.student.last_name}".strip()
+        return full or obj.student.username
+
     def validate(self, attrs):
-        course = attrs.get('course') or (self.instance and self.instance.course)
-        if not course:
-            raise serializers.ValidationError({"course": "A course is required to create a schedule event."})
+        course = attrs.get('course') if 'course' in attrs else (self.instance and self.instance.course)
+        student = attrs.get('student') if 'student' in attrs else (self.instance and self.instance.student)
+        if not course and not student:
+            raise serializers.ValidationError({"course": "Select either a Course or a Student for this schedule event."})
 
         event_type = attrs.get('event_type') or (self.instance and self.instance.event_type)
         if event_type == ScheduleEvent.EventType.LIVE_CLASS:

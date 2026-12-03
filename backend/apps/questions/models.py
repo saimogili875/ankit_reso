@@ -117,19 +117,50 @@ class PYQ(TimeStampedModel):
 
 class DPP(TimeStampedModel):
     """
-    Daily Practice Problem set attached to a Chapter.
+    Daily Practice Problem set attached to a (Course, Chapter).
     """
+    course = models.ForeignKey(
+        'academics.Course',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='dpps',
+        help_text="Course this DPP belongs to"
+    )
     chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='dpps')
     dpp_number = models.IntegerField(default=1)
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     duration_minutes = models.IntegerField(default=20)
     is_published = models.BooleanField(default=True)
+    source_dpp = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='shared_copies',
+        help_text="Original DPP if linked or copied into another course"
+    )
+    share_mode = models.CharField(
+        max_length=10,
+        choices=[('LINK', 'Link'), ('COPY', 'Copy')],
+        default='LINK',
+        blank=True
+    )
 
     class Meta:
         ordering = ['dpp_number', 'title']
         constraints = [
-            models.UniqueConstraint(fields=['chapter', 'dpp_number'], name='unique_chapter_dpp_number')
+            models.UniqueConstraint(
+                fields=['course', 'chapter', 'dpp_number'],
+                condition=models.Q(course__isnull=False),
+                name='unique_course_chapter_dpp_number',
+            ),
+            models.UniqueConstraint(
+                fields=['chapter', 'dpp_number'],
+                condition=models.Q(course__isnull=True),
+                name='unique_unscoped_chapter_dpp_number',
+            ),
         ]
 
     def __str__(self):

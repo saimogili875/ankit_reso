@@ -1,12 +1,13 @@
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils.text import slugify
 from apps.core.models import TimeStampedModel
 
 
 class Exam(TimeStampedModel):
     """
-    Top-level Exam (e.g. JEE Main, NEET, CBSE Board).
-    Admin-driven hierarchy root.
+    Plain label/tag representing a target exam (e.g. JEE Main, NEET, CBSE Board).
+    Used on Course, Test, and PYQ rather than owning AcademicClass.
     """
     name = models.CharField(max_length=100, unique=True)
     slug = models.SlugField(max_length=100, unique=True)
@@ -23,27 +24,25 @@ class Exam(TimeStampedModel):
 
 class AcademicClass(TimeStampedModel):
     """
-    Class under a specific Exam (e.g. Class 11 under JEE Main).
-    Unique per Exam.
+    Standalone Academic Class (e.g. Class 6 ... Class 12).
+    Created once and reused across Courses.
     """
-    exam = models.ForeignKey(Exam, on_delete=models.CASCADE, related_name='classes')
-    name = models.CharField(max_length=50) # e.g. "Class 11", "Class 12"
-    slug = models.SlugField(max_length=50) # e.g. "class-11", "class-12"
-    code = models.CharField(max_length=20) # e.g. "class11", "class12"
+    name = models.CharField(max_length=50)  # e.g. "Class 11", "Class 12"
+    slug = models.SlugField(max_length=50)  # e.g. "class-11", "class-12"
+    code = models.CharField(max_length=20)  # e.g. "class11", "class12"
     order = models.IntegerField(default=0)
 
     class Meta:
         verbose_name_plural = "Academic Classes"
         ordering = ['order', 'name']
         constraints = [
-            models.UniqueConstraint(fields=['exam', 'slug'], name='unique_exam_class_slug'),
-            models.UniqueConstraint(fields=['exam', 'code'], name='unique_exam_class_code'),
-            models.UniqueConstraint(Lower('name'), 'exam', name='unique_exam_class_name'),
+            models.UniqueConstraint(fields=['slug'], name='unique_academic_class_slug'),
+            models.UniqueConstraint(fields=['code'], name='unique_academic_class_code'),
+            models.UniqueConstraint(Lower('name'), name='unique_academic_class_name'),
         ]
 
     def __str__(self):
-        exam_name = self.exam.name if hasattr(self, 'exam') and self.exam else "Unassigned"
-        return f"{self.name} ({exam_name})"
+        return self.name
 
 
 class Subject(TimeStampedModel):
@@ -95,8 +94,8 @@ class Course(TimeStampedModel):
     allow_self_enrollment = models.BooleanField(default=True)
     classes = models.ManyToManyField(AcademicClass, related_name='courses', blank=True)
     subjects = models.ManyToManyField(Subject, related_name='courses', blank=True)
+    chapters = models.ManyToManyField('Chapter', through='CourseChapter', related_name='courses', blank=True)
     category = models.ForeignKey('CourseCategory', on_delete=models.SET_NULL, null=True, blank=True, related_name='courses')
-    academic_class = models.ForeignKey(AcademicClass, on_delete=models.SET_NULL, null=True, blank=True, related_name='direct_courses')
     tagline = models.CharField(max_length=500, blank=True)
     image = models.CharField(max_length=1000, blank=True, help_text="Cloudflare R2 image URL or static image path")
     has_live_classes = models.BooleanField(default=False, help_text="Set to True only if course conducts live classes")
@@ -161,7 +160,7 @@ class Chapter(TimeStampedModel):
         ordering = ['order', 'name']
         constraints = [
             models.UniqueConstraint(fields=['subject', 'slug'], name='unique_subject_chapter_slug'),
-            models.UniqueConstraint(fields=['subject', 'name'], name='unique_subject_chapter_name'),
+            models.UniqueConstraint(Lower('name'), 'subject', name='unique_subject_chapter_name'),
         ]
 
     @property
@@ -186,8 +185,16 @@ class Topic(TimeStampedModel):
 
 class Lecture(TimeStampedModel):
     """
-    Educational video lecture belonging to a Chapter.
+    Educational video lecture belonging to a Chapter (optionally scoped to a Course).
     """
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='lectures',
+        help_text="Course this lecture is attached to"
+    )
     chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='lectures')
     lecture_number = models.IntegerField(default=1)
     title = models.CharField(max_length=255)
@@ -232,15 +239,127 @@ class Lecture(TimeStampedModel):
         """
         if self.video_id:
             return self.video
-        direct = self.videos.first()
-        if direct:
-            return direct
         if self.source_lecture_id and self.share_mode == 'LINK':
             return self.source_lecture.effective_video
         return None
 
     def __str__(self):
         return f"Lec {self.lecture_number}: {self.title}"
+
+
+class CourseChapter(TimeStampedModel):
+    """
+    Links a Course to selected Chapters from the shared catalog so each Course
+    shows only its own chosen Class > Subject > Chapter items.
+    """
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='course_chapters')
+    chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='course_links')
+    order = models.IntegerField(default=0)
+    is_published = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['order', 'created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['course', 'chapter'], name='unique_course_chapter')
+        ]
+
+    def __str__(self):
+        return f"{self.course.title} -> {self.chapter.name}"
+
+
+def _unique_slug_for_model(qs, base_slug: str, max_len: int) -> str:
+    base = (base_slug or 'item')[:max_len]
+    slug = base
+    counter = 2
+    while qs.filter(slug=slug).exists():
+        suffix = f"-{counter}"
+        slug = f"{base[:max_len - len(suffix)]}{suffix}"
+        counter += 1
+    return slug
+
+
+def get_or_create_academic_class(name: str, code: str | None = None, slug: str | None = None, order: int = 0):
+    """
+    Returns (AcademicClass, created) without ever creating duplicate classes by name/slug/code.
+    """
+    normalized = " ".join((name or "").split())
+    if not normalized:
+        raise ValueError("Academic class name is required.")
+
+    existing = AcademicClass.objects.filter(name__iexact=normalized).first()
+    if existing:
+        return existing, False
+    if slug:
+        existing = AcademicClass.objects.filter(slug=slug).first()
+        if existing:
+            return existing, False
+    if code:
+        existing = AcademicClass.objects.filter(code=code).first()
+        if existing:
+            return existing, False
+
+    final_slug = _unique_slug_for_model(AcademicClass.objects, slug or slugify(normalized) or 'class', 50)
+    base_code = (code or slugify(normalized).replace('-', '') or 'class')[:20]
+    final_code = base_code
+    counter = 2
+    while AcademicClass.objects.filter(code=final_code).exists():
+        suffix = f"-{counter}"
+        final_code = f"{base_code[:20 - len(suffix)]}{suffix}"
+        counter += 1
+
+    cls, created = AcademicClass.objects.get_or_create(
+        slug=final_slug,
+        defaults={
+            'name': normalized,
+            'code': final_code,
+            'order': order,
+        }
+    )
+    return cls, created
+
+
+def get_or_create_subject(academic_class: AcademicClass, name: str, **defaults):
+    """
+    Returns (Subject, created) uniquely under academic_class by case-insensitive name.
+    """
+    normalized = " ".join((name or "").split())
+    if not normalized:
+        raise ValueError("Subject name is required.")
+
+    existing = Subject.objects.filter(academic_class=academic_class, name__iexact=normalized).first()
+    if existing:
+        return existing, False
+
+    requested_slug = defaults.pop('slug', None) or slugify(normalized) or 'subject'
+    final_slug = _unique_slug_for_model(Subject.objects.filter(academic_class=academic_class), requested_slug, 100)
+    subj, created = Subject.objects.get_or_create(
+        academic_class=academic_class,
+        slug=final_slug,
+        defaults={'name': normalized, **defaults}
+    )
+    return subj, created
+
+
+def get_or_create_chapter(subject: Subject, name: str, **defaults):
+    """
+    Returns (Chapter, created) uniquely under subject by case-insensitive name.
+    """
+    normalized = " ".join((name or "").split())
+    if not normalized:
+        raise ValueError("Chapter name is required.")
+
+    existing = Chapter.objects.filter(subject=subject, name__iexact=normalized).first()
+    if existing:
+        return existing, False
+
+    requested_slug = defaults.pop('slug', None) or slugify(normalized) or 'chapter'
+    final_slug = _unique_slug_for_model(Chapter.objects.filter(subject=subject), requested_slug, 200)
+    chap, created = Chapter.objects.get_or_create(
+        subject=subject,
+        slug=final_slug,
+        defaults={'name': normalized, **defaults}
+    )
+    return chap, created
 
 class Enrollment(TimeStampedModel):
     """

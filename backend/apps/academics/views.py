@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    Exam, AcademicClass, Subject, Course, CourseFeature, CourseAddon,
+    Exam, AcademicClass, Subject, Course, CourseChapter, CourseFeature, CourseAddon,
     Category, Chapter, Topic, Lecture, Enrollment
 )
 from .serializers import (
@@ -29,7 +29,7 @@ class CourseListView(generics.ListAPIView):
 
     def get_queryset(self):
         qs = Course.objects.filter(is_published=True).select_related(
-            'exam', 'category', 'academic_class'
+            'exam', 'category'
         ).prefetch_related(
             'classes',
             'subjects__academic_class',
@@ -69,7 +69,7 @@ class CourseDetailView(generics.RetrieveAPIView):
         user = self.request.user
         is_admin = user.is_authenticated and (getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser)
         base_qs = Course.objects.select_related(
-            'exam', 'category', 'academic_class'
+            'exam', 'category'
         ).prefetch_related('classes', 'subjects__academic_class', 'course_features', 'category__features', 'addons')
         if is_admin:
             return base_qs.all().order_by('display_order', 'title')
@@ -149,11 +149,13 @@ class SubjectListView(generics.ListAPIView):
 
             try:
                 course = Course.objects.get(id=course_id)
-                return course.subjects.select_related('academic_class', 'academic_class__exam').order_by('order', 'name')
+                if course.subjects.exists():
+                    return course.subjects.select_related('academic_class').order_by('order', 'name')
+                return Subject.objects.filter(academic_class__in=course.classes.all()).select_related('academic_class').order_by('order', 'name')
             except (Course.DoesNotExist, ValueError):
                 return Subject.objects.none()
 
-        return Subject.objects.select_related('academic_class', 'academic_class__exam').all().order_by('order', 'name')
+        return Subject.objects.select_related('academic_class').all().order_by('order', 'name')
 
 class ClassSubjectsView(APIView):
     def get(self, request, pk):
@@ -167,58 +169,54 @@ class ClassSubjectsView(APIView):
 class SubjectChaptersView(APIView):
     def get(self, request, pk):
         class_param = request.query_params.get('class', None) or request.query_params.get('class_id', None) or request.query_params.get('class_slug', None)
-        exam_param = request.query_params.get('exam', None) or request.query_params.get('exam_id', None) or request.query_params.get('exam_slug', None)
         course_param = request.query_params.get('course', None) or request.query_params.get('course_id', None)
-        
+
+        course = None
+        if course_param:
+            course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
+            if course:
+                user = request.user
+                if not user or not user.is_authenticated:
+                    from rest_framework.exceptions import NotAuthenticated
+                    raise NotAuthenticated()
+                is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
+                if not is_admin:
+                    is_enrolled = Enrollment.objects.filter(
+                        user=user, course=course, status='ACTIVE'
+                    ).exists()
+                    if not is_enrolled:
+                        from rest_framework.exceptions import PermissionDenied
+                        raise PermissionDenied("You are not actively enrolled in this course.")
+
         subject = None
         # 1. Primary lookup by exact ID (UUID or numeric)
         try:
-            subject = Subject.objects.select_related('academic_class__exam').filter(id=pk).first()
+            subject = Subject.objects.select_related('academic_class').filter(id=pk).first()
         except (ValidationError, ValueError):
             pass
 
-        # 2. Secondary lookup by slug, strictly scoped by class, exam, or course if provided
+        # 2. Secondary lookup by slug, strictly scoped by class or course if provided
         if not subject:
-            qs = Subject.objects.select_related('academic_class__exam').filter(slug=pk)
+            qs = Subject.objects.select_related('academic_class').filter(slug=pk)
             if class_param:
                 qs = qs.filter(
                     models.Q(academic_class_id=class_param) |
                     models.Q(academic_class__code=class_param) |
                     models.Q(academic_class__slug=class_param)
                 )
-            if exam_param:
+            if course:
                 qs = qs.filter(
-                    models.Q(academic_class__exam_id=exam_param) |
-                    models.Q(academic_class__exam__slug=exam_param)
+                    models.Q(academic_class__in=course.classes.all()) |
+                    models.Q(id__in=course.subjects.values_list('id', flat=True))
                 )
-            if course_param:
-                course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
-                if course:
-                    user = request.user
-                    if not user or not user.is_authenticated:
-                        from rest_framework.exceptions import NotAuthenticated
-                        raise NotAuthenticated()
-                    is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
-                    if not is_admin:
-                        is_enrolled = Enrollment.objects.filter(
-                            user=user, course=course, status='ACTIVE'
-                        ).exists()
-                        if not is_enrolled:
-                            from rest_framework.exceptions import PermissionDenied
-                            raise PermissionDenied("You are not actively enrolled in this course.")
-                    qs = qs.filter(
-                        models.Q(academic_class=course.academic_class) |
-                        models.Q(academic_class__in=course.classes.all()) |
-                        models.Q(id__in=course.subjects.values_list('id', flat=True))
-                    )
-            
+
             # If multiple subjects share the slug and no scoping param was passed,
-            # resolve by student's active enrollment to avoid showing another exam's content
+            # resolve by student's active enrollment
             if qs.count() > 1 and request.user and request.user.is_authenticated:
                 enrolled_classes = Enrollment.objects.filter(
                     user=request.user,
                     status='ACTIVE'
-                ).values_list('course__academic_class_id', flat=True)
+                ).values_list('course__classes__id', flat=True)
                 scoped_match = qs.filter(academic_class_id__in=enrolled_classes).first()
                 if scoped_match:
                     subject = scoped_match
@@ -231,8 +229,12 @@ class SubjectChaptersView(APIView):
 
         chapters = Chapter.objects.filter(
             models.Q(subject=subject) | models.Q(category__subject=subject)
-        ).distinct().order_by('order', 'id')
+        ).distinct()
 
+        if course and CourseChapter.objects.filter(course=course, is_published=True).exists():
+            chapters = chapters.filter(course_links__course=course, course_links__is_published=True)
+
+        chapters = chapters.order_by('order', 'id')
         serializer = ChapterSerializer(chapters, many=True)
         return Response(serializer.data)
 
@@ -241,7 +243,11 @@ class ChapterLecturesView(generics.ListAPIView):
 
     def get_queryset(self):
         chapter_id = self.kwargs.get('pk')
-        return Lecture.objects.filter(chapter_id=chapter_id, is_published=True).order_by('order', 'lecture_number')
+        qs = Lecture.objects.filter(chapter_id=chapter_id, is_published=True)
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            qs = qs.filter(models.Q(course_id=course_id) | models.Q(course__isnull=True))
+        return qs.order_by('order', 'lecture_number')
 
 class EnrollView(APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -316,7 +322,7 @@ class MyCoursesView(APIView):
             status='ACTIVE',
             course__is_published=True,
         ).select_related(
-            'course__exam', 'course__category', 'course__academic_class'
+            'course__exam', 'course__category'
         ).prefetch_related(
             'course__classes',
             'course__subjects__academic_class',

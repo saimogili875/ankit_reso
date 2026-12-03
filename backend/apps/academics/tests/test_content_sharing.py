@@ -32,16 +32,15 @@ class CrossExamContentSharingTests(TestCase):
         )
         self.client.force_authenticate(user=self.admin)
 
-        # 1. Hierarchy: JEE Main -> Class 11 -> Physics -> Kinematics
+        # 1. Hierarchy: Standalone Class 11 -> Physics (JEE track) -> Kinematics
         self.exam_jee, _ = Exam.objects.get_or_create(slug='jee-main', defaults={'name': 'JEE Main', 'order': 1})
-        self.class_jee11, _ = AcademicClass.objects.get_or_create(exam=self.exam_jee, name='Class 11', defaults={'code': 'JEE11', 'slug': 'jee-11', 'order': 1})
+        self.class_jee11, _ = AcademicClass.objects.get_or_create(name='Class 11', defaults={'code': 'class11', 'slug': 'class-11', 'order': 1})
         self.subj_jee_physics, _ = Subject.objects.get_or_create(academic_class=self.class_jee11, slug='physics', defaults={'name': 'Physics', 'order': 1})
         self.course_jee, _ = Course.objects.get_or_create(
             slug='jee-2026-complete',
             defaults={
                 'title': 'JEE 2026 Complete Batch',
                 'exam': self.exam_jee,
-                'academic_class': self.class_jee11,
                 'is_published': True
             }
         )
@@ -64,7 +63,6 @@ class CrossExamContentSharingTests(TestCase):
             }
         )
         self.video = Video.objects.create(
-            lecture=self.lec1,
             title='Vectors Foundation',
             video_source_type=Video.VideoSourceType.YOUTUBE,
             youtube_video_id='v_jee_001',
@@ -90,16 +88,15 @@ class CrossExamContentSharingTests(TestCase):
             defaults={'asset': self.asset_pdf, 'is_published': True}
         )
 
-        # 2. Hierarchy: NEET -> Class 11 -> Physics
+        # 2. Target Class 12 -> NEET Physics (to test sharing across Class/Subject/Course)
         self.exam_neet, _ = Exam.objects.get_or_create(slug='neet', defaults={'name': 'NEET', 'order': 2})
-        self.class_neet11, _ = AcademicClass.objects.get_or_create(code='NEET11', defaults={'exam': self.exam_neet, 'name': 'Class 11', 'slug': 'neet-11', 'order': 1})
+        self.class_neet11, _ = AcademicClass.objects.get_or_create(name='Class 12', defaults={'code': 'class12', 'slug': 'class-12', 'order': 2})
         self.subj_neet_physics, _ = Subject.objects.get_or_create(academic_class=self.class_neet11, slug='physics', defaults={'name': 'Physics', 'order': 1})
         self.course_neet, _ = Course.objects.get_or_create(
             slug='neet-2026-target',
             defaults={
                 'title': 'NEET 2026 Target Batch',
                 'exam': self.exam_neet,
-                'academic_class': self.class_neet11,
                 'is_published': True
             }
         )

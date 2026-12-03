@@ -53,13 +53,22 @@ class AdminContentItemViewSet(viewsets.ModelViewSet):
     """
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
     serializer_class = ContentItemAdminSerializer
-    queryset = ContentItem.objects.all().select_related('section', 'video', 'exam', 'subject', 'chapter')
+    queryset = ContentItem.objects.all().select_related('course', 'section', 'video', 'exam', 'subject', 'chapter')
 
     def get_queryset(self):
         qs = super().get_queryset()
+        course_id = self.request.query_params.get('course')
+        if course_id:
+            qs = qs.filter(models.Q(course_id=course_id) | models.Q(section__course_id=course_id))
         section_id = self.request.query_params.get('section')
         if section_id:
             qs = qs.filter(section__id=section_id)
+        chapter_id = self.request.query_params.get('chapter')
+        if chapter_id:
+            qs = qs.filter(chapter_id=chapter_id)
+        section_type = self.request.query_params.get('section_type')
+        if section_type:
+            qs = qs.filter(section__section_type=section_type.upper())
         group_label = self.request.query_params.get('group')
         if group_label:
             qs = qs.filter(group_label=group_label)
@@ -141,19 +150,19 @@ class SecureItemPagesMetaView(APIView):
 
     def get(self, request, item_id):
         item = get_object_or_404(
-            ContentItem.objects.select_related('section', 'section__course'),
+            ContentItem.objects.select_related('course', 'section', 'section__course'),
             id=item_id,
             is_published=True
         )
 
-        course = item.section.course
+        course = item.course or (item.section.course if item.section else None)
         user = request.user
         is_enrolled = False
 
         if user and user.is_authenticated:
             if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
                 is_enrolled = True
-            else:
+            elif course:
                 is_enrolled = Enrollment.objects.filter(user=user, course=course, status='ACTIVE').exists()
 
         if not is_enrolled and not item.is_free_preview:
@@ -471,6 +480,7 @@ class AdminShareView(APIView):
 
                     if mode == 'link':
                         ContentItem.objects.create(
+                            course=target,
                             section=target_sec,
                             title=s_item.title,
                             description=s_item.description,
@@ -482,8 +492,6 @@ class AdminShareView(APIView):
                             chapter=s_item.chapter,
                             year=s_item.year,
                             group_label=s_item.group_label,
-                            pdf=s_item.pdf,
-                            solution_pdf=s_item.solution_pdf,
                             pdf_asset=s_item.pdf_asset,
                             solution_pdf_asset=s_item.solution_pdf_asset,
                             video=s_item.video,
@@ -552,6 +560,7 @@ class AdminShareView(APIView):
                             cloned_exam = clone_test_for_course(s_item.exam, target)
 
                         ContentItem.objects.create(
+                            course=target,
                             section=target_sec,
                             title=s_item.title,
                             description=s_item.description,
@@ -563,8 +572,6 @@ class AdminShareView(APIView):
                             chapter=s_item.chapter,
                             year=s_item.year,
                             group_label=s_item.group_label,
-                            pdf=s_item.pdf,
-                            solution_pdf=s_item.solution_pdf,
                             pdf_asset=pdf_asset_copy or s_item.pdf_asset,
                             solution_pdf_asset=sol_asset_copy or s_item.solution_pdf_asset,
                             video=cloned_video or s_item.video,

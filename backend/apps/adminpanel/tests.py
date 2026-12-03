@@ -10,7 +10,8 @@ from apps.core.exceptions import R2StorageNotConfiguredError
 from apps.accounts.models import User
 from apps.academics.models import (
     Exam, Subject, Category, Chapter, Lecture, AcademicClass,
-    Course, CourseFeature, CourseAddon, Enrollment
+    Course, CourseFeature, CourseAddon, Enrollment,
+    get_or_create_academic_class,
 )
 from apps.content.models import Video, LandingBanner, LandingBannerSettings, ScheduleEvent
 from apps.questions.models import Question, QuestionOption, DPP, DPPQuestion
@@ -42,7 +43,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
         # Academics fixtures
         self.exam, _ = Exam.objects.get_or_create(slug='jee-main', defaults={'name': 'JEE Main'})
-        self.academic_class = AcademicClass.objects.create(name='Class 11 Test', slug='class-11-test', code='11T', exam=self.exam)
+        self.academic_class = AcademicClass.objects.create(name='Class 11 Test', slug='class-11-test', code='11T')
         self.subject = Subject.objects.create(name='Physics Test', slug='physics-test', academic_class=self.academic_class)
         self.category = Category.objects.create(subject=self.subject, name='Mechanics Test', slug='mechanics-test')
         self.chapter = Chapter.objects.create(
@@ -623,8 +624,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
     def test_delete_subject_and_academic_class_with_chapters_returns_204(self):
         self.client.force_authenticate(user=self.admin)
-        exam = Exam.objects.create(name='NEET Exam', slug='neet-exam')
-        ac_class = AcademicClass.objects.create(name='Class 12', slug='class-12', code='12', exam=exam)
+        ac_class, _ = get_or_create_academic_class('Class 12', code='12', slug='class-12')
         subject = Subject.objects.create(name='Mathematics', slug='mathematics', academic_class=ac_class)
         cat = Category.objects.create(subject=subject, name='Algebra', slug='algebra')
         Chapter.objects.create(subject=subject, category=cat, name='Matrices', slug='matrices', order=1)
@@ -661,13 +661,13 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         exam_id = res.data['id']
         self.assertEqual(res.data['slug'], 'kvpy')
 
-        # Add class
-        cls = AcademicClass.objects.create(name='SX', slug='sx', code='SX', exam_id=exam_id)
+        # Tag a course with this exam
+        Course.objects.create(title='KVPY Prep', slug='kvpy-prep', exam_id=exam_id, price=100)
 
         # Cascade info
         res_cascade = self.client.get(f'/api/admin-panel/exams/{exam_id}/cascade_info/')
         self.assertEqual(res_cascade.status_code, status.HTTP_200_OK)
-        self.assertEqual(res_cascade.data['classes_count'], 1)
+        self.assertEqual(res_cascade.data['courses_count'], 1)
 
         # Delete without confirm returns 400
         res_del = self.client.delete(f'/api/admin-panel/exams/{exam_id}/')
@@ -679,9 +679,8 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
     def test_subject_viewset_scoping_and_duplicate_handling(self):
         self.client.force_authenticate(user=self.admin)
-        exam_jee = Exam.objects.create(name='JEE Adv', slug='jee-adv')
-        cls_11 = AcademicClass.objects.create(name='Class 11', slug='c11', code='C11', exam=exam_jee)
-        cls_12 = AcademicClass.objects.create(name='Class 12', slug='c12', code='C12', exam=exam_jee)
+        cls_11, _ = get_or_create_academic_class('Class 11', code='C11', slug='c11')
+        cls_12, _ = get_or_create_academic_class('Class 12', code='C12', slug='c12')
 
         # Create Physics under Class 11
         res1 = self.client.post('/api/admin-panel/subjects/', {
@@ -715,8 +714,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
     def test_chapter_viewset_scoping_and_slug_autogen(self):
         self.client.force_authenticate(user=self.admin)
-        exam = Exam.objects.create(name='Olympiad', slug='olympiad')
-        cls = AcademicClass.objects.create(name='Junior', slug='junior', code='JR', exam=exam)
+        cls = AcademicClass.objects.create(name='Junior', slug='junior', code='JR')
         subj = Subject.objects.create(name='Astronomy', slug='astronomy', academic_class=cls)
 
         # Create chapter
@@ -740,26 +738,26 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         exam1 = Exam.objects.create(name='Exam A', slug='exam-a')
         exam2 = Exam.objects.create(name='Exam B', slug='exam-b')
 
-        cls_a = AcademicClass.objects.create(name='Class A1', slug='ca1', code='CA1', exam=exam1)
-        cls_b = AcademicClass.objects.create(name='Class B1', slug='cb1', code='CB1', exam=exam2)
+        cls_a = AcademicClass.objects.create(name='Class A1', slug='ca1', code='CA1')
+        cls_b = AcademicClass.objects.create(name='Class B1', slug='cb1', code='CB1')
 
         subj_a = Subject.objects.create(name='Subject A', slug='sa', academic_class=cls_a)
         subj_b = Subject.objects.create(name='Subject B', slug='sb', academic_class=cls_b)
 
-        # Mismatch: course has exam1, but selected class is from exam2
-        res_mismatch = self.client.post('/api/admin-panel/courses/', {
-            'title': 'Invalid Exam Course',
+        # Standalone classes work across any Exam label
+        res_ok = self.client.post('/api/admin-panel/courses/', {
+            'title': 'Cross Exam Standalone Course',
             'exam': str(exam1.id),
             'classes': [str(cls_b.id)],
+            'subjects': [subj_b.id],
             'price': 100
         })
-        self.assertEqual(res_mismatch.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('classes', res_mismatch.data)
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED, res_ok.data)
 
         # Mismatch: subject does not belong to selected classes
         res_subj_mismatch = self.client.post('/api/admin-panel/courses/', {
             'title': 'Invalid Subject Course',
-            'exam': str(exam1.id),
+            'exam': str(exam2.id),
             'classes': [str(cls_a.id)],
             'subjects': [subj_b.id],
             'price': 100
@@ -912,7 +910,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         lecture_a = Lecture.objects.create(chapter=self.chapter, title='Physics Intro', lecture_number=1)
         dpp_a = DPP.objects.create(chapter=self.chapter, title='Physics DPP 1', dpp_number=1)
 
-        class_b = AcademicClass.objects.create(name='Class 12 Scope', slug='class-12-scope', code='12S', exam=self.exam)
+        class_b = AcademicClass.objects.create(name='Class 12 Scope', slug='class-12-scope', code='12S')
         subject_b = Subject.objects.create(name='Chemistry Scope', slug='chem-scope', academic_class=class_b)
         chapter_b = Chapter.objects.create(subject=subject_b, name='Organic Chem Scope', slug='organic-chem-scope', order=1)
         lecture_b = Lecture.objects.create(chapter=chapter_b, title='Organic Intro', lecture_number=1)
@@ -1067,13 +1065,12 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
             self.assertTrue(mock_upload.called)
 
     def test_admin_create_academic_class_auto_generates_code(self):
-        """Creating an academic class with only exam and name succeeds and automatically generates unique code."""
+        """Creating an academic class with only name succeeds and automatically generates unique code."""
         self.client.force_authenticate(user=self.admin)
         url = '/api/admin-panel/classes/'
 
-        # 1. Create with only exam and name
+        # 1. Create with only name
         res1 = self.client.post(url, {
-            'exam': self.exam.id,
             'name': 'Class 9 Foundation',
         })
         self.assertEqual(res1.status_code, status.HTTP_201_CREATED, res1.data)
@@ -1081,26 +1078,22 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res1.data['code'], 'class9foundation')
         self.assertEqual(res1.data['slug'], 'class-9-foundation')
 
-        # 2. Create another with same base code name should generate unique code suffix (e.g. -2)
+        # 2. Create another with same base code name should fail on code duplicate
         res2 = self.client.post(url, {
-            'exam': self.exam.id,
             'name': 'Class 9 Foundation Advanced',
-            'code': 'class9foundation', # purposely supply existing code to see error
+            'code': 'class9foundation',
         })
         self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('already exists', str(res2.data))
 
         # 3. Create another with identical name should be blocked by case-insensitive name validation
         res3 = self.client.post(url, {
-            'exam': self.exam.id,
             'name': '   class 9 foundation   ',
         })
-        self.assertEqual(res3.status_code, status.HTTP_400_BAD_REQUEST) # Name already exists
+        self.assertEqual(res3.status_code, status.HTTP_400_BAD_REQUEST)
 
         # 4. Another class whose base code clashes gets unique suffix automatically
-        # Pre-occupy code 'class9foundation2' to test increment to 'class9foundation3' or '-2'
         res4 = self.client.post(url, {
-            'exam': self.exam.id,
             'name': 'Class 9 Foundation-Alt',
             'code': 'class9foundationalt',
         })
@@ -1108,7 +1101,6 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
         # Now create one without code whose slugified base matches 'class9foundationalt'
         res5 = self.client.post(url, {
-            'exam': self.exam.id,
             'name': 'Class-9-Foundation-Alt',
         })
         self.assertEqual(res5.status_code, status.HTTP_201_CREATED, res5.data)
@@ -1400,7 +1392,7 @@ class AdminCourseCreationAndImageUploadTests(APITestCase):
             role=User.Role.STUDENT
         )
         self.exam = Exam.objects.create(name='Upload Test Exam', slug='upload-test-exam')
-        self.academic_class = AcademicClass.objects.create(exam=self.exam, name='Class 11', slug='class-11', code='11')
+        self.academic_class, _ = get_or_create_academic_class('Class 11', code='11', slug='class-11')
         self.subject = Subject.objects.create(academic_class=self.academic_class, name='Physics', slug='physics')
 
     def _create_sample_image(self, format='PNG'):

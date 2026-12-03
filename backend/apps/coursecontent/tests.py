@@ -88,11 +88,16 @@ class CourseContentGatingTestCase(TestCase):
             order=1,
             is_published=True,
         )
+        from .models import Asset
+        mod_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/maths-quad-10.pdf', original_filename='maths-quad-10.pdf', size_bytes=1024, content_type='application/pdf')
+        mod_sol = Asset.objects.create(kind='PDF', r2_key='courses/modules/maths-quad-10-sol.pdf', original_filename='maths-quad-10-sol.pdf', size_bytes=1024, content_type='application/pdf')
+        prev_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/sample-preview.pdf', original_filename='sample-preview.pdf', size_bytes=1024, content_type='application/pdf')
+
         self.module_item = ContentItem.objects.create(
             section=self.modules_sec,
             title='Quadratic Equations Complete Module',
-            pdf='courses/modules/maths-quad-10.pdf',
-            solution_pdf='courses/modules/maths-quad-10-sol.pdf',
+            pdf_asset=mod_pdf,
+            solution_pdf_asset=mod_sol,
             order=1,
             is_published=True,
             is_free_preview=False,
@@ -100,7 +105,7 @@ class CourseContentGatingTestCase(TestCase):
         self.preview_item = ContentItem.objects.create(
             section=self.modules_sec,
             title='Sample Free Chapter Preview',
-            pdf='courses/modules/sample-preview.pdf',
+            pdf_asset=prev_pdf,
             order=2,
             is_published=True,
             is_free_preview=True,
@@ -127,14 +132,16 @@ class CourseContentGatingTestCase(TestCase):
             status=Video.Status.READY,
             is_published=True,
         )
+        aits_pdf = Asset.objects.create(kind='PDF', r2_key='tests/aits-01.pdf', original_filename='aits-01.pdf', size_bytes=1024, content_type='application/pdf')
+        aits_sol = Asset.objects.create(kind='PDF', r2_key='tests/aits-01-sol.pdf', original_filename='aits-01-sol.pdf', size_bytes=1024, content_type='application/pdf')
         self.exam_item = ContentItem.objects.create(
             section=self.test_sec,
             title='AITS Minor Test 01',
             exam=self.exam,
             is_exam=True,
             video=self.video,
-            pdf='tests/aits-01.pdf',
-            solution_pdf='tests/aits-01-sol.pdf',
+            pdf_asset=aits_pdf,
+            solution_pdf_asset=aits_sol,
             solution_release_at=timezone.now() + timedelta(days=2), # solution locked for 2 days
             order=1,
             is_published=True,
@@ -256,11 +263,14 @@ class SecureViewingTestCase(TestCase):
             is_published=True
         )
 
+        from .models import Asset
+        rot_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/rotational-dynamics.pdf', original_filename='rotational-dynamics.pdf', size_bytes=1024, content_type='application/pdf')
+        rot_sol = Asset.objects.create(kind='PDF', r2_key='courses/modules/rotational-dynamics-sol.pdf', original_filename='rotational-dynamics-sol.pdf', size_bytes=1024, content_type='application/pdf')
         self.item = ContentItem.objects.create(
             section=self.section,
             title='Rotational Dynamics Module',
-            pdf='courses/modules/rotational-dynamics.pdf',
-            solution_pdf='courses/modules/rotational-dynamics-sol.pdf',
+            pdf_asset=rot_pdf,
+            solution_pdf_asset=rot_sol,
             order=1,
             is_published=True,
             is_free_preview=False,
@@ -409,27 +419,39 @@ class Step14AssetAndSharingTestCase(TestCase):
             content_type='application/pdf',
             sha256='22' * 32,
         )
-        item = ContentItem.objects.create(
+        source_item = ContentItem.objects.create(
             section=self.section,
-            title='Dual Key Item',
-            pdf='legacy/key.pdf',
-            pdf_asset=asset
+            title='Source Item',
+            pdf_asset=asset,
         )
-        # Prefers asset.r2_key
-        self.assertEqual(resolve_pdf_key(item), 'assets/pdf/new_asset.pdf')
+        linked_item = ContentItem.objects.create(
+            section=self.section,
+            title='Linked Item',
+            source_item=source_item,
+            share_mode='LINK',
+        )
+        self.assertEqual(resolve_pdf_key(source_item), 'assets/pdf/new_asset.pdf')
+        self.assertEqual(resolve_pdf_key(linked_item), 'assets/pdf/new_asset.pdf')
 
-        # Falls back to legacy key when asset is None
-        item.pdf_asset = None
-        item.save()
-        self.assertEqual(resolve_pdf_key(item), 'legacy/key.pdf')
+        linked_item.source_item = None
+        linked_item.save()
+        self.assertEqual(resolve_pdf_key(linked_item), '')
 
     def test_sharing_link_mode_and_idempotency(self):
         self.client.force_authenticate(user=self.admin)
+        from apps.coursecontent.models import Asset
+        asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='materials/test.pdf',
+            original_filename='test.pdf',
+            size_bytes=1024,
+            content_type='application/pdf',
+        )
         test = Test.objects.create(title='Calculus Test', total_marks=100)
         item = ContentItem.objects.create(
             section=self.section,
             title='Item To Share',
-            pdf='materials/test.pdf',
+            pdf_asset=asset,
             exam=test,
             is_published=True
         )
@@ -538,7 +560,7 @@ class StudentSidePagesAndSecurityTests(TestCase):
         # Academics hierarchy
         self.exam, _ = Exam.objects.get_or_create(slug='jee-main-step7', defaults={'name': 'JEE Main Step7'})
         self.academic_class, _ = AcademicClass.objects.get_or_create(
-            exam=self.exam, slug='class-11-step7', defaults={'name': 'Class 11 Step7'}
+            slug='class-11-step7', defaults={'name': 'Class 11 Step7', 'code': 'class11s7'}
         )
         self.subject, _ = Subject.objects.get_or_create(
             academic_class=self.academic_class, slug='physics-step7', defaults={'name': 'Physics'}

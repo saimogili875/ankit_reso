@@ -32,7 +32,7 @@ interface CourseItem {
   description: string;
   thumbnail_url: string;
   image?: string;
-  exam_type: string;
+  exam_type: 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH';
   price: string | number;
   original_price: string | number;
   discount_badge: string;
@@ -53,7 +53,16 @@ interface CourseItem {
 interface OptionItem {
   id: string;
   name: string;
+  slug: string;
+}
+
+interface OptionItem {
+  id: string;
+  name: string;
   code?: string;
+  exam_id?: string;
+  exam_name?: string;
+  academic_class_id?: string;
   class_name?: string;
 }
 
@@ -94,6 +103,7 @@ export default function AdminCoursesPage() {
     subtitle: '',
     description: '',
     thumbnail_url: '/images/hero/slide-1.jpg',
+    exam_type: 'BOTH' as 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH',
     price: '0',
     original_price: '7999',
     discount_badge: '100% OFF (FREE)',
@@ -219,6 +229,7 @@ export default function AdminCoursesPage() {
       subtitle: '',
       description: '',
       thumbnail_url: '/images/hero/slide-1.jpg',
+      exam_type: 'BOTH',
       price: '0',
       original_price: '7999',
       discount_badge: '100% OFF (FREE)',
@@ -245,6 +256,7 @@ export default function AdminCoursesPage() {
       subtitle: course.subtitle || '',
       description: course.description || '',
       thumbnail_url: course.thumbnail_url || '/images/hero/slide-1.jpg',
+      exam_type: course.exam_type || 'BOTH',
       price: String(course.price ?? 0),
       original_price: String(course.original_price ?? 7999),
       discount_badge: course.discount_badge || '',
@@ -255,8 +267,8 @@ export default function AdminCoursesPage() {
       end_date: course.end_date || '',
       is_published: Boolean(course.is_published),
       allow_self_enrollment: course.allow_self_enrollment ?? true,
-      classes: (course.classes || []).map((c) => String(c)),
-      subjects: (course.subjects || []).map((s) => String(s)),
+      classes: (course.classes || []).map(String),
+      subjects: (course.subjects || []).map(String),
     });
     setIsModalOpen(true);
   };
@@ -301,6 +313,7 @@ export default function AdminCoursesPage() {
         subtitle: formData.subtitle.trim(),
         description: formData.description.trim(),
         thumbnail_url: formData.thumbnail_url.trim() || '/images/hero/slide-1.jpg',
+        exam_type: formData.exam_type,
         price: numPrice,
         original_price: numOriginalPrice,
         discount_badge: formData.discount_badge.trim(),
@@ -334,14 +347,14 @@ export default function AdminCoursesPage() {
           if (fieldEntries.length > 0) {
             message = fieldEntries
               .map(([k, v]) => {
-                const raw = Array.isArray(v) ? v.join(' ') : String(v);
-                let clean = raw;
-                if (clean.includes('Invalid pk')) {
-                  clean = `Please select valid ${k}.`;
-                }
                 const label = k.charAt(0).toUpperCase() + k.slice(1);
-                errorsMap[k] = clean;
-                return `${label}: ${clean}`;
+                let text = Array.isArray(v) ? v.join(' ') : String(v);
+                if (k === 'classes' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
+                  text = 'Please select valid academic classes.';
+                } else if (k === 'subjects' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
+                  text = 'Please select valid subjects.';
+                }
+                return `${label}: ${text}`;
               })
               .join(' | ');
           } else {
@@ -483,11 +496,10 @@ export default function AdminCoursesPage() {
 
       {feedback && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm border ${
-            feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-              : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-          }`}
+          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm border ${feedback.type === 'success'
+            ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+            : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+            }`}
         >
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? <CheckCircle className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -628,11 +640,10 @@ export default function AdminCoursesPage() {
                 <button
                   type="button"
                   onClick={() => setModalTab('details')}
-                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors ${
-                    modalTab === 'details'
-                      ? 'border-brand-500 text-brand-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors ${modalTab === 'details'
+                    ? 'border-brand-500 text-brand-400'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
                 >
                   Course Details
                 </button>
@@ -642,11 +653,10 @@ export default function AdminCoursesPage() {
                     setModalTab('test-series');
                     loadTestSeries(editingId);
                   }}
-                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 ${
-                    modalTab === 'test-series'
-                      ? 'border-brand-500 text-brand-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 ${modalTab === 'test-series'
+                    ? 'border-brand-500 text-brand-400'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                    }`}
                 >
                   <span>Test Series</span>
                   {testSeriesList.length > 0 && (
@@ -659,350 +669,296 @@ export default function AdminCoursesPage() {
             )}
 
             {modalTab === 'details' ? (
-            <form onSubmit={handleSave} className="p-6 overflow-y-auto space-y-4 flex-1">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Course Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="e.g. JEE Main + Advanced 2025 Complete Preparation Program"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Subtitle / Tagline</label>
-                <input
-                  type="text"
-                  value={formData.subtitle}
-                  onChange={(e) => setFormData({ ...formData, subtitle: e.target.value })}
-                  placeholder="e.g. Structured lectures, chapter notes, and mock tests for Class 11 & 12"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Course Description</label>
-                <textarea
-                  rows={3}
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Comprehensive syllabus overview and course methodology..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <form onSubmit={handleSave} className="p-6 overflow-y-auto space-y-4 flex-1">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Offer Price (₹)</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Title *</label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={formData.price}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9]/g, '');
-                      setFormData({ ...formData, price: val === '' ? '' : String(Number(val)) });
-                    }}
-                    placeholder="0"
+                    required
+                    value={formData.title}
+                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                    placeholder="e.g. JEE Main + Advanced 2025 Complete Preparation Program"
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
                   />
-                  {fieldErrors.price && <p className="text-xs text-rose-400 mt-1">{fieldErrors.price}</p>}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Original Price (₹)</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Subtitle / Tagline</label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={formData.original_price}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9]/g, '');
-                      setFormData({ ...formData, original_price: val === '' ? '' : String(Number(val)) });
-                    }}
-                    placeholder="7999"
+                    value={formData.subtitle}
+                    onChange={(e) => setFormData({ ...formData, subtitle: e.target.value })}
+                    placeholder="e.g. Structured lectures, chapter notes, and mock tests for Class 11 & 12"
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
                   />
-                  {fieldErrors.original_price && <p className="text-xs text-rose-400 mt-1">{fieldErrors.original_price}</p>}
                 </div>
 
-                {Number(formData.price) > Number(formData.original_price) && Number(formData.original_price) > 0 && (
-                  <p className="text-xs text-amber-400 font-medium col-span-full">
-                    ⚠️ Offer Price (₹{formData.price}) cannot exceed Original Price (₹{formData.original_price}).
-                  </p>
-                )}
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Description</label>
+                  <textarea
+                    rows={3}
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    placeholder="Comprehensive syllabus overview and course methodology..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                  />
+                </div>
 
-              {/* Academic Classes Selector */}
-              <div className="space-y-2 pt-1 border-t border-slate-800/80">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      Academic Classes ({formData.classes.length} selected)
+                {/* Dependent Classes Selection */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Enrolled Academic Classes
+                      <span className="ml-1.5 text-[11px] text-slate-500 font-normal">
+                        ({formData.classes.length} of {classesList.length} selected)
+                      </span>
                     </label>
-                    {formData.classes.length === 0 && (
-                      <span className="text-[11px] text-amber-400 font-medium">⚠️ No classes selected</span>
+                    {classesList.length > 0 && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, classes: classesList.map((c) => String(c.id)) })}
+                          className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-600">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, classes: [] })}
+                          className="text-slate-400 hover:text-slate-200 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      </div>
                     )}
                   </div>
-                  {classesList.length > 0 && (
-                    <div className="flex items-center gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, classes: classesList.map((c) => String(c.id)) })}
-                        className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
-                      >
-                        Select All
-                      </button>
-                      <span className="text-slate-600">|</span>
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, classes: [] })}
-                        className="text-slate-400 hover:text-slate-200 transition-colors"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
 
-                {classesList.length === 0 ? (
-                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
-                    <span>No academic classes found.</span>
-                    <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
-                      Create Classes in Modules →
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
-                    {classesList.map((cls) => {
-                      const clsId = String(cls.id);
-                      const isSelected = formData.classes.includes(clsId);
-                      return (
-                        <button
-                          key={clsId}
-                          type="button"
-                          onClick={() => {
-                            const next = isSelected
-                              ? formData.classes.filter((id) => id !== clsId)
-                              : [...formData.classes, clsId];
-                            setFormData({ ...formData, classes: next });
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${
-                            isSelected
+                  {classesList.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+                      <span>No academic classes found.</span>
+                      <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
+                        Create Classes in Modules →
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
+                      {classesList.map((cls) => {
+                        const clsId = String(cls.id);
+                        const isSelected = formData.classes.includes(clsId);
+                        return (
+                          <button
+                            key={clsId}
+                            type="button"
+                            onClick={() => {
+                              const next = isSelected
+                                ? formData.classes.filter((id) => id !== clsId)
+                                : [...formData.classes, clsId];
+                              setFormData({ ...formData, classes: next });
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${isSelected
                               ? 'bg-brand-500/20 text-brand-300 border-brand-500/50 shadow-sm'
                               : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-slate-200'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-brand-400' : 'bg-slate-600'}`} />
-                          <span>{cls.name}</span>
-                          {cls.code && <span className="text-[10px] opacity-60">({cls.code})</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {fieldErrors.classes && (
-                  <p className="text-xs text-rose-400 mt-1">{fieldErrors.classes}</p>
-                )}
-              </div>
+                              }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-brand-400' : 'bg-slate-600'}`} />
+                            <span>{cls.name}</span>
+                            {cls.code && <span className="text-[10px] opacity-60">({cls.code})</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {fieldErrors.classes && (
+                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.classes}</p>
+                  )}
+                </div>
 
-              {/* Academic Subjects Selector */}
-              <div className="space-y-2 pt-1 border-t border-slate-800/80">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      Subjects ({formData.subjects.length} selected)
+                {/* Dependent Subjects Selection */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Enrolled Subjects
+                      <span className="ml-1.5 text-[11px] text-slate-500 font-normal">
+                        ({formData.subjects.length} of {subjectsList.length} selected)
+                      </span>
                     </label>
-                    {formData.subjects.length === 0 && (
-                      <span className="text-[11px] text-amber-400 font-medium">⚠️ No subjects selected</span>
+                    {subjectsList.length > 0 && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, subjects: subjectsList.map((s) => String(s.id)) })}
+                          className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-600">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, subjects: [] })}
+                          className="text-slate-400 hover:text-slate-200 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      </div>
                     )}
                   </div>
-                  {subjectsList.length > 0 && (
-                    <div className="flex items-center gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, subjects: subjectsList.map((s) => String(s.id)) })}
-                        className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
-                      >
-                        Select All
-                      </button>
-                      <span className="text-slate-600">|</span>
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, subjects: [] })}
-                        className="text-slate-400 hover:text-slate-200 transition-colors"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
 
-                {subjectsList.length === 0 ? (
-                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
-                    <span>No subjects found.</span>
-                    <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
-                      Create Subjects in Modules →
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
-                    {subjectsList.map((sub) => {
-                      const subId = String(sub.id);
-                      const isSelected = formData.subjects.includes(subId);
-                      const label = sub.class_name ? `${sub.name} (${sub.class_name})` : sub.name;
-                      return (
-                        <button
-                          key={subId}
-                          type="button"
-                          onClick={() => {
-                            const next = isSelected
-                              ? formData.subjects.filter((id) => id !== subId)
-                              : [...formData.subjects, subId];
-                            setFormData({ ...formData, subjects: next });
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${
-                            isSelected
+                  {subjectsList.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+                      <span>No subjects found.</span>
+                      <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
+                        Create Subjects in Modules →
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
+                      {subjectsList.map((sub) => {
+                        const subId = String(sub.id);
+                        const isSelected = formData.subjects.includes(subId);
+                        const label = sub.class_name ? `${sub.name} (${sub.class_name})` : sub.name;
+                        return (
+                          <button
+                            key={subId}
+                            type="button"
+                            onClick={() => {
+                              const next = isSelected
+                                ? formData.subjects.filter((id) => id !== subId)
+                                : [...formData.subjects, subId];
+                              setFormData({ ...formData, subjects: next });
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${isSelected
                               ? 'bg-blue-500/20 text-blue-300 border-blue-500/50 shadow-sm'
                               : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-slate-200'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-blue-400' : 'bg-slate-600'}`} />
-                          <span>{label}</span>
-                        </button>
-                      );
-                    })}
+                              }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-blue-400' : 'bg-slate-600'}`} />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {fieldErrors.subjects && (
+                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.subjects}</p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-slate-800/80">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Start Date</label>
+                    <input
+                      type="date"
+                      value={formData.start_date}
+                      onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                    />
                   </div>
-                )}
-                {fieldErrors.subjects && (
-                  <p className="text-xs text-rose-400 mt-1">{fieldErrors.subjects}</p>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-slate-800/80">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Start Date</label>
-                  <input
-                    type="date"
-                    value={formData.start_date}
-                    onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">End Date (Optional)</label>
+                    <input
+                      type="date"
+                      value={formData.end_date}
+                      onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">End Date (Optional)</label>
-                  <input
-                    type="date"
-                    value={formData.end_date}
-                    onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                {/* Course Thumbnail Image Uploader */}
+                <div className="pt-1 border-t border-slate-800/80">
+                  <CourseImageUploader
+                    value={formData.thumbnail_url}
+                    onChange={(url) => setFormData({ ...formData, thumbnail_url: url })}
+                    onUploadingChange={setIsUploadingImage}
+                    disabled={isSaving}
                   />
+                  {fieldErrors.thumbnail_url && (
+                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.thumbnail_url}</p>
+                  )}
                 </div>
-              </div>
 
-              {/* Course Thumbnail Image Uploader */}
-              <div className="pt-1 border-t border-slate-800/80">
-                <CourseImageUploader
-                  value={formData.thumbnail_url}
-                  onChange={(url) => setFormData({ ...formData, thumbnail_url: url })}
-                  onUploadingChange={setIsUploadingImage}
-                  disabled={isSaving}
-                />
-                {fieldErrors.thumbnail_url && (
-                  <p className="text-xs text-rose-400 mt-1">{fieldErrors.thumbnail_url}</p>
-                )}
-              </div>
+                {/* Course Features List */}
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Features List</label>
+                  <div className="flex gap-2 mb-2">
+                    <input
+                      type="text"
+                      value={formData.newFeatureInput}
+                      onChange={(e) => setFormData({ ...formData, newFeatureInput: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddFeature(); } }}
+                      placeholder="e.g. 50+ Full-length Mock Tests with NTA CBT Analytics"
+                      className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                    />
+                    <Button type="button" onClick={handleAddFeature} size="sm" className="bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
+                      Add Feature
+                    </Button>
+                  </div>
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                    {formData.features.map((feat, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-2 rounded bg-slate-950 border border-slate-800/80 text-xs text-slate-300">
+                        <span>• {feat}</span>
+                        <button type="button" onClick={() => handleRemoveFeature(idx)} className="text-rose-400 hover:text-rose-300">✕</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
-              {/* Course Features List */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Course Features List</label>
-                <div className="flex gap-2 mb-2">
-                  <input
-                    type="text"
-                    value={formData.newFeatureInput}
-                    onChange={(e) => setFormData({ ...formData, newFeatureInput: e.target.value })}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddFeature(); } }}
-                    placeholder="e.g. 50+ Full-length Mock Tests with NTA CBT Analytics"
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                  <Button type="button" onClick={handleAddFeature} size="sm" className="bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
-                    Add Feature
+                {/* Status and Self-Enrollment Toggles */}
+                <div className="pt-2 border-t border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-medium text-slate-200 block">Publication Status</span>
+                      <span className="text-[11px] text-slate-500">Draft courses remain hidden from student catalog</span>
+                    </div>
+                    <select
+                      value={formData.is_published ? 'PUBLISHED' : 'DRAFT'}
+                      onChange={(e) => setFormData({ ...formData, is_published: e.target.value === 'PUBLISHED' })}
+                      className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
+                    >
+                      <option value="PUBLISHED">Published Live</option>
+                      <option value="DRAFT">Draft Only</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-medium text-slate-200 block">Allow Student Self-Enrollment</span>
+                      <span className="text-[11px] text-slate-500">If disabled, only admins can enroll students into this course</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={formData.allow_self_enrollment}
+                      onChange={(e) => setFormData({ ...formData, allow_self_enrollment: e.target.checked })}
+                      className="w-4 h-4 rounded border-slate-800 bg-slate-950 text-brand-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 flex justify-end gap-3 border-t border-slate-800">
+                  <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)} className="border-slate-800 text-slate-300">
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isSaving || isUploadingImage} className="bg-brand-600 hover:bg-brand-500 text-white">
+                    {isSaving ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        {editingId ? 'Updating...' : 'Creating...'}
+                      </>
+                    ) : isUploadingImage ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Uploading Image...
+                      </>
+                    ) : editingId ? (
+                      'Update Course'
+                    ) : (
+                      'Create Course'
+                    )}
                   </Button>
                 </div>
-                <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                  {formData.features.map((feat, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-2 rounded bg-slate-950 border border-slate-800/80 text-xs text-slate-300">
-                      <span>• {feat}</span>
-                      <button type="button" onClick={() => handleRemoveFeature(idx)} className="text-rose-400 hover:text-rose-300">✕</button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Status and Self-Enrollment Toggles */}
-              <div className="pt-2 border-t border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-medium text-slate-200 block">Publication Status</span>
-                    <span className="text-[11px] text-slate-500">Draft courses remain hidden from student catalog</span>
-                  </div>
-                  <select
-                    value={formData.is_published ? 'PUBLISHED' : 'DRAFT'}
-                    onChange={(e) => setFormData({ ...formData, is_published: e.target.value === 'PUBLISHED' })}
-                    className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="PUBLISHED">Published Live</option>
-                    <option value="DRAFT">Draft Only</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-medium text-slate-200 block">Allow Student Self-Enrollment</span>
-                    <span className="text-[11px] text-slate-500">If disabled, only admins can enroll students into this course</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formData.allow_self_enrollment}
-                    onChange={(e) => setFormData({ ...formData, allow_self_enrollment: e.target.checked })}
-                    className="w-4 h-4 rounded border-slate-800 bg-slate-950 text-brand-500"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-800 flex justify-end gap-3">
-                <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)} className="border-slate-800 text-slate-300">
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    isSaving ||
-                    isUploadingImage ||
-                    (Number(formData.price) > Number(formData.original_price) && Number(formData.original_price) > 0)
-                  }
-                  className="bg-brand-500 hover:bg-brand-600 text-white"
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      {editingId ? 'Updating...' : 'Creating...'}
-                    </>
-                  ) : isUploadingImage ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Uploading Image...
-                    </>
-                  ) : editingId ? (
-                    'Update Course'
-                  ) : (
-                    'Create Course'
-                  )}
-                </Button>
-              </div>
-            </form>
+              </form>
             ) : (
               <div className="p-6 overflow-y-auto space-y-6 flex-1">
                 {/* Form to add or edit a test series */}

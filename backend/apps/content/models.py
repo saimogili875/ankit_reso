@@ -8,7 +8,7 @@ from apps.academics.models import Topic, Lecture, Subject, Course, Chapter
 class Video(TimeStampedModel):
     """
     Video entity supporting both YOUTUBE and CLOUD (Cloudflare R2) storage backends.
-    Belongs to a Lecture (and optionally a Topic).
+    Attached via Lecture.video (single-direction Lecture -> Video) or ContentItem.video.
     Supports multi-rendition HLS transcoding (360p, 480p, 720p, 1080p).
     """
     class VideoSourceType(models.TextChoices):
@@ -22,7 +22,6 @@ class Video(TimeStampedModel):
         READY = 'READY', 'Ready for Playback'
         FAILED = 'FAILED', 'Transcoding Failed'
 
-    lecture = models.ForeignKey(Lecture, on_delete=models.CASCADE, related_name='videos', null=True, blank=True)
     topic = models.ForeignKey(Topic, on_delete=models.CASCADE, related_name='videos', null=True, blank=True)
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -191,7 +190,7 @@ class Doubt(TimeStampedModel):
 
 class ScheduleEvent(TimeStampedModel):
     """
-    Calendar and timetable items per course.
+    Calendar and timetable items targeting a Course or an individual Student.
     """
     class EventType(models.TextChoices):
         EXAM = 'EXAM', 'Exam / Mock Test'
@@ -206,7 +205,8 @@ class ScheduleEvent(TimeStampedModel):
         MEET = 'MEET', 'Google Meet'
         OTHER = 'OTHER', 'Other'
 
-    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='schedule_events')
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='schedule_events', null=True, blank=True)
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='personal_schedule_events', null=True, blank=True)
     event_type = models.CharField(max_length=30, choices=EventType.choices, default=EventType.OTHER)
     live_platform = models.CharField(
         max_length=30,
@@ -243,6 +243,8 @@ class ScheduleEvent(TimeStampedModel):
 
     def clean(self):
         super().clean()
+        if not self.course_id and not self.student_id:
+            raise ValidationError({'course': 'Schedule event must target either a Course or a Student.'})
         if self.event_type == self.EventType.LIVE_CLASS:
             if not self.start_time:
                 raise ValidationError({'start_time': 'Start time is required for a Live Class.'})

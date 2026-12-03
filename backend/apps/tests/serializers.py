@@ -31,6 +31,7 @@ class TestListSerializer(serializers.ModelSerializer):
             'duration_minutes', 'total_marks', 'cutoff_score',
             'start_time', 'end_time', 'publish_results_immediately',
             'is_published', 'exam', 'exam_name', 'course', 'course_title',
+            'audience', 'audience_courses', 'audience_students',
             'question_count', 'user_attempt', 'created_at'
         ]
 

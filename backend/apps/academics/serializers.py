@@ -14,8 +14,6 @@ class SubjectSerializer(serializers.ModelSerializer):
     academic_class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
     class_id = serializers.UUIDField(source='academic_class.id', read_only=True, allow_null=True)
     class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
-    exam_id = serializers.UUIDField(source='academic_class.exam.id', read_only=True, allow_null=True)
-    exam_name = serializers.CharField(source='academic_class.exam.name', read_only=True, default='')
     subject_label = serializers.SerializerMethodField()
 
     class Meta:
@@ -23,7 +21,7 @@ class SubjectSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'slug', 'icon', 'color_hex', 'order',
             'academic_class_id', 'academic_class_name',
-            'class_id', 'class_name', 'exam_id', 'exam_name',
+            'class_id', 'class_name',
             'subject_label',
         ]
 
@@ -47,8 +45,7 @@ class CourseSerializer(serializers.ModelSerializer):
     subjects = SubjectSerializer(many=True, read_only=True)
     category_slug = serializers.CharField(source='category.slug', read_only=True, default='')
     category_name = serializers.CharField(source='category.name', read_only=True, default='')
-    academic_class_name = serializers.CharField(source='academic_class.name', read_only=True, default='')
-    academic_class_slug = serializers.CharField(source='academic_class.slug', read_only=True, default='')
+    exam_name = serializers.CharField(source='exam.name', read_only=True, default='')
     features_list = serializers.SerializerMethodField()
     addons = serializers.SerializerMethodField()
     is_enrolled = serializers.SerializerMethodField()
@@ -57,12 +54,11 @@ class CourseSerializer(serializers.ModelSerializer):
         model = Course
         fields = [
             'id', 'title', 'slug', 'subtitle', 'tagline', 'description',
-            'image', 'thumbnail_url', 'exam_type', 'price', 'original_price',
+            'image', 'thumbnail_url', 'exam', 'exam_name', 'exam_type', 'price', 'original_price',
             'discount_badge', 'is_free', 'features', 'features_list', 'addons',
             'has_live_classes', 'display_order', 'start_date', 'end_date',
             'is_published', 'allow_self_enrollment',
             'category', 'category_slug', 'category_name',
-            'academic_class', 'academic_class_name', 'academic_class_slug',
             'classes', 'subjects', 'is_enrolled', 'created_at'
         ]
 

@@ -32,6 +32,7 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
         model = ContentItem
         fields = [
             'id',
+            'course',
             'section',
             'title',
             'description',
@@ -42,8 +43,6 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'chapter',
             'year',
             'group_label',
-            'pdf',
-            'solution_pdf',
             'pdf_asset',
             'solution_pdf_asset',
             'pdf_asset_details',
@@ -169,10 +168,10 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
     Student-facing serializer. Strictly gates locked content:
     Non-enrolled students only receive metadata, never protected PDF keys, video URLs or exams.
     """
-    section_type = serializers.CharField(source='section.section_type', read_only=True)
+    section_type = serializers.SerializerMethodField()
     chapter_id = serializers.UUIDField(source='chapter.id', read_only=True, allow_null=True)
     chapter_name = serializers.CharField(source='chapter.name', read_only=True, allow_null=True)
-    subject_id = serializers.UUIDField(source='subject.id', read_only=True, allow_null=True)
+    subject_id = serializers.IntegerField(source='subject.id', read_only=True, allow_null=True)
     subject_name = serializers.CharField(source='subject.name', read_only=True, allow_null=True)
     academic_class_name = serializers.CharField(source='subject.academic_class.name', read_only=True, allow_null=True)
     has_pdf = serializers.SerializerMethodField()
@@ -190,6 +189,7 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
         model = ContentItem
         fields = [
             'id',
+            'course',
             'section',
             'section_type',
             'title',
@@ -220,6 +220,9 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
             'release_at',
             'solution_release_at',
         ]
+
+    def get_section_type(self, obj: ContentItem) -> str | None:
+        return obj.section.section_type if obj.section else None
 
     def _is_enrolled(self) -> bool:
         request = self.context.get('request')

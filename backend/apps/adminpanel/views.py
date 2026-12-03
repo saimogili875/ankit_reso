@@ -26,10 +26,11 @@ from datetime import timedelta
 from storage.service import storage_service
 from apps.accounts.models import User
 from apps.accounts.permissions import IsAdminRole
-from apps.coursecontent.models import Asset, ContentItem
+from apps.coursecontent.models import Asset, ContentItem, CourseSection
 from apps.academics.models import (
-    Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, Enrollment,
-    CourseCategory, CourseFeature, CourseAddon
+    Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, CourseChapter, Enrollment,
+    CourseCategory, CourseFeature, CourseAddon,
+    get_or_create_academic_class, get_or_create_subject, get_or_create_chapter,
 )
 from apps.academics.services import process_and_upload_course_image
 from apps.content.models import (
@@ -198,15 +199,13 @@ class OptionsView(APIView):
         if exam_id:
             exams_qs = exams_qs.filter(id=exam_id)
 
-        classes_qs = AcademicClass.objects.select_related('exam').all().order_by('order', 'name')
+        classes_qs = AcademicClass.objects.all().order_by('order', 'name')
         if course_id:
-            classes_qs = classes_qs.filter(courses__id=course_id)
-        if exam_id:
-            classes_qs = classes_qs.filter(exam_id=exam_id)
+            classes_qs = classes_qs.filter(courses__id=course_id).distinct()
         if class_id:
             classes_qs = classes_qs.filter(id=class_id)
 
-        subjects_qs = Subject.objects.select_related('academic_class__exam').all().order_by('order', 'name')
+        subjects_qs = Subject.objects.select_related('academic_class').all().order_by('order', 'name')
         if course_id:
             course = Course.objects.filter(id=course_id).first()
             if course:
@@ -216,25 +215,24 @@ class OptionsView(APIView):
                 ).distinct()
             else:
                 subjects_qs = subjects_qs.none()
-        if exam_id:
-            subjects_qs = subjects_qs.filter(academic_class__exam_id=exam_id)
         if class_id:
             subjects_qs = subjects_qs.filter(academic_class_id=class_id)
         if subject_id:
             subjects_qs = subjects_qs.filter(id=subject_id)
 
-        chapters_qs = Chapter.objects.select_related('subject__academic_class__exam', 'category').all().order_by('subject__name', 'order', 'name')
+        chapters_qs = Chapter.objects.select_related('subject__academic_class', 'category').all().order_by('subject__name', 'order', 'name')
         if course_id:
             course = Course.objects.filter(id=course_id).first()
             if course:
-                chapters_qs = chapters_qs.filter(
-                    Q(subject__in=course.subjects.all()) |
-                    Q(subject__academic_class__in=course.classes.all())
-                ).distinct()
+                if CourseChapter.objects.filter(course=course).exists():
+                    chapters_qs = chapters_qs.filter(course_links__course=course).distinct()
+                else:
+                    chapters_qs = chapters_qs.filter(
+                        Q(subject__in=course.subjects.all()) |
+                        Q(subject__academic_class__in=course.classes.all())
+                    ).distinct()
             else:
                 chapters_qs = chapters_qs.none()
-        if exam_id:
-            chapters_qs = chapters_qs.filter(subject__academic_class__exam_id=exam_id)
         if class_id:
             chapters_qs = chapters_qs.filter(subject__academic_class_id=class_id)
         if subject_id:
@@ -245,16 +243,12 @@ class OptionsView(APIView):
             categories_qs = categories_qs.filter(subject_id=subject_id)
         elif class_id:
             categories_qs = categories_qs.filter(subject__academic_class_id=class_id)
-        elif exam_id:
-            categories_qs = categories_qs.filter(subject__academic_class__exam_id=exam_id)
 
         topics_qs = Topic.objects.select_related('chapter__subject').all().order_by('order', 'name')
         if subject_id:
             topics_qs = topics_qs.filter(chapter__subject_id=subject_id)
         elif class_id:
             topics_qs = topics_qs.filter(chapter__subject__academic_class_id=class_id)
-        elif exam_id:
-            topics_qs = topics_qs.filter(chapter__subject__academic_class__exam_id=exam_id)
 
         courses = Course.objects.all().order_by('-created_at').values('id', 'title', 'slug')
         lectures = Lecture.objects.select_related('chapter').all().order_by('chapter__name', 'lecture_number')
@@ -273,8 +267,6 @@ class OptionsView(APIView):
                 'code': c.code,
                 'slug': c.slug,
                 'order': c.order,
-                'exam_id': str(c.exam.id),
-                'exam_name': c.exam.name,
             }
             for c in classes_qs
         ]
@@ -288,8 +280,6 @@ class OptionsView(APIView):
                 'order': s.order,
                 'academic_class_id': str(s.academic_class.id) if s.academic_class else None,
                 'class_name': s.academic_class.name if s.academic_class else '',
-                'exam_id': str(s.academic_class.exam.id) if (s.academic_class and s.academic_class.exam) else None,
-                'exam_name': s.academic_class.exam.name if (s.academic_class and s.academic_class.exam) else '',
                 'subject_label': f"{s.academic_class.name} · {s.name}" if s.academic_class else s.name,
             }
             for s in subjects_qs
@@ -319,8 +309,6 @@ class OptionsView(APIView):
                 'subject_label': f"{ch.subject.academic_class.name} · {ch.subject.name}" if (ch.subject and ch.subject.academic_class) else (ch.subject.name if ch.subject else ''),
                 'class_id': str(ch.subject.academic_class.id) if (ch.subject and ch.subject.academic_class) else None,
                 'class_name': ch.subject.academic_class.name if (ch.subject and ch.subject.academic_class) else None,
-                'exam_id': str(ch.subject.academic_class.exam.id) if (ch.subject and ch.subject.academic_class and ch.subject.academic_class.exam) else None,
-                'exam_name': ch.subject.academic_class.exam.name if (ch.subject and ch.subject.academic_class and ch.subject.academic_class.exam) else None,
             }
             for ch in chapters_qs
         ]
@@ -347,41 +335,33 @@ class OptionsView(APIView):
             for l in lectures
         ]
 
-        # Build cascading tree
-        all_exams = Exam.objects.filter(is_active=True).prefetch_related(
-            'classes__subjects__chapters'
+        # Build cascading Class > Subject > Chapter tree
+        all_classes = AcademicClass.objects.prefetch_related(
+            'subjects__chapters'
         ).order_by('order', 'name')
 
         tree = []
-        for e in all_exams:
-            e_node = {
-                'id': str(e.id),
-                'name': e.name,
-                'slug': e.slug,
-                'classes': []
+        for c in all_classes:
+            c_node = {
+                'id': str(c.id),
+                'name': c.name,
+                'code': c.code,
+                'slug': c.slug,
+                'subjects': []
             }
-            for c in e.classes.all():
-                c_node = {
-                    'id': str(c.id),
-                    'name': c.name,
-                    'code': c.code,
-                    'slug': c.slug,
-                    'subjects': []
+            for s in c.subjects.all():
+                s_node = {
+                    'id': s.id,
+                    'name': s.name,
+                    'slug': s.slug,
+                    'label': f"{c.name} · {s.name}",
+                    'chapters': [
+                        {'id': str(ch.id), 'name': ch.name, 'slug': ch.slug}
+                        for ch in s.chapters.all()
+                    ]
                 }
-                for s in c.subjects.all():
-                    s_node = {
-                        'id': s.id,
-                        'name': s.name,
-                        'slug': s.slug,
-                        'label': f"{c.name} · {s.name}",
-                        'chapters': [
-                            {'id': str(ch.id), 'name': ch.name, 'slug': ch.slug}
-                            for ch in s.chapters.all()
-                        ]
-                    }
-                    c_node['subjects'].append(s_node)
-                e_node['classes'].append(c_node)
-            tree.append(e_node)
+                c_node['subjects'].append(s_node)
+            tree.append(c_node)
 
         return Response({
             'exams': exams_data,
@@ -547,28 +527,22 @@ class ExamViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
         exam = self.get_object()
-        classes = exam.classes.all()
-        subjects_count = Subject.objects.filter(academic_class__exam=exam).count()
-        chapters_count = Chapter.objects.filter(subject__academic_class__exam=exam).count()
         courses_count = Course.objects.filter(exam=exam).count()
+        tests_count = Test.objects.filter(exam=exam).count()
         return Response({
             'exam_id': str(exam.id),
             'exam_name': exam.name,
-            'classes_count': classes.count(),
-            'subjects_count': subjects_count,
-            'chapters_count': chapters_count,
             'courses_count': courses_count,
+            'tests_count': tests_count,
         }, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         exam = self.get_object()
         confirm = request.query_params.get('confirm') == 'true'
-        classes_count = exam.classes.count()
         courses_count = Course.objects.filter(exam=exam).count()
-        if (classes_count > 0 or courses_count > 0) and not confirm:
+        if courses_count > 0 and not confirm:
             return Response({
-                'error': f"Exam '{exam.name}' has {classes_count} classes and {courses_count} courses. Pass ?confirm=true to delete.",
-                'classes_count': classes_count,
+                'error': f"Exam '{exam.name}' is tagged on {courses_count} courses. Pass ?confirm=true to delete.",
                 'courses_count': courses_count,
             }, status=status.HTTP_400_BAD_REQUEST)
         return super().destroy(request, *args, **kwargs)
@@ -594,19 +568,37 @@ class SubjectViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminSubjectSerializer
     pagination_class = None
-    queryset = Subject.objects.select_related('academic_class__exam').all().order_by('order', 'name')
+    queryset = Subject.objects.select_related('academic_class').all().order_by('order', 'name')
     filter_backends = [filters.SearchFilter]
     search_fields = ['name', 'slug', 'academic_class__name']
 
     def get_queryset(self):
         qs = super().get_queryset()
         class_id = self.request.query_params.get('academic_class') or self.request.query_params.get('class')
-        exam_id = self.request.query_params.get('exam')
         if class_id:
             qs = qs.filter(academic_class_id=class_id)
-        if exam_id:
-            qs = qs.filter(academic_class__exam_id=exam_id)
         return qs
+
+    @action(detail=False, methods=['post'], url_path='get-or-create')
+    def get_or_create_subject_action(self, request):
+        class_id = request.data.get('academic_class') or request.data.get('class_id')
+        name = (request.data.get('name') or '').strip()
+        course_id = request.data.get('course_id') or request.data.get('course')
+        if not class_id or not name:
+            return Response({'error': 'academic_class and name are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        academic_class = AcademicClass.objects.filter(id=class_id).first()
+        if not academic_class:
+            return Response({'error': 'AcademicClass not found.'}, status=status.HTTP_404_NOT_FOUND)
+        subject, created = get_or_create_subject(academic_class, name)
+        if course_id:
+            course = Course.objects.filter(id=course_id).first()
+            if course:
+                course.classes.add(academic_class)
+                course.subjects.add(subject)
+        return Response(
+            {**AdminSubjectSerializer(subject).data, 'created': created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
 
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
@@ -619,7 +611,6 @@ class SubjectViewSet(viewsets.ModelViewSet):
             'subject_id': subject.id,
             'subject_name': subject.name,
             'class_name': subject.academic_class.name if subject.academic_class else '',
-            'exam_name': subject.academic_class.exam.name if (subject.academic_class and subject.academic_class.exam) else '',
             'chapters_count': chapters_count,
             'categories_count': categories_count,
             'questions_count': questions_count,
@@ -862,6 +853,131 @@ class CourseViewSet(viewsets.ModelViewSet):
         from apps.academics.serializers import CourseSerializer
         return Response(CourseSerializer(course).data)
 
+    @action(detail=True, methods=['get'], url_path='tree')
+    def content_tree(self, request, pk=None):
+        """
+        Returns ONLY this course's Class -> Subject -> Chapter tree and content counts per chapter
+        across the four content kinds: modules, lectures, dpps, short_notes.
+        """
+        course = self.get_object()
+        classes = list(course.classes.all().order_by('order', 'name'))
+        course_subject_ids = set(course.subjects.values_list('id', flat=True))
+        linked_chapters = list(
+            CourseChapter.objects.filter(course=course).select_related('chapter__subject__academic_class').order_by('order', 'chapter__order', 'chapter__name')
+        )
+        linked_chapter_map = {}
+        for cc in linked_chapters:
+            linked_chapter_map.setdefault(cc.chapter.subject_id, []).append(cc.chapter)
+
+        subjects_qs = Subject.objects.filter(academic_class__in=classes).select_related('academic_class').order_by('order', 'name')
+        if course_subject_ids:
+            subjects_qs = subjects_qs.filter(Q(id__in=course_subject_ids) | Q(chapters__course_links__course=course)).distinct()
+
+        subjects_by_class = {}
+        for s in subjects_qs:
+            subjects_by_class.setdefault(s.academic_class_id, []).append(s)
+
+        # Precompute counts per chapter scoped to this course
+        chap_ids = [cc.chapter_id for cc in linked_chapters]
+        if not chap_ids:
+            all_chaps = Chapter.objects.filter(subject__in=subjects_qs).order_by('order', 'name')
+            for ch in all_chaps:
+                linked_chapter_map.setdefault(ch.subject_id, []).append(ch)
+            chap_ids = [ch.id for ch in all_chaps]
+
+        modules_counts = dict(
+            ContentItem.objects.filter(
+                Q(course=course) | Q(section__course=course),
+                section__section_type='MODULES',
+                chapter_id__in=chap_ids,
+            ).values_list('chapter_id').annotate(c=Count('id')).values_list('chapter_id', 'c')
+        )
+        short_notes_counts = dict(
+            ContentItem.objects.filter(
+                Q(course=course) | Q(section__course=course),
+                section__section_type='SHORT_NOTES',
+                chapter_id__in=chap_ids,
+            ).values_list('chapter_id').annotate(c=Count('id')).values_list('chapter_id', 'c')
+        )
+        lecture_counts = dict(
+            Lecture.objects.filter(
+                Q(course=course) | Q(course__isnull=True),
+                chapter_id__in=chap_ids,
+            ).values_list('chapter_id').annotate(c=Count('id')).values_list('chapter_id', 'c')
+        )
+        dpp_counts = dict(
+            DPP.objects.filter(
+                Q(course=course) | Q(course__isnull=True),
+                chapter_id__in=chap_ids,
+            ).values_list('chapter_id').annotate(c=Count('id')).values_list('chapter_id', 'c')
+        )
+
+        tree = []
+        for cls in classes:
+            cls_subjects = []
+            for subj in subjects_by_class.get(cls.id, []):
+                chaps_list = []
+                for ch in linked_chapter_map.get(subj.id, []):
+                    chaps_list.append({
+                        'id': str(ch.id),
+                        'name': ch.name,
+                        'slug': ch.slug,
+                        'order': ch.order,
+                        'counts': {
+                            'modules': modules_counts.get(ch.id, 0),
+                            'lectures': lecture_counts.get(ch.id, 0),
+                            'dpps': dpp_counts.get(ch.id, 0),
+                            'short_notes': short_notes_counts.get(ch.id, 0),
+                        }
+                    })
+                cls_subjects.append({
+                    'id': subj.id,
+                    'name': subj.name,
+                    'slug': subj.slug,
+                    'chapters': chaps_list,
+                })
+            tree.append({
+                'id': str(cls.id),
+                'name': cls.name,
+                'slug': cls.slug,
+                'code': cls.code,
+                'subjects': cls_subjects,
+            })
+
+        return Response({'course_id': str(course.id), 'course_title': course.title, 'classes': tree}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='add-subject')
+    def add_subject(self, request, pk=None):
+        course = self.get_object()
+        class_id = request.data.get('academic_class') or request.data.get('class_id')
+        name = (request.data.get('name') or '').strip()
+        if not class_id or not name:
+            return Response({'error': 'academic_class and name are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        academic_class = AcademicClass.objects.filter(id=class_id).first()
+        if not academic_class:
+            return Response({'error': 'AcademicClass not found.'}, status=status.HTTP_404_NOT_FOUND)
+        subject, created = get_or_create_subject(academic_class, name)
+        course.classes.add(academic_class)
+        course.subjects.add(subject)
+        return Response({**AdminSubjectSerializer(subject).data, 'created': created}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='add-chapter')
+    def add_chapter(self, request, pk=None):
+        course = self.get_object()
+        subject_id = request.data.get('subject') or request.data.get('subject_id')
+        name = (request.data.get('name') or '').strip()
+        if not subject_id or not name:
+            return Response({'error': 'subject and name are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        subject = Subject.objects.filter(id=subject_id).first()
+        if not subject:
+            return Response({'error': 'Subject not found.'}, status=status.HTTP_404_NOT_FOUND)
+        chapter, created = get_or_create_chapter(subject, name)
+        if subject.academic_class_id:
+            course.classes.add(subject.academic_class_id)
+        course.subjects.add(subject)
+        CourseChapter.objects.get_or_create(course=course, chapter=chapter, defaults={'order': course.course_chapters.count()})
+        return Response({**AdminChapterSerializer(chapter).data, 'created': created}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
     @action(detail=True, methods=['post'], url_path='sync-addons')
     def sync_addons(self, request, pk=None):
         course = self.get_object()
@@ -916,16 +1032,25 @@ class AcademicClassViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminAcademicClassSerializer
     pagination_class = None
-    queryset = AcademicClass.objects.select_related('exam').all().order_by('order', 'name')
+    queryset = AcademicClass.objects.all().order_by('order', 'name')
     filter_backends = [filters.SearchFilter]
     search_fields = ['name', 'code']
 
-    def get_queryset(self):
-        qs = super().get_queryset()
-        exam_id = self.request.query_params.get('exam')
-        if exam_id:
-            qs = qs.filter(exam_id=exam_id)
-        return qs
+    @action(detail=False, methods=['post'], url_path='get-or-create')
+    def get_or_create_class(self, request):
+        name = (request.data.get('name') or '').strip()
+        if not name:
+            return Response({'error': 'Class name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        cls, created = get_or_create_academic_class(
+            name=name,
+            code=request.data.get('code') or None,
+            slug=request.data.get('slug') or None,
+            order=int(request.data.get('order', 0) or 0),
+        )
+        return Response(
+            {**AdminAcademicClassSerializer(cls).data, 'created': created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
 
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
@@ -936,8 +1061,6 @@ class AcademicClassViewSet(viewsets.ModelViewSet):
         return Response({
             'class_id': str(cls.id),
             'class_name': cls.name,
-            'exam_id': str(cls.exam.id) if cls.exam else None,
-            'exam_name': cls.exam.name if cls.exam else '',
             'subjects_count': subjects_count,
             'chapters_count': chapters_count,
             'courses_count': courses_count,
@@ -959,7 +1082,7 @@ class QuestionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminQuestionSerializer
     pagination_class = AdminPagination
-    queryset = Question.objects.select_related('subject__academic_class__exam', 'chapter__subject', 'topic').prefetch_related('options', 'pyq_meta__exam').all().order_by('-created_at')
+    queryset = Question.objects.select_related('subject__academic_class', 'chapter__subject', 'topic').prefetch_related('options', 'pyq_meta__exam').all().order_by('-created_at')
     filter_backends = [filters.SearchFilter]
     search_fields = ['question_text', 'chapter__name', 'subject__name']
 
@@ -1029,14 +1152,11 @@ class QuestionViewSet(viewsets.ModelViewSet):
             if diff:
                 qs = qs.filter(difficulty=diff)
 
-        # 3. Exam
+        # 3. Exam tag (via PYQ)
         if 'exam' not in exclude_fields:
             exam_id = params.get('exam')
             if exam_id:
-                qs = qs.filter(
-                    Q(subject__academic_class__exam_id=exam_id) |
-                    Q(chapter__subject__academic_class__exam_id=exam_id)
-                )
+                qs = qs.filter(pyq_meta__exam_id=exam_id)
 
         # 4. Class
         if 'class' not in exclude_fields:
@@ -1117,8 +1237,6 @@ class QuestionViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='tree')
     def tree(self, request):
-        from apps.academics.models import Exam
-
         chapter_counts = dict(
             Question.objects.values_list('chapter_id')
             .annotate(c=Count('id'))
@@ -1131,51 +1249,39 @@ class QuestionViewSet(viewsets.ModelViewSet):
             .values_list('subject_id', 'c')
         )
 
-        exams = Exam.objects.prefetch_related('classes__subjects__chapters').all().order_by('name')
+        classes = AcademicClass.objects.prefetch_related('subjects__chapters').all().order_by('order', 'name')
         result = []
-        for exam in exams:
-            exam_data = {
-                'id': str(exam.id),
-                'name': exam.name,
-                'slug': exam.slug,
+        for cls in classes:
+            cls_data = {
+                'id': str(cls.id),
+                'name': cls.name,
+                'slug': cls.slug,
                 'questions_count': 0,
-                'classes': []
+                'subjects': []
             }
-            exam_total = 0
-            for cls in exam.classes.all():
-                cls_data = {
-                    'id': str(cls.id),
-                    'name': cls.name,
-                    'slug': cls.slug,
-                    'questions_count': 0,
-                    'subjects': []
-                }
-                cls_total = 0
-                for subj in cls.subjects.all():
-                    subj_total = subject_direct_counts.get(subj.id, 0)
-                    chapters_list = []
-                    for chap in subj.chapters.all():
-                        c_count = chapter_counts.get(chap.id, 0)
-                        subj_total += c_count
-                        chapters_list.append({
-                            'id': str(chap.id),
-                            'name': chap.name,
-                            'slug': chap.slug,
-                            'questions_count': c_count,
-                        })
-                    cls_total += subj_total
-                    cls_data['subjects'].append({
-                        'id': subj.id,
-                        'name': subj.name,
-                        'slug': subj.slug,
-                        'questions_count': subj_total,
-                        'chapters': chapters_list,
+            cls_total = 0
+            for subj in cls.subjects.all():
+                subj_total = subject_direct_counts.get(subj.id, 0)
+                chapters_list = []
+                for chap in subj.chapters.all():
+                    c_count = chapter_counts.get(chap.id, 0)
+                    subj_total += c_count
+                    chapters_list.append({
+                        'id': str(chap.id),
+                        'name': chap.name,
+                        'slug': chap.slug,
+                        'questions_count': c_count,
                     })
-                cls_data['questions_count'] = cls_total
-                exam_total += cls_total
-                exam_data['classes'].append(cls_data)
-            exam_data['questions_count'] = exam_total
-            result.append(exam_data)
+                cls_total += subj_total
+                cls_data['subjects'].append({
+                    'id': subj.id,
+                    'name': subj.name,
+                    'slug': subj.slug,
+                    'questions_count': subj_total,
+                    'chapters': chapters_list,
+                })
+            cls_data['questions_count'] = cls_total
+            result.append(cls_data)
 
         return Response(result, status=status.HTTP_200_OK)
 
@@ -1241,7 +1347,7 @@ class ChapterViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminChapterSerializer
     pagination_class = AdminPagination
-    queryset = Chapter.objects.select_related('subject__academic_class__exam', 'category').all().order_by('subject__name', 'order', 'name')
+    queryset = Chapter.objects.select_related('subject__academic_class', 'category').all().order_by('subject__name', 'order', 'name')
     filter_backends = [filters.SearchFilter]
     search_fields = ['name', 'subject__name', 'description']
 
@@ -1251,38 +1357,66 @@ class ChapterViewSet(viewsets.ModelViewSet):
         if course_id:
             course = Course.objects.filter(id=course_id).first()
             if course:
-                qs = qs.filter(
-                    Q(subject__in=course.subjects.all()) |
-                    Q(subject__academic_class__in=course.classes.all())
-                ).distinct()
+                if CourseChapter.objects.filter(course=course).exists():
+                    qs = qs.filter(course_links__course=course).distinct()
+                else:
+                    qs = qs.filter(
+                        Q(subject__in=course.subjects.all()) |
+                        Q(subject__academic_class__in=course.classes.all())
+                    ).distinct()
             else:
                 qs = qs.none()
 
         subject_id = self.request.query_params.get('subject')
         class_id = self.request.query_params.get('academic_class') or self.request.query_params.get('class')
-        exam_id = self.request.query_params.get('exam')
 
         if subject_id:
             qs = qs.filter(subject_id=subject_id)
         if class_id:
             qs = qs.filter(subject__academic_class_id=class_id)
-        if exam_id:
-            qs = qs.filter(subject__academic_class__exam_id=exam_id)
         return qs
 
-    def perform_create(self, serializer):
-        course_id = self.request.query_params.get('course') or self.request.data.get('course')
+    @action(detail=False, methods=['post'], url_path='get-or-create')
+    def get_or_create_chapter_action(self, request):
+        subject_id = request.data.get('subject') or request.data.get('subject_id')
+        name = (request.data.get('name') or '').strip()
+        course_id = request.data.get('course_id') or request.data.get('course')
+        if not subject_id or not name:
+            return Response({'error': 'subject and name are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        subject = Subject.objects.filter(id=subject_id).first()
+        if not subject:
+            return Response({'error': 'Subject not found.'}, status=status.HTTP_404_NOT_FOUND)
+        chapter, created = get_or_create_chapter(subject, name)
         if course_id:
             course = Course.objects.filter(id=course_id).first()
             if course:
-                subject = serializer.validated_data.get('subject')
-                if subject and not (
-                    course.subjects.filter(id=subject.id).exists() or
-                    (subject.academic_class_id and course.classes.filter(id=subject.academic_class_id).exists())
-                ):
-                    from rest_framework.exceptions import ValidationError
-                    raise ValidationError({"subject": f"Subject '{subject.name}' does not belong to the selected course."})
-        serializer.save()
+                if subject.academic_class_id:
+                    course.classes.add(subject.academic_class_id)
+                course.subjects.add(subject)
+                CourseChapter.objects.get_or_create(
+                    course=course,
+                    chapter=chapter,
+                    defaults={'order': course.course_chapters.count()}
+                )
+        return Response(
+            {**AdminChapterSerializer(chapter).data, 'created': created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
+
+    def perform_create(self, serializer):
+        course_id = self.request.query_params.get('course') or self.request.data.get('course')
+        course = Course.objects.filter(id=course_id).first() if course_id else None
+        if course:
+            subject = serializer.validated_data.get('subject')
+            if subject and not (
+                course.subjects.filter(id=subject.id).exists() or
+                (subject.academic_class_id and course.classes.filter(id=subject.academic_class_id).exists())
+            ):
+                from rest_framework.exceptions import ValidationError
+                raise ValidationError({"subject": f"Subject '{subject.name}' does not belong to the selected course."})
+        chapter = serializer.save()
+        if course:
+            CourseChapter.objects.get_or_create(course=course, chapter=chapter, defaults={'order': course.course_chapters.count()})
 
     def perform_update(self, serializer):
         course_id = self.request.query_params.get('course') or self.request.data.get('course')
@@ -1301,185 +1435,43 @@ class ChapterViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='academic-tree')
     def academic_tree(self, request):
         """
-        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
+        Returns structured Class > Subject > Chapter tree (plus optional course filtering).
         """
-        exams = Exam.objects.filter(is_active=True).prefetch_related(
-            'classes__subjects'
-        ).order_by('order', 'name')
+        course_id = request.query_params.get('course')
+        classes = AcademicClass.objects.prefetch_related('subjects__chapters').all().order_by('order', 'name')
+        course = Course.objects.filter(id=course_id).first() if course_id else None
+        if course:
+            classes = classes.filter(courses=course).distinct()
+
+        linked_ids = set(
+            CourseChapter.objects.filter(course=course).values_list('chapter_id', flat=True)
+        ) if course else None
 
         tree = []
-        for exam in exams:
-            exam_data = {
-                'id': str(exam.id),
-                'name': exam.name,
-                'slug': exam.slug,
-                'classes': []
+        for cls in classes:
+            class_data = {
+                'id': str(cls.id),
+                'name': cls.name,
+                'code': cls.code,
+                'subjects': []
             }
-            for cls in exam.classes.all().order_by('order', 'name'):
-                class_data = {
-                    'id': str(cls.id),
-                    'name': cls.name,
-                    'code': cls.code,
-                    'subjects': []
-                }
-                for subj in cls.subjects.all().order_by('order', 'name'):
-                    class_data['subjects'].append({
-                        'id': str(subj.id),
-                        'name': subj.name,
-                        'slug': subj.slug,
-                    })
-                exam_data['classes'].append(class_data)
-            tree.append(exam_data)
-
-        return Response(tree)
-
-    @action(detail=True, methods=['post'], url_path='share')
-    def share(self, request, pk=None):
-        """
-        Share this chapter to target subject(s).
-        Payload:
-        {
-            "target_subject_ids": ["uuid-or-id", ...],
-            "mode": "LINK" | "COPY"
-        }
-        """
-        source_chapter = self.get_object()
-        target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
-        if not target_subject_ids or not isinstance(target_subject_ids, list):
-            return Response({'error': 'target_subject_ids must be a non-empty list of Subject IDs.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        mode = (request.data.get('mode') or 'LINK').upper()
-        if mode not in ['LINK', 'COPY']:
-            return Response({'error': "mode must be either 'LINK' or 'COPY'."}, status=status.HTTP_400_BAD_REQUEST)
-
-        created_chapters = []
-        skipped_count = 0
-
-        with transaction.atomic():
-            for subj_id in target_subject_ids:
-                target_subject = Subject.objects.filter(id=subj_id).first()
-                if not target_subject:
+            for subj in cls.subjects.all().order_by('order', 'name'):
+                if course and course.subjects.exists() and not course.subjects.filter(id=subj.id).exists():
                     continue
-                if target_subject.id == source_chapter.subject_id:
-                    skipped_count += 1
-                    continue
-
-                # Check if chapter already exists under target subject
-                existing = Chapter.objects.filter(
-                    subject=target_subject,
-                    source_chapter=source_chapter
-                ).first()
-                if existing:
-                    skipped_count += 1
-                    continue
-
-                # Ensure unique slug under target subject
-                candidate_slug = source_chapter.slug
-                if Chapter.objects.filter(subject=target_subject, slug=candidate_slug).exists():
-                    candidate_slug = f"{source_chapter.slug}-{target_subject.id}"[:200]
-
-                new_chap = Chapter.objects.create(
-                    subject=target_subject,
-                    name=source_chapter.name,
-                    slug=candidate_slug,
-                    order=target_subject.chapters.count(),
-                    description=source_chapter.description,
-                    source_chapter=source_chapter,
-                    share_mode=mode,
-                )
-
-                # Propagate Lectures
-                for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
-                    lec_slug = f"{src_lec.slug}-{str(new_chap.id)[:8]}"[:200]
-                    if mode == 'LINK':
-                        # LINK mode: target points to same lecture and its effective_video
-                        new_lec = Lecture.objects.create(
-                            chapter=new_chap,
-                            lecture_number=src_lec.lecture_number,
-                            title=src_lec.title,
-                            slug=lec_slug,
-                            description=src_lec.description,
-                            duration_seconds=src_lec.duration_seconds,
-                            is_published=src_lec.is_published,
-                            order=src_lec.order,
-                            source_lecture=src_lec,
-                            video=src_lec.effective_video,
-                            share_mode='LINK',
-                        )
-                    else:
-                        # COPY mode: independent clone of lecture and video record reusing same video sources
-                        v_src = src_lec.effective_video
-                        cloned_video = None
-                        if v_src:
-                            cloned_video = Video.objects.create(
-                                title=v_src.title,
-                                description=v_src.description,
-                                duration_seconds=v_src.duration_seconds,
-                                video_source_type=v_src.video_source_type,
-                                status=v_src.status,
-                                processing_progress=v_src.processing_progress,
-                                original_key=v_src.original_key,
-                                r2_object_key=v_src.r2_object_key,
-                                hls_manifest_key=v_src.hls_manifest_key,
-                                poster_key=v_src.poster_key,
-                                sprite_key=v_src.sprite_key,
-                                vtt_key=v_src.vtt_key,
-                                thumbnail_key=v_src.thumbnail_key,
-                                source_width=v_src.source_width,
-                                source_height=v_src.source_height,
-                                source_fps=v_src.source_fps,
-                                file_size=v_src.file_size,
-                                renditions=v_src.renditions,
-                                youtube_video_id=v_src.youtube_video_id,
-                                is_free_preview=v_src.is_free_preview,
-                                is_published=v_src.is_published,
-                            )
-                        new_lec = Lecture.objects.create(
-                            chapter=new_chap,
-                            lecture_number=src_lec.lecture_number,
-                            title=src_lec.title,
-                            slug=lec_slug,
-                            description=src_lec.description,
-                            duration_seconds=src_lec.duration_seconds,
-                            is_published=src_lec.is_published,
-                            order=src_lec.order,
-                            source_lecture=src_lec,
-                            video=cloned_video,
-                            share_mode='COPY',
-                        )
-                        if cloned_video:
-                            cloned_video.lecture = new_lec
-                            cloned_video.save(update_fields=['lecture'])
-
-                # Propagate StudyMaterials (both modes reuse same Asset PDF or r2 key, no re-upload)
-                from apps.materials.models import StudyMaterial
-                for mat in source_chapter.materials.all():
-                    StudyMaterial.objects.create(
-                        subject=target_subject,
-                        chapter=new_chap,
-                        title=mat.title,
-                        description=mat.description,
-                        material_type=mat.material_type,
-                        asset=mat.asset,
-                        r2_object_key=mat.r2_object_key,
-                        file_size_bytes=mat.file_size_bytes,
-                        is_published=mat.is_published,
-                    )
-
-                created_chapters.append({
-                    'id': str(new_chap.id),
-                    'name': new_chap.name,
-                    'subject_id': str(target_subject.id),
-                    'subject_name': target_subject.name,
+                chaps = [
+                    {'id': str(ch.id), 'name': ch.name, 'slug': ch.slug}
+                    for ch in subj.chapters.all().order_by('order', 'name')
+                    if linked_ids is None or not linked_ids or ch.id in linked_ids
+                ]
+                class_data['subjects'].append({
+                    'id': str(subj.id),
+                    'name': subj.name,
+                    'slug': subj.slug,
+                    'chapters': chaps,
                 })
+            tree.append(class_data)
 
-        return Response({
-            'status': 'success',
-            'mode': mode,
-            'created_count': len(created_chapters),
-            'skipped_count': skipped_count,
-            'created_chapters': created_chapters,
-        }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
+        return Response(tree, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
@@ -1496,197 +1488,7 @@ class ChapterViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='share')
     def share(self, request, pk=None):
         """
-        Share this Chapter to one or more target Subjects (identified by ID).
-        mode: 'LINK' or 'COPY'.
-        - LINK: Target chapter and lectures point to source (fix once, updated everywhere).
-        - COPY: Independent clone of chapter, lectures and video records reusing same sources.
-        Both modes reuse the same Video sources (YouTube / R2) and Asset (PDFs).
-        """
-        source_chapter = self.get_object()
-        target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
-        mode = (request.data.get('mode') or 'LINK').upper()
-
-        if not target_subject_ids or not isinstance(target_subject_ids, list):
-            return Response(
-                {'error': 'target_subject_ids must be a non-empty list of Subject IDs.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        if mode not in ['LINK', 'COPY']:
-            return Response(
-                {'error': "mode must be either 'LINK' or 'COPY'."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        target_subjects = Subject.objects.filter(id__in=target_subject_ids).exclude(id=source_chapter.subject_id)
-        if not target_subjects.exists():
-            return Response(
-                {'error': 'No valid target subjects found (target cannot be the source subject).'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        created_chapters = []
-        skipped_subjects = []
-
-        with transaction.atomic():
-            for target_subj in target_subjects:
-                existing = Chapter.objects.filter(subject=target_subj, source_chapter=source_chapter).first()
-                if existing:
-                    skipped_subjects.append({
-                        'subject_id': target_subj.id,
-                        'subject_name': target_subj.name,
-                        'reason': 'Already shared to this subject'
-                    })
-                    continue
-
-                base_slug = source_chapter.slug
-                slug = base_slug
-                counter = 1
-                while Chapter.objects.filter(subject=target_subj, slug=slug).exists():
-                    slug = f"{base_slug}-{counter}"
-                    counter += 1
-
-                new_order = target_subj.chapters.count()
-                target_chapter = Chapter.objects.create(
-                    subject=target_subj,
-                    name=source_chapter.name,
-                    slug=slug,
-                    order=new_order,
-                    description=source_chapter.description,
-                    source_chapter=source_chapter,
-                    share_mode=mode,
-                )
-
-                # Share lectures
-                for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
-                    lec_slug = f"{src_lec.slug}-{str(target_chapter.id)[:8]}"[:200]
-                    if mode == 'LINK':
-                        Lecture.objects.create(
-                            chapter=target_chapter,
-                            lecture_number=src_lec.lecture_number,
-                            title=src_lec.title,
-                            slug=lec_slug,
-                            description=src_lec.description,
-                            duration_seconds=src_lec.duration_seconds,
-                            is_published=src_lec.is_published,
-                            order=src_lec.order,
-                            source_lecture=src_lec,
-                            share_mode='LINK',
-                            video=src_lec.effective_video,
-                        )
-                    else:  # COPY mode
-                        new_lec = Lecture.objects.create(
-                            chapter=target_chapter,
-                            lecture_number=src_lec.lecture_number,
-                            title=src_lec.title,
-                            slug=lec_slug,
-                            description=src_lec.description,
-                            duration_seconds=src_lec.duration_seconds,
-                            is_published=src_lec.is_published,
-                            order=src_lec.order,
-                            source_lecture=src_lec,
-                            share_mode='COPY',
-                        )
-                        eff_vid = src_lec.effective_video
-                        if eff_vid:
-                            cloned_vid = Video.objects.create(
-                                lecture=new_lec,
-                                title=eff_vid.title,
-                                description=eff_vid.description,
-                                duration_seconds=eff_vid.duration_seconds,
-                                video_source_type=eff_vid.video_source_type,
-                                status=eff_vid.status,
-                                processing_progress=eff_vid.processing_progress,
-                                original_key=eff_vid.original_key,
-                                r2_object_key=eff_vid.r2_object_key,
-                                hls_manifest_key=eff_vid.hls_manifest_key,
-                                poster_key=eff_vid.poster_key,
-                                sprite_key=eff_vid.sprite_key,
-                                vtt_key=eff_vid.vtt_key,
-                                thumbnail_key=eff_vid.thumbnail_key,
-                                source_width=eff_vid.source_width,
-                                source_height=eff_vid.source_height,
-                                source_fps=eff_vid.source_fps,
-                                file_size=eff_vid.file_size,
-                                renditions=eff_vid.renditions,
-                                youtube_video_id=eff_vid.youtube_video_id,
-                                is_free_preview=eff_vid.is_free_preview,
-                                is_published=eff_vid.is_published,
-                            )
-                            new_lec.video = cloned_vid
-                            new_lec.save(update_fields=['video'])
-
-                # Share Study Materials (reusing asset / r2_key directly, no re-upload)
-                for mat in StudyMaterial.objects.filter(chapter=source_chapter):
-                    StudyMaterial.objects.create(
-                        subject=target_subj,
-                        chapter=target_chapter,
-                        title=mat.title,
-                        description=mat.description,
-                        material_type=mat.material_type,
-                        asset=mat.asset,
-                        r2_object_key=mat.r2_object_key,
-                        file_size_bytes=mat.file_size_bytes,
-                        is_published=mat.is_published,
-                    )
-
-                created_chapters.append({
-                    'chapter_id': target_chapter.id,
-                    'chapter_name': target_chapter.name,
-                    'subject_id': target_subj.id,
-                    'subject_name': target_subj.name,
-                    'lectures_count': target_chapter.lectures.count(),
-                    'mode': mode,
-                })
-
-        return Response({
-            'success': True,
-            'mode': mode,
-            'created_count': len(created_chapters),
-            'skipped_count': len(skipped_subjects),
-            'created': created_chapters,
-            'skipped': skipped_subjects,
-        }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
-
-    @action(detail=False, methods=['get'], url_path='academic-tree')
-    def academic_tree(self, request):
-        """
-        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
-        """
-        exams = Exam.objects.filter(is_active=True).prefetch_related(
-            'classes__subjects'
-        ).order_by('order', 'name')
-        
-        tree = []
-        for exam in exams:
-            exam_data = {
-                'id': str(exam.id),
-                'name': exam.name,
-                'slug': exam.slug,
-                'classes': []
-            }
-            for cls in exam.classes.all().order_by('order', 'name'):
-                class_data = {
-                    'id': str(cls.id),
-                    'name': cls.name,
-                    'code': cls.code,
-                    'subjects': []
-                }
-                for subj in cls.subjects.all().order_by('order', 'name'):
-                    class_data['subjects'].append({
-                        'id': str(subj.id),
-                        'name': subj.name,
-                        'slug': subj.slug,
-                    })
-                exam_data['classes'].append(class_data)
-            tree.append(exam_data)
-
-        return Response(tree)
-
-    @action(detail=True, methods=['post'], url_path='share')
-    def share(self, request, pk=None):
-        """
-        Share this Chapter to target Subject(s) across exams/classes.
-        Maintains strict single-parent hierarchy (Exam -> Class -> Subject -> Chapter).
+        Share this Chapter to target Subject(s) across classes/courses.
         mode:
         - LINK: Target chapter and lectures point to source (fix once, updated everywhere).
         - COPY: Independent clone of chapter, lectures, and video records.
@@ -1694,6 +1496,7 @@ class ChapterViewSet(viewsets.ModelViewSet):
         """
         source_chapter = self.get_object()
         target_subject_ids = request.data.get('target_subject_ids') or request.data.get('target_subjects', [])
+        target_course_id = request.data.get('target_course_id')
         mode = str(request.data.get('mode', 'LINK')).upper()
 
         if not target_subject_ids or not isinstance(target_subject_ids, list):
@@ -1714,12 +1517,12 @@ class ChapterViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        target_course = Course.objects.filter(id=target_course_id).first() if target_course_id else None
         created_chapters = []
         skipped_subjects = []
 
         with transaction.atomic():
             for target_subj in target_subjects:
-                # Check if already shared
                 existing = Chapter.objects.filter(
                     subject=target_subj,
                     source_chapter=source_chapter
@@ -1732,7 +1535,6 @@ class ChapterViewSet(viewsets.ModelViewSet):
                     })
                     continue
 
-                # Ensure slug uniqueness within target_subj
                 base_slug = source_chapter.slug
                 slug = base_slug
                 counter = 1
@@ -1750,13 +1552,19 @@ class ChapterViewSet(viewsets.ModelViewSet):
                     source_chapter=source_chapter,
                     share_mode=mode,
                 )
+                if target_course:
+                    CourseChapter.objects.get_or_create(
+                        course=target_course,
+                        chapter=target_chapter,
+                        defaults={'order': target_course.course_chapters.count()}
+                    )
 
                 # Propagate Lectures
                 for src_lec in source_chapter.lectures.all().order_by('order', 'lecture_number'):
                     lec_slug = f"{src_lec.slug}-{str(target_chapter.id)[:8]}"[:200]
                     if mode == 'LINK':
-                        # LINK mode: target lecture points to source_lecture and effective_video
                         Lecture.objects.create(
+                            course=target_course or src_lec.course,
                             chapter=target_chapter,
                             lecture_number=src_lec.lecture_number,
                             title=src_lec.title,
@@ -1770,7 +1578,6 @@ class ChapterViewSet(viewsets.ModelViewSet):
                             share_mode='LINK',
                         )
                     else:
-                        # COPY mode: independent clone of lecture and video record reusing same sources
                         v_src = src_lec.effective_video
                         cloned_video = None
                         if v_src:
@@ -1797,7 +1604,8 @@ class ChapterViewSet(viewsets.ModelViewSet):
                                 is_free_preview=v_src.is_free_preview,
                                 is_published=v_src.is_published,
                             )
-                        new_lec = Lecture.objects.create(
+                        Lecture.objects.create(
+                            course=target_course or src_lec.course,
                             chapter=target_chapter,
                             lecture_number=src_lec.lecture_number,
                             title=src_lec.title,
@@ -1810,9 +1618,6 @@ class ChapterViewSet(viewsets.ModelViewSet):
                             video=cloned_video,
                             share_mode='COPY',
                         )
-                        if cloned_video:
-                            cloned_video.lecture = new_lec
-                            cloned_video.save(update_fields=['lecture'])
 
                 # Propagate StudyMaterials (both modes reuse same Asset PDF or r2 key, no re-upload)
                 for mat in source_chapter.materials.all():
@@ -1834,7 +1639,6 @@ class ChapterViewSet(viewsets.ModelViewSet):
                     'subject_id': str(target_subj.id),
                     'subject_name': target_subj.name,
                     'class_name': target_subj.academic_class.name if target_subj.academic_class else '',
-                    'exam_name': target_subj.academic_class.exam.name if (target_subj.academic_class and target_subj.academic_class.exam) else '',
                     'lectures_count': target_chapter.lectures.count(),
                     'mode': mode,
                 })
@@ -1847,41 +1651,6 @@ class ChapterViewSet(viewsets.ModelViewSet):
             'created_chapters': created_chapters,
             'skipped_subjects': skipped_subjects,
         }, status=status.HTTP_201_CREATED if created_chapters else status.HTTP_200_OK)
-
-    @action(detail=False, methods=['get'], url_path='academic-tree')
-    def academic_tree(self, request):
-        """
-        Returns structured Exam > Class > Subject tree for hierarchical selectors/sharing.
-        """
-        exams = Exam.objects.filter(is_active=True).prefetch_related(
-            'classes__subjects'
-        ).order_by('order', 'name')
-
-        tree = []
-        for exam in exams:
-            exam_data = {
-                'id': str(exam.id),
-                'name': exam.name,
-                'slug': exam.slug,
-                'classes': []
-            }
-            for cls in exam.classes.all().order_by('order', 'name'):
-                class_data = {
-                    'id': str(cls.id),
-                    'name': cls.name,
-                    'code': cls.code,
-                    'subjects': []
-                }
-                for subj in cls.subjects.all().order_by('order', 'name'):
-                    class_data['subjects'].append({
-                        'id': str(subj.id),
-                        'name': subj.name,
-                        'slug': subj.slug,
-                    })
-                exam_data['classes'].append(class_data)
-            tree.append(exam_data)
-
-        return Response(tree, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         chapter = self.get_object()
@@ -1917,7 +1686,7 @@ class LectureViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminLectureSerializer
     pagination_class = AdminPagination
-    queryset = Lecture.objects.select_related('chapter__category__subject').prefetch_related('videos').all().order_by('chapter', 'lecture_number')
+    queryset = Lecture.objects.select_related('course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject').all().order_by('chapter', 'lecture_number')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'chapter__name']
 
@@ -1928,8 +1697,19 @@ class LectureViewSet(viewsets.ModelViewSet):
             course = Course.objects.filter(id=course_id).first()
             if course:
                 qs = qs.filter(
-                    Q(chapter__subject__in=course.subjects.all()) |
-                    Q(chapter__subject__academic_class__in=course.classes.all())
+                    Q(course=course) |
+                    Q(
+                        course__isnull=True,
+                        chapter__course_links__course=course,
+                    ) |
+                    Q(
+                        course__isnull=True,
+                        chapter__subject__in=course.subjects.all(),
+                    ) |
+                    Q(
+                        course__isnull=True,
+                        chapter__subject__academic_class__in=course.classes.all(),
+                    )
                 ).distinct()
             else:
                 qs = qs.none()
@@ -1939,13 +1719,18 @@ class LectureViewSet(viewsets.ModelViewSet):
             qs = qs.filter(chapter_id=chapter_id)
         return qs
 
+    def perform_create(self, serializer):
+        lec = serializer.save()
+        if lec.course_id and lec.chapter_id:
+            CourseChapter.objects.get_or_create(course_id=lec.course_id, chapter_id=lec.chapter_id)
+
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
         lecture = self.get_object()
         return Response({
             'lecture_id': str(lecture.id),
             'lecture_title': lecture.title,
-            'videos_count': lecture.videos.count(),
+            'videos_count': 1 if lecture.video_id else 0,
         }, status=status.HTTP_200_OK)
 
 
@@ -1953,9 +1738,9 @@ class VideoViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminVideoSerializer
     pagination_class = AdminPagination
-    queryset = Video.objects.select_related('lecture__chapter', 'topic').all().order_by('-created_at')
+    queryset = Video.objects.select_related('topic').prefetch_related('assigned_lectures__chapter').all().order_by('-created_at')
     filter_backends = [filters.SearchFilter]
-    search_fields = ['title', 'lecture__title', 'youtube_video_id', 'r2_object_key']
+    search_fields = ['title', 'assigned_lectures__title', 'youtube_video_id', 'r2_object_key']
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -1963,7 +1748,7 @@ class VideoViewSet(viewsets.ModelViewSet):
         source_type = self.request.query_params.get('video_source_type')
 
         if lecture_id:
-            qs = qs.filter(lecture_id=lecture_id)
+            qs = qs.filter(assigned_lectures__id=lecture_id)
         if source_type:
             qs = qs.filter(video_source_type=source_type)
         return qs
@@ -1987,7 +1772,7 @@ class DPPViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminDPPSerializer
     pagination_class = AdminPagination
-    queryset = DPP.objects.select_related('chapter__category__subject').prefetch_related('dpp_questions__question').all().order_by('chapter', 'dpp_number')
+    queryset = DPP.objects.select_related('course', 'chapter__subject__academic_class', 'chapter__category__subject').prefetch_related('dpp_questions__question').all().order_by('chapter', 'dpp_number')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'chapter__name']
 
@@ -1998,8 +1783,10 @@ class DPPViewSet(viewsets.ModelViewSet):
             course = Course.objects.filter(id=course_id).first()
             if course:
                 qs = qs.filter(
-                    Q(chapter__subject__in=course.subjects.all()) |
-                    Q(chapter__subject__academic_class__in=course.classes.all())
+                    Q(course=course) |
+                    Q(course__isnull=True, chapter__course_links__course=course) |
+                    Q(course__isnull=True, chapter__subject__in=course.subjects.all()) |
+                    Q(course__isnull=True, chapter__subject__academic_class__in=course.classes.all())
                 ).distinct()
             else:
                 qs = qs.none()
@@ -2008,6 +1795,11 @@ class DPPViewSet(viewsets.ModelViewSet):
         if chapter_id:
             qs = qs.filter(chapter_id=chapter_id)
         return qs
+
+    def perform_create(self, serializer):
+        dpp = serializer.save()
+        if dpp.course_id and dpp.chapter_id:
+            CourseChapter.objects.get_or_create(course_id=dpp.course_id, chapter_id=dpp.chapter_id)
 
 
 class TestSeriesAdminViewSet(viewsets.ModelViewSet):
@@ -2221,7 +2013,7 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
 
         test_attempts = TestAttempt.objects.filter(user=student).select_related('test').order_by('-created_at')
         dpp_attempts = DPPAttempt.objects.filter(user=student).select_related('dpp').order_by('-created_at')
-        video_progress = VideoProgress.objects.filter(user=student).select_related('video', 'video__lecture').order_by('-updated_at')
+        video_progress = VideoProgress.objects.filter(user=student).select_related('video', 'lecture').order_by('-updated_at')
 
         return Response({
             'student_id': str(student.id),
@@ -2264,15 +2056,18 @@ class ScheduleEventViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminScheduleEventSerializer
     pagination_class = AdminPagination
-    queryset = ScheduleEvent.objects.select_related('course', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video').all().order_by('-start_time')
+    queryset = ScheduleEvent.objects.select_related('course', 'student', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video').all().order_by('-start_time')
     filter_backends = [filters.SearchFilter]
-    search_fields = ['title', 'description', 'course__title', 'subject__name']
+    search_fields = ['title', 'description', 'course__title', 'student__email', 'subject__name']
 
     def get_queryset(self):
         qs = super().get_queryset()
         course_id = self.request.query_params.get('course')
+        student_id = self.request.query_params.get('student')
         if course_id:
             qs = qs.filter(course_id=course_id)
+        if student_id:
+            qs = qs.filter(student_id=student_id)
         return qs
 
     def perform_create(self, serializer):
@@ -2873,8 +2668,7 @@ class AssetViewSet(viewsets.ModelViewSet):
         r2_key = instance.r2_key
         response = super().destroy(request, *args, **kwargs)
         other_assets = Asset.objects.filter(r2_key=r2_key).exists()
-        other_items = ContentItem.objects.filter(Q(pdf=r2_key) | Q(solution_pdf=r2_key)).exists()
-        if not other_assets and not other_items:
+        if not other_assets:
             try:
                 storage_service.delete_object(r2_key)
             except Exception as e:

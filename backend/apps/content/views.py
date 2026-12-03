@@ -47,15 +47,20 @@ def _user_can_access_lecture(user, lecture, video):
     if is_admin or (video and video.is_free_preview):
         return True, None
 
-    if lecture and lecture.chapter:
-        subject = getattr(lecture.chapter, 'subject', None) or (
-            getattr(lecture.chapter.category, 'subject', None) if getattr(lecture.chapter, 'category', None) else None
-        )
-        if subject:
-            from apps.academics.models import Course, Enrollment
-            course_filter = Q(subjects=subject)
-            if getattr(subject, 'academic_class_id', None):
-                course_filter |= Q(classes=subject.academic_class_id)
+    if lecture:
+        from apps.academics.models import Course, Enrollment
+        course_filter = Q()
+        if getattr(lecture, 'course_id', None):
+            course_filter |= Q(id=lecture.course_id)
+        if lecture.chapter:
+            subject = getattr(lecture.chapter, 'subject', None) or (
+                getattr(lecture.chapter.category, 'subject', None) if getattr(lecture.chapter, 'category', None) else None
+            )
+            if subject and not getattr(lecture, 'course_id', None):
+                course_filter |= Q(subjects=subject)
+                if getattr(subject, 'academic_class_id', None):
+                    course_filter |= Q(classes=subject.academic_class_id)
+        if course_filter:
             courses = Course.objects.filter(course_filter).distinct()
             if courses.exists():
                 if not user or not user.is_authenticated:
@@ -81,13 +86,17 @@ class LectureVideoView(APIView):
         video = None
         lecture = None
         try:
-            lecture = Lecture.objects.select_related('chapter__subject__academic_class', 'chapter__category__subject__academic_class').filter(id=pk).first()
+            lecture = Lecture.objects.select_related(
+                'course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+            ).filter(id=pk).first()
             if lecture:
                 video = lecture.effective_video
             if not video:
-                video = Video.objects.select_related('lecture__chapter__subject__academic_class', 'lecture__chapter__category__subject__academic_class').filter(lecture_id=pk).first() or Video.objects.filter(id=pk).first()
+                video = Video.objects.filter(id=pk).first()
                 if video and not lecture:
-                    lecture = video.lecture
+                    lecture = Lecture.objects.select_related(
+                        'course', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+                    ).filter(video=video).first()
         except (ValidationError, ValueError):
             video = None
 
@@ -135,17 +144,17 @@ class LecturePlaybackView(APIView):
     def get(self, request, pk):
         user = request.user
         lecture = Lecture.objects.filter(id=pk).select_related(
-            'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+            'course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
         ).first()
         video = None
         if lecture:
             video = lecture.effective_video
         else:
-            video = Video.objects.filter(id=pk).select_related(
-                'lecture__chapter__subject__academic_class', 'lecture__chapter__category__subject__academic_class'
-            ).first()
+            video = Video.objects.filter(id=pk).first()
             if video:
-                lecture = video.lecture
+                lecture = Lecture.objects.filter(video=video).select_related(
+                    'course', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+                ).first()
 
         if not video:
             return Response({'error': 'Video or Lecture not found.'}, status=status.HTTP_404_NOT_FOUND)
@@ -234,13 +243,15 @@ class VideoMultipartUploadInitiateView(APIView):
 
         video = Video.objects.create(
             title=title,
-            lecture=lecture,
             video_source_type=Video.VideoSourceType.CLOUD,
             status=Video.Status.UPLOADED,
             original_key=unique_key,
             file_size=file_size,
             processing_progress=0,
         )
+        if lecture:
+            lecture.video = video
+            lecture.save(update_fields=['video'])
 
         PART_SIZE = 10 * 1024 * 1024 # 10 MB per part
         num_parts = max(1, math.ceil(file_size / PART_SIZE)) if file_size > 0 else 1
@@ -417,7 +428,7 @@ class VideoPlaybackStatView(APIView):
         stat = VideoPlaybackStat.objects.create(
             user=request.user,
             video=video,
-            lecture=video.lecture,
+            lecture=Lecture.objects.filter(video=video).first(),
             time_to_first_frame_ms=request.data.get('time_to_first_frame_ms'),
             startup_time_ms=request.data.get('startup_time_ms'),
             rebuffer_count=int(request.data.get('rebuffer_count', 0)),

@@ -270,10 +270,12 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
             role=User.Role.STUDENT,
         )
 
-        from apps.academics.models import Exam, AcademicClass, Subject, Chapter
-        # Hierarchy Structure 1: JEE Main -> Class 11 -> Physics -> Kinematics
+        from apps.academics.models import Exam, AcademicClass, Subject, Chapter, get_or_create_academic_class
+        # Exam tags (plain labels) & standalone AcademicClass hierarchy
         self.exam_jee = Exam.objects.create(name='JEE Main Integration', slug='jee-main-integration', order=1)
-        self.class_jee_11 = AcademicClass.objects.create(exam=self.exam_jee, name='Class 11', slug='class-11', code='11', order=1)
+        self.exam_neet = Exam.objects.create(name='NEET Integration', slug='neet-integration', order=2)
+
+        self.class_jee_11, _ = get_or_create_academic_class('Class 11', code='11', slug='class-11', order=1)
         self.subj_jee_11_physics = Subject.objects.create(
             academic_class=self.class_jee_11,
             name='Physics',
@@ -287,8 +289,8 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
             order=1
         )
 
-        # Hierarchy Structure 2: JEE Main -> Class 12 -> Physics -> Electrostatics
-        self.class_jee_12 = AcademicClass.objects.create(exam=self.exam_jee, name='Class 12', slug='class-12', code='12', order=2)
+        # Class 12 -> Physics -> Electrostatics (same Subject name under separate AcademicClass)
+        self.class_jee_12, _ = get_or_create_academic_class('Class 12', code='12', slug='class-12', order=2)
         self.subj_jee_12_physics = Subject.objects.create(
             academic_class=self.class_jee_12,
             name='Physics',
@@ -301,35 +303,26 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
             slug='electrostatics',
             order=1
         )
-
-        # Hierarchy Structure 3: NEET -> Class 11 -> Physics (same names under separate exam/class)
-        self.exam_neet = Exam.objects.create(name='NEET Integration', slug='neet-integration', order=2)
-        self.class_neet_11 = AcademicClass.objects.create(exam=self.exam_neet, name='Class 11', slug='class-11', code='11', order=1)
         self.subj_neet_11_physics = Subject.objects.create(
-            academic_class=self.class_neet_11,
-            name='Physics',
-            slug='physics',
-            order=1
+            academic_class=self.class_jee_11,
+            name='Biology',
+            slug='biology',
+            order=2
         )
 
     def test_composite_uniqueness_allows_same_names_across_parents(self):
-        """Classes under different exams and subjects under different classes can share names/slugs."""
-        self.assertEqual(self.class_jee_11.name, self.class_neet_11.name)
-        self.assertEqual(self.class_jee_11.slug, self.class_neet_11.slug)
-        self.assertNotEqual(self.class_jee_11.exam, self.class_neet_11.exam)
-
+        """Subjects under different classes can share names/slugs, while AcademicClass is shared."""
         self.assertEqual(self.subj_jee_11_physics.name, self.subj_jee_12_physics.name)
         self.assertEqual(self.subj_jee_11_physics.slug, self.subj_jee_12_physics.slug)
         self.assertNotEqual(self.subj_jee_11_physics.academic_class, self.subj_jee_12_physics.academic_class)
 
     def test_composite_uniqueness_blocks_duplicates_under_same_parent(self):
-        """Cannot create two classes with the same slug/name under the same Exam."""
+        """Cannot create duplicate standalone AcademicClass or duplicate Subject under same class."""
         from django.db import IntegrityError, transaction
         from apps.academics.models import AcademicClass, Subject
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 AcademicClass.objects.create(
-                    exam=self.exam_jee,
                     name='Class 11 Duplicate',
                     slug='class-11',
                     code='11-dup'
@@ -361,8 +354,8 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         returned_ids = [str(s['id']) for s in res.data]
         self.assertIn(str(self.subj_jee_11_physics.id), returned_ids)
+        self.assertIn(str(self.subj_neet_11_physics.id), returned_ids)
         self.assertNotIn(str(self.subj_jee_12_physics.id), returned_ids)
-        self.assertNotIn(str(self.subj_neet_11_physics.id), returned_ids)
 
     def test_student_subject_chapters_endpoint_by_id(self):
         """GET /api/academics/subjects/<id>/chapters/ returns only chapters belonging to that subject."""
@@ -374,27 +367,25 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
         self.assertNotIn('Electrostatics', returned_names)
 
     def test_admin_cascade_info_endpoint(self):
-        """GET /api/admin-panel/exams/<id>/cascade_info/ returns count of classes, subjects, chapters."""
+        """GET /api/admin-panel/classes/<id>/cascade_info/ returns count of subjects and chapters."""
         self.client.force_authenticate(user=self.admin)
-        res = self.client.get(f'/api/admin-panel/exams/{self.exam_jee.id}/cascade_info/')
+        res = self.client.get(f'/api/admin-panel/classes/{self.class_jee_11.id}/cascade_info/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(res.data['classes_count'], 2)
         self.assertEqual(res.data['subjects_count'], 2)
-        self.assertEqual(res.data['chapters_count'], 2)
+        self.assertEqual(res.data['chapters_count'], 1)
 
     def test_admin_deletion_safeguard_requires_confirm_true(self):
-        """DELETE /api/admin-panel/exams/<id>/ without confirm=true returns 400."""
-        from apps.academics.models import Exam
+        """DELETE /api/admin-panel/classes/<id>/ without confirm=true returns 400."""
+        from apps.academics.models import AcademicClass
         self.client.force_authenticate(user=self.admin)
-        res = self.client.delete(f'/api/admin-panel/exams/{self.exam_jee.id}/')
+        res = self.client.delete(f'/api/admin-panel/classes/{self.class_jee_11.id}/')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('confirm=true', res.data.get('error', ''))
-        self.assertTrue(Exam.objects.filter(id=self.exam_jee.id).exists())
+        self.assertTrue(AcademicClass.objects.filter(id=self.class_jee_11.id).exists())
 
-        # With confirm=true, deletion proceeds
-        res_confirmed = self.client.delete(f'/api/admin-panel/exams/{self.exam_jee.id}/?confirm=true')
+        res_confirmed = self.client.delete(f'/api/admin-panel/classes/{self.class_jee_11.id}/?confirm=true')
         self.assertIn(res_confirmed.status_code, [status.HTTP_200_OK, status.HTTP_204_NO_CONTENT])
-        self.assertFalse(Exam.objects.filter(id=self.exam_jee.id).exists())
+        self.assertFalse(AcademicClass.objects.filter(id=self.class_jee_11.id).exists())
 
     def test_draft_course_hidden_from_students(self):
         """Unpublished courses must not be visible or enrollable by students/public."""
@@ -466,7 +457,6 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
         self.assertEqual(str(subj_data['id']), str(self.subj_jee_11_physics.id))
         self.assertEqual(subj_data['subject_label'], f"{self.class_jee_11.name} · {self.subj_jee_11_physics.name}")
         self.assertEqual(subj_data['class_name'], self.class_jee_11.name)
-        self.assertEqual(subj_data['exam_name'], self.exam_jee.name)
 
     def test_course_list_view_query_count_and_pagination(self):
         """CourseListView returns paginated/unpaginated results with small constant query count and max_page_size=100."""
@@ -553,7 +543,7 @@ class Phase0CourseVisibilityAndAccessTests(TestCase):
         )
 
         self.exam = Exam.objects.create(name='Phase0 JEE', slug='phase0-jee', order=1)
-        self.cls = AcademicClass.objects.create(exam=self.exam, name='Class 11 P0', slug='class-11-p0', code='P0-11', order=1)
+        self.cls = AcademicClass.objects.create(name='Class 11 P0', slug='class-11-p0', code='P0-11', order=1)
         self.subject = Subject.objects.create(academic_class=self.cls, name='Physics P0', slug='physics-p0', order=1)
         self.chapter = Chapter.objects.create(subject=self.subject, name='Kinematics P0', slug='kinematics-p0', order=1)
         self.lecture = Lecture.objects.create(
@@ -564,7 +554,6 @@ class Phase0CourseVisibilityAndAccessTests(TestCase):
             duration_seconds=600,
         )
         self.video = Video.objects.create(
-            lecture=self.lecture,
             title='Video 1 P0',
             video_source_type=Video.VideoSourceType.YOUTUBE,
             youtube_video_id='dQw4w9WgXcQ',
@@ -606,6 +595,14 @@ class Phase0CourseVisibilityAndAccessTests(TestCase):
             allow_self_enrollment=True,
         )
 
+        from apps.coursecontent.models import Asset
+        self.asset = Asset.objects.create(
+            kind=Asset.Kind.PDF,
+            r2_key='courses/modules/p0.pdf',
+            original_filename='p0.pdf',
+            size_bytes=1024,
+            content_type='application/pdf',
+        )
         self.section = CourseSection.objects.create(
             course=self.published_course,
             section_type='MODULES',
@@ -613,9 +610,10 @@ class Phase0CourseVisibilityAndAccessTests(TestCase):
             is_published=True,
         )
         self.content_item = ContentItem.objects.create(
+            course=self.published_course,
             section=self.section,
             title='Paid Module PDF P0',
-            pdf='courses/modules/p0.pdf',
+            pdf_asset=self.asset,
             is_published=True,
             is_free_preview=False,
         )

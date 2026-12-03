@@ -31,7 +31,6 @@ class Command(BaseCommand):
             class_map = {}
             for num, name, slug, code in class_defs:
                 ac, _ = AcademicClass.objects.update_or_create(
-                    exam=demo_exam,
                     code=code,
                     defaults={
                         'name': name,
@@ -341,7 +340,6 @@ class Command(BaseCommand):
                         **cdata,
                         'exam': demo_exam,
                         'category': category,
-                        'academic_class': academic_class,
                         'is_published': True,
                         'is_free': (cdata.get('price', 0) == 0),
                         'thumbnail_url': cdata.get('image', '/images/hero/slide-1.jpg'),

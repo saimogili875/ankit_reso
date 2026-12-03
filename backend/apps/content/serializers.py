@@ -1,5 +1,6 @@
 from datetime import timedelta
 from rest_framework import serializers
+from django.db.models import Q
 from django.utils import timezone
 from .models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt,
@@ -26,19 +27,27 @@ class StudentResultSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 class VideoSerializer(serializers.ModelSerializer):
-    lecture_title = serializers.CharField(source='lecture.title', read_only=True)
-    chapter_name = serializers.CharField(source='lecture.chapter.name', read_only=True)
+    lecture_title = serializers.SerializerMethodField()
+    chapter_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
         fields = [
-            'id', 'lecture', 'lecture_title', 'chapter_name', 'topic', 'title', 'description', 
+            'id', 'lecture_title', 'chapter_name', 'topic', 'title', 'description',
             'duration_seconds', 'video_source_type', 'status', 'processing_progress', 'error_message',
             'original_key', 'hls_manifest_key', 'poster_key', 'sprite_key', 'vtt_key',
             'source_width', 'source_height', 'source_fps', 'file_size', 'renditions',
             'youtube_video_id', 'r2_object_key', 'thumbnail_key', 'is_free_preview',
             'is_published', 'processed_at', 'created_at'
         ]
+
+    def get_lecture_title(self, obj):
+        lec = obj.assigned_lectures.first()
+        return lec.title if lec else None
+
+    def get_chapter_name(self, obj):
+        lec = obj.assigned_lectures.select_related('chapter').first()
+        return lec.chapter.name if (lec and lec.chapter) else None
 
 class HeroSlideSerializer(serializers.ModelSerializer):
     class Meta:
@@ -82,6 +91,8 @@ class DoubtSerializer(serializers.ModelSerializer):
 
 class ScheduleEventSerializer(serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
+    student_email = serializers.CharField(source='student.email', read_only=True, default=None)
+    student_name = serializers.SerializerMethodField()
     subject_name = serializers.CharField(source='subject.name', read_only=True)
     chapter_name = serializers.CharField(source='chapter.name', read_only=True)
     status_label = serializers.SerializerMethodField()
@@ -94,7 +105,8 @@ class ScheduleEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = ScheduleEvent
         fields = [
-            'id', 'course', 'course_title', 'event_type', 'live_platform', 'title', 'description',
+            'id', 'course', 'course_title', 'student', 'student_email', 'student_name',
+            'event_type', 'live_platform', 'title', 'description',
             'subject', 'subject_name', 'chapter', 'chapter_name',
             'start_time', 'end_time', 'link',
             'is_live_now', 'join_url', 'recording',
@@ -102,6 +114,12 @@ class ScheduleEventSerializer(serializers.ModelSerializer):
             'status_label', 'is_attended', 'is_completed',
             'is_published', 'created_at'
         ]
+
+    def get_student_name(self, obj):
+        if not obj.student:
+            return None
+        full = f"{obj.student.first_name} {obj.student.last_name}".strip()
+        return full or obj.student.username
 
     def get_is_live_now(self, obj):
         if obj.event_type != ScheduleEvent.EventType.LIVE_CLASS:
@@ -126,7 +144,7 @@ class ScheduleEventSerializer(serializers.ModelSerializer):
             )
             setattr(request, '_enrolled_course_ids', enrolled_ids)
 
-        if obj.course_id not in enrolled_ids:
+        if obj.student_id != request.user.id and obj.course_id not in enrolled_ids:
             return None
 
         now = timezone.now()
@@ -189,7 +207,11 @@ class ScheduleEventSerializer(serializers.ModelSerializer):
             return DPPAttempt.objects.filter(dpp=obj.dpp, user=request.user).exists()
         if obj.lecture:
             from apps.progress.models import VideoProgress
-            return VideoProgress.objects.filter(video__lecture=obj.lecture, user=request.user, completed=True).exists()
+            q = Q(lecture=obj.lecture)
+            eff_vid = getattr(obj.lecture, 'effective_video', None)
+            if eff_vid:
+                q |= Q(video=eff_vid)
+            return VideoProgress.objects.filter(q, user=request.user, completed=True).exists()
         return False
 
 
@@ -200,61 +222,6 @@ class NotificationSerializer(serializers.ModelSerializer):
             'id', 'title', 'message', 'notification_type',
             'link_url', 'is_read', 'created_at'
         ]
-
-
-class VideoSerializer(serializers.ModelSerializer):
-    lecture_title = serializers.CharField(source='lecture.title', read_only=True)
-    chapter_name = serializers.CharField(source='lecture.chapter.name', read_only=True)
-
-    class Meta:
-        model = Video
-        fields = [
-            'id', 'lecture', 'lecture_title', 'chapter_name', 'topic', 'title', 'description', 
-            'duration_seconds', 'video_source_type', 'status', 'processing_progress', 'error_message',
-            'original_key', 'hls_manifest_key', 'poster_key', 'sprite_key', 'vtt_key',
-            'source_width', 'source_height', 'source_fps', 'file_size', 'renditions',
-            'youtube_video_id', 'r2_object_key', 'thumbnail_key', 'is_free_preview',
-            'is_published', 'processed_at', 'created_at'
-        ]
-
-class HeroSlideSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = HeroSlide
-        fields = '__all__'
-
-class QuickAccessItemSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = QuickAccessItem
-        fields = '__all__'
-
-class AnnouncementSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Announcement
-        fields = '__all__'
-
-class DoubtSerializer(serializers.ModelSerializer):
-    student_name = serializers.SerializerMethodField()
-    subject_name = serializers.CharField(source='subject.name', read_only=True)
-    replied_by_name = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Doubt
-        fields = [
-            'id', 'student', 'student_name', 'subject', 'subject_name',
-            'title', 'question_text', 'image_url', 'status',
-            'reply_text', 'replied_by_name', 'replied_at', 'created_at'
-        ]
-        read_only_fields = ['student', 'status', 'reply_text', 'replied_by_name', 'replied_at']
-
-    def get_student_name(self, obj):
-        name = f"{obj.student.first_name} {obj.student.last_name}".strip()
-        return name or obj.student.username
-
-    def get_replied_by_name(self, obj):
-        if not obj.replied_by:
-            return None
-        name = f"{obj.replied_by.first_name} {obj.replied_by.last_name}".strip()
-        return name or obj.replied_by.username
 
 
 class LandingBannerSerializer(serializers.ModelSerializer):

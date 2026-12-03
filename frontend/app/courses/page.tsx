@@ -210,11 +210,10 @@ export default function CoursesCatalogPage() {
             key={chip.key}
             type="button"
             onClick={() => setActiveFilter(chip.key as FilterChip)}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[44px] flex items-center gap-1.5 ${
-              activeFilter === chip.key
-                ? 'bg-[#2B2FB8] text-white shadow-md shadow-[#2B2FB8]/20'
-                : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border border-[#E3E7EE] dark:border-slate-800 hover:border-[#2B2FB8]'
-            }`}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[44px] flex items-center gap-1.5 ${activeFilter === chip.key
+              ? 'bg-[#2B2FB8] text-white shadow-md shadow-[#2B2FB8]/20'
+              : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border border-[#E3E7EE] dark:border-slate-800 hover:border-[#2B2FB8]'
+              }`}
           >
             <span>{chip.label}</span>
           </button>
@@ -223,11 +222,10 @@ export default function CoursesCatalogPage() {
 
       {feedback && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm border ${
-            feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-              : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-          }`}
+          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm border ${feedback.type === 'success'
+            ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+            : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+            }`}
         >
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -310,85 +308,85 @@ export default function CoursesCatalogPage() {
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
-          {filteredCourses.map((course) => {
-            const priceNum = Number(course.price) || 0;
-            const originalPriceNum = Number(course.original_price) || 0;
-            const isFree = course.is_free || priceNum === 0;
+              {filteredCourses.map((course) => {
+                const priceNum = Number(course.price) || 0;
+                const originalPriceNum = Number(course.original_price) || 0;
+                const isFree = course.is_free || priceNum === 0;
 
-            return (
-              <Card
-                key={course.id}
-                className="overflow-hidden bg-white dark:bg-slate-900/90 border-[#E3E7EE] dark:border-slate-800 flex flex-col justify-between shadow-md hover:border-[#2B2FB8] transition-all rounded-2xl"
-              >
-                <div>
-                  {/* Thumbnail Banner */}
-                  <div className="relative aspect-video w-full overflow-hidden bg-slate-950 border-b border-slate-800">
-                    <Image
-                      src={course.thumbnail_url || '/images/hero/slide-1.jpg'}
-                      alt={course.title}
-                      fill
-                      className="object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />
-                    <div className="absolute top-3 left-3 flex gap-2">
-                      <Badge className="bg-[#2B2FB8] text-white border-0 text-xs shadow-md">
-                        {course.exam_type.replace('_', ' ')}
-                      </Badge>
-                      {course.discount_badge && (
-                        <Badge className="bg-emerald-600 text-white border-0 text-xs shadow-md">
-                          {course.discount_badge}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Body Content */}
-                  <div className="p-5 sm:p-6 space-y-3">
-                    <div className="space-y-1">
-                      <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100">
-                        {course.title}
-                      </h3>
-                      {course.subtitle && (
-                        <p className="text-xs text-[#5B6475] dark:text-slate-400 font-medium">
-                          {course.subtitle}
-                        </p>
-                      )}
-                    </div>
-
-                    {course.description && (
-                      <p className="text-xs text-[#5B6475] dark:text-slate-300 leading-relaxed line-clamp-3">
-                        {course.description}
-                      </p>
-                    )}
-
-                    {/* Features list */}
-                    {course.features && course.features.length > 0 && (
-                      <div className="space-y-1.5 pt-2 border-t border-[#E3E7EE] dark:border-slate-800">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#5B6475] dark:text-slate-500">
-                          Included in Course
-                        </span>
-                        <div className="space-y-1">
-                          {course.features.slice(0, 3).map((f, idx) => (
-                            <div key={idx} className="flex items-center gap-2 text-xs text-[#101828] dark:text-slate-300">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#2B2FB8] dark:text-blue-400 shrink-0" />
-                              <span className="line-clamp-1">{f}</span>
-                            </div>
-                          ))}
+                return (
+                  <Card
+                    key={course.id}
+                    className="overflow-hidden bg-white dark:bg-slate-900/90 border-[#E3E7EE] dark:border-slate-800 flex flex-col justify-between shadow-md hover:border-[#2B2FB8] transition-all rounded-2xl"
+                  >
+                    <div>
+                      {/* Thumbnail Banner */}
+                      <div className="relative aspect-video w-full overflow-hidden bg-slate-950 border-b border-slate-800">
+                        <Image
+                          src={course.thumbnail_url || '/images/hero/slide-1.jpg'}
+                          alt={course.title}
+                          fill
+                          className="object-cover"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />
+                        <div className="absolute top-3 left-3 flex gap-2">
+                          <Badge className="bg-[#2B2FB8] text-white border-0 text-xs shadow-md">
+                            {course.exam_type.replace('_', ' ')}
+                          </Badge>
+                          {course.discount_badge && (
+                            <Badge className="bg-emerald-600 text-white border-0 text-xs shadow-md">
+                              {course.discount_badge}
+                            </Badge>
+                          )}
                         </div>
                       </div>
-                    )}
 
-                    {/* Dates */}
-                    {course.start_date && (
-                      <div className="flex items-center gap-2 text-xs text-[#5B6475] dark:text-slate-400 font-mono pt-1">
-                        <Calendar className="w-3.5 h-3.5 text-[#5B6475]" />
-                        <span>Starts: {new Date(course.start_date).toLocaleDateString()}</span>
+                      {/* Body Content */}
+                      <div className="p-5 sm:p-6 space-y-3">
+                        <div className="space-y-1">
+                          <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100">
+                            {course.title}
+                          </h3>
+                          {course.subtitle && (
+                            <p className="text-xs text-[#5B6475] dark:text-slate-400 font-medium">
+                              {course.subtitle}
+                            </p>
+                          )}
+                        </div>
+
+                        {course.description && (
+                          <p className="text-xs text-[#5B6475] dark:text-slate-300 leading-relaxed line-clamp-3">
+                            {course.description}
+                          </p>
+                        )}
+
+                        {/* Features list */}
+                        {course.features && course.features.length > 0 && (
+                          <div className="space-y-1.5 pt-2 border-t border-[#E3E7EE] dark:border-slate-800">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5B6475] dark:text-slate-500">
+                              Included in Course
+                            </span>
+                            <div className="space-y-1">
+                              {course.features.slice(0, 3).map((f, idx) => (
+                                <div key={idx} className="flex items-center gap-2 text-xs text-[#101828] dark:text-slate-300">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#2B2FB8] dark:text-blue-400 shrink-0" />
+                                  <span className="line-clamp-1">{f}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Dates */}
+                        {course.start_date && (
+                          <div className="flex items-center gap-2 text-xs text-[#5B6475] dark:text-slate-400 font-mono pt-1">
+                            <Calendar className="w-3.5 h-3.5 text-[#5B6475]" />
+                            <span>Starts: {new Date(course.start_date).toLocaleDateString()}</span>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                </div>
+                    </div>
 
-                {/* Footer Pricing & CTA */}
+                    {/* Footer Pricing & CTA */}
                 <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
                   <div>
                     <div className="text-lg font-black text-[#101828] dark:text-white">
@@ -430,19 +428,16 @@ export default function CoursesCatalogPage() {
                       )}
                     </Button>
                   ) : (
-                    <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-medium min-h-[44px]">
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Admin Only</span>
-                    </div>
+                    <span className="text-xs font-medium text-slate-400">Admin Managed</span>
                   )}
                 </div>
               </Card>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
-    </>
-  )}
 
       {/* Enrollment Modal */}
       {enrollModalTarget && (
