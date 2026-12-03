@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
-import { buildApiUrl, getClerkToken } from '@/lib/api-client';
+import { buildApiUrl, fetchCsrfToken, getClerkToken } from '@/lib/api-client';
 import { validateUploadFile, formatUploadErrorMessage, FileValidationRules } from '@/lib/upload-utils';
 
 export interface UseFileUploadOptions {
@@ -84,10 +84,16 @@ export function useFileUpload(defaultOptions: UseFileUploadOptions = {}) {
             xhr.open('POST', fullUrl);
             xhr.withCredentials = true;
 
-            // Auth header if available
-            const token = await getClerkToken();
+            // Auth & CSRF headers if available
+            const [token, csrfToken] = await Promise.all([
+              getClerkToken(),
+              fetchCsrfToken(),
+            ]);
             if (token) {
               xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+            if (csrfToken) {
+              xhr.setRequestHeader('X-CSRFToken', csrfToken);
             }
 
             xhr.upload.onprogress = (evt) => {
