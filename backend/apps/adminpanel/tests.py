@@ -482,24 +482,35 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
     def test_course_creation_auto_generates_unique_slug_and_validates_title(self):
         self.client.force_authenticate(user=self.admin)
+        cls11, _ = get_or_create_academic_class('Class 11', slug='class-11', code='11')
+
+        # Creating without eligible classes must fail
+        res_no_class = self.client.post('/api/admin-panel/courses/', {
+            'title': 'Course Missing Classes',
+            'price': 100,
+        }, format='json')
+        self.assertEqual(res_no_class.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('classes', res_no_class.data)
 
         # 1. Create course without slug
         payload_1 = {
             'title': 'Pinnacle JEE Batch 2026',
             'description': 'Advanced training for top rankers',
             'price': 4999,
+            'classes': [str(cls11.id)],
             'is_published': True
         }
-        res_1 = self.client.post('/api/admin-panel/courses/', payload_1)
+        res_1 = self.client.post('/api/admin-panel/courses/', payload_1, format='json')
         self.assertEqual(res_1.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res_1.data['slug'], 'pinnacle-jee-batch-2026')
 
         # 2. Duplicate title (case-insensitive with whitespace) should be blocked with 400
         payload_dup = {
             'title': '   pinnacle jee batch 2026   ',
-            'price': 4999
+            'price': 4999,
+            'classes': [str(cls11.id)],
         }
-        res_dup = self.client.post('/api/admin-panel/courses/', payload_dup)
+        res_dup = self.client.post('/api/admin-panel/courses/', payload_dup, format='json')
         self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('A course with this title already exists.', str(res_dup.data))
 
@@ -508,9 +519,10 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         Course.objects.create(title='Other Course', slug='pinnacle-jee-batch-2027', price=0)
         payload_3 = {
             'title': 'Pinnacle JEE Batch 2027',
-            'price': 5999
+            'price': 5999,
+            'classes': [str(cls11.id)],
         }
-        res_3 = self.client.post('/api/admin-panel/courses/', payload_3)
+        res_3 = self.client.post('/api/admin-panel/courses/', payload_3, format='json')
         self.assertEqual(res_3.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res_3.data['slug'], 'pinnacle-jee-batch-2027-2')
 
@@ -1492,7 +1504,7 @@ class AdminCourseCreationAndImageUploadTests(APITestCase):
             'ftp://files.example.com/image.png'
         ]
         for bad_url in insecure_urls:
-            payload = {'title': f'Bad URL Course {bad_url[:10]}', 'thumbnail_url': bad_url}
+            payload = {'title': f'Bad URL Course {bad_url[:10]}', 'thumbnail_url': bad_url, 'classes': [str(self.academic_class.id)]}
             res = self.client.post('/api/admin-panel/courses/', payload, format='json')
             self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertIn('thumbnail_url', res.data)
@@ -1505,7 +1517,7 @@ class AdminCourseCreationAndImageUploadTests(APITestCase):
             f"{r2_base}/images/courses/sample.webp"
         ]
         for idx, good_url in enumerate(good_urls):
-            payload = {'title': f'Good URL Course {idx}', 'thumbnail_url': good_url}
+            payload = {'title': f'Good URL Course {idx}', 'thumbnail_url': good_url, 'classes': [str(self.academic_class.id)]}
             res = self.client.post('/api/admin-panel/courses/', payload, format='json')
             self.assertEqual(res.status_code, status.HTTP_201_CREATED)
             # Image should stay in sync with thumbnail_url

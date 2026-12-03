@@ -295,14 +295,36 @@ export default function TestsPage() {
                       Resume Test
                     </Link>
                   ) : (
-                    <Link
-                      href={`/tests/${test.id}/attempt`}
-                      className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-purple-600/20"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      Start Test
-                      <ArrowRight className="w-3 h-3 ml-0.5" />
-                    </Link>
+                    (() => {
+                      const now = Date.now();
+                      const startMs = test.start_time ? new Date(test.start_time).getTime() : null;
+                      const endMs = test.end_time ? new Date(test.end_time).getTime() : null;
+                      const notStarted = Boolean(startMs && now < startMs);
+                      const windowClosed = Boolean(endMs && now > endMs);
+
+                      if (notStarted || windowClosed) {
+                        return (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed flex items-center justify-center gap-1.5"
+                          >
+                            {notStarted ? 'Exam Not Started Yet' : 'Exam Window Closed'}
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <Link
+                          href={`/tests/${test.id}/attempt`}
+                          className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-purple-600/20"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          Start Test
+                          <ArrowRight className="w-3 h-3 ml-0.5" />
+                        </Link>
+                      );
+                    })()
                   )}
                 </div>
               </div>

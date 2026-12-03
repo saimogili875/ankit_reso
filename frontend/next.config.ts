@@ -72,6 +72,41 @@ const nextConfig: NextConfig = {
         destination: '/admin/courses',
         permanent: true,
       },
+      {
+        source: '/admin/catalog/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/curriculum/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/course-content/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/videos/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/materials/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/exams/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
+      {
+        source: '/admin/modules/:path*',
+        destination: '/admin/courses',
+        permanent: true,
+      },
     ];
   },
   async rewrites() {

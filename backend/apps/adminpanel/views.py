@@ -15,7 +15,8 @@ from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.throttling import SimpleRateThrottle
 from django.db import transaction
-from django.db.models import Count, Q, Avg, Max, Min, Sum, ProtectedError
+from django.db.models import Count, Q, Avg, Max, Min, Sum, ProtectedError, Prefetch, OuterRef, Subquery, IntegerField, Value
+from django.db.models.functions import Coalesce
 from apps.core.exceptions import R2StorageNotConfiguredError
 
 logger = logging.getLogger(__name__)
@@ -979,6 +980,168 @@ class CourseViewSet(viewsets.ModelViewSet):
         CourseChapter.objects.get_or_create(course=course, chapter=chapter, defaults={'order': course.course_chapters.count()})
         return Response({**AdminChapterSerializer(chapter).data, 'created': created}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
+    @action(detail=True, methods=['get'], url_path='reusable-library')
+    def reusable_library(self, request, pk=None):
+        """
+        Lists reusable content (MODULES | SHORT_NOTES | LECTURES | DPP) from other courses
+        so the admin can reuse items by LINK or COPY without re-uploading assets/videos.
+        """
+        course = self.get_object()
+        kind = (request.query_params.get('kind') or 'MODULES').strip().upper()
+        q = (request.query_params.get('q') or '').strip()
+
+        results = []
+        if kind in ('MODULES', 'SHORT_NOTES'):
+            qs = ContentItem.objects.filter(
+                section__section_type=kind,
+                is_published=True,
+            ).exclude(
+                Q(course=course) | Q(section__course=course)
+            ).select_related('course', 'section__course', 'chapter', 'subject__academic_class', 'pdf_asset').order_by('-created_at')
+            if q:
+                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
+            for item in qs[:80]:
+                src_course = item.course or (item.section.course if item.section else None)
+                results.append({
+                    'id': str(item.id),
+                    'kind': kind,
+                    'title': item.title,
+                    'source_course_title': src_course.title if src_course else 'Shared Catalog',
+                    'chapter_name': item.chapter.name if item.chapter else '',
+                    'asset_filename': item.pdf_asset.original_filename if item.pdf_asset else '',
+                })
+        elif kind == 'LECTURES':
+            qs = Lecture.objects.exclude(course=course).select_related('course', 'chapter', 'video').order_by('-created_at')
+            if q:
+                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
+            for lec in qs[:80]:
+                results.append({
+                    'id': str(lec.id),
+                    'kind': 'LECTURES',
+                    'title': lec.title,
+                    'source_course_title': lec.course.title if lec.course else 'Shared Catalog',
+                    'chapter_name': lec.chapter.name if lec.chapter else '',
+                    'video_title': lec.video.title if lec.video else '',
+                })
+        elif kind == 'DPP':
+            qs = DPP.objects.exclude(course=course).select_related('course', 'chapter').annotate(q_count=Count('dpp_questions')).order_by('-created_at')
+            if q:
+                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
+            for d in qs[:80]:
+                results.append({
+                    'id': str(d.id),
+                    'kind': 'DPP',
+                    'title': d.title,
+                    'source_course_title': d.course.title if d.course else 'Shared Catalog',
+                    'chapter_name': d.chapter.name if d.chapter else '',
+                    'questions_count': d.q_count,
+                })
+        return Response(results, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='reuse-content')
+    def reuse_content(self, request, pk=None):
+        """
+        Reuses a Module, Short Note, Lecture, or DPP from another course into (this course, target_chapter_id)
+        using LINK (source_*) or COPY mode without re-uploading any video/PDF file.
+        """
+        course = self.get_object()
+        kind = (request.data.get('kind') or '').strip().upper()
+        source_id = request.data.get('source_id')
+        target_chapter_id = request.data.get('target_chapter_id')
+        mode = (request.data.get('mode') or 'LINK').strip().upper()
+        if mode not in ('LINK', 'COPY'):
+            mode = 'LINK'
+
+        if not kind or not source_id or not target_chapter_id:
+            return Response({'error': 'kind, source_id, and target_chapter_id are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_chapter = Chapter.objects.select_related('subject').filter(id=target_chapter_id).first()
+        if not target_chapter:
+            return Response({'error': 'Target chapter not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if target_chapter.subject:
+            course.subjects.add(target_chapter.subject)
+            if target_chapter.subject.academic_class_id:
+                course.classes.add(target_chapter.subject.academic_class_id)
+        CourseChapter.objects.get_or_create(course=course, chapter=target_chapter)
+
+        if kind in ('MODULES', 'SHORT_NOTES'):
+            src = ContentItem.objects.select_related('pdf_asset', 'solution_pdf_asset', 'video').filter(id=source_id).first()
+            if not src:
+                return Response({'error': 'Source content item not found.'}, status=status.HTTP_404_NOT_FOUND)
+            sec_title = 'Study Modules' if kind == 'MODULES' else 'Short Notes'
+            section, _ = CourseSection.objects.get_or_create(
+                course=course,
+                section_type=kind,
+                defaults={'title': sec_title, 'order': 1 if kind == 'MODULES' else 2, 'is_published': True}
+            )
+            created_item = ContentItem.objects.create(
+                course=course,
+                section=section,
+                subject=target_chapter.subject,
+                chapter=target_chapter,
+                title=src.title,
+                description=src.description,
+                order=(ContentItem.objects.filter(course=course, chapter=target_chapter).count() + 1),
+                is_published=True,
+                is_free_preview=src.is_free_preview,
+                pdf_asset=src.pdf_asset,
+                solution_pdf_asset=src.solution_pdf_asset,
+                video=src.video,
+                viewer_mode='STRONG',
+                source_item=src if mode == 'LINK' else None,
+                share_mode=mode,
+            )
+            return Response({'id': str(created_item.id), 'title': created_item.title, 'mode': mode}, status=status.HTTP_201_CREATED)
+
+        if kind == 'LECTURES':
+            src_lec = Lecture.objects.select_related('video').filter(id=source_id).first()
+            if not src_lec:
+                return Response({'error': 'Source lecture not found.'}, status=status.HTTP_404_NOT_FOUND)
+            next_num = (Lecture.objects.filter(course=course, chapter=target_chapter).aggregate(Max('lecture_number'))['lecture_number__max'] or 0) + 1
+            created_lec = Lecture.objects.create(
+                course=course,
+                chapter=target_chapter,
+                lecture_number=next_num,
+                title=src_lec.title,
+                description=src_lec.description,
+                duration_seconds=src_lec.duration_seconds,
+                is_published=True,
+                video=src_lec.effective_video,
+                source_lecture=src_lec if mode == 'LINK' else None,
+                share_mode=mode,
+            )
+            return Response({'id': str(created_lec.id), 'title': created_lec.title, 'mode': mode}, status=status.HTTP_201_CREATED)
+
+        if kind == 'DPP':
+            src_dpp = DPP.objects.prefetch_related('dpp_questions').filter(id=source_id).first()
+            if not src_dpp:
+                return Response({'error': 'Source DPP not found.'}, status=status.HTTP_404_NOT_FOUND)
+            next_num = (DPP.objects.filter(course=course, chapter=target_chapter).aggregate(Max('dpp_number'))['dpp_number__max'] or 0) + 1
+            with transaction.atomic():
+                created_dpp = DPP.objects.create(
+                    course=course,
+                    chapter=target_chapter,
+                    dpp_number=next_num,
+                    title=src_dpp.title,
+                    description=src_dpp.description,
+                    duration_minutes=src_dpp.duration_minutes,
+                    is_published=True,
+                    source_dpp=src_dpp if mode == 'LINK' else None,
+                    share_mode=mode,
+                )
+                for dq in src_dpp.dpp_questions.all():
+                    DPPQuestion.objects.create(
+                        dpp=created_dpp,
+                        question=dq.question,
+                        order=dq.order,
+                        positive_marks=dq.positive_marks,
+                        negative_marks=dq.negative_marks,
+                    )
+            return Response({'id': str(created_dpp.id), 'title': created_dpp.title, 'mode': mode}, status=status.HTTP_201_CREATED)
+
+        return Response({'error': f'Unsupported kind: {kind}'}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=True, methods=['post'], url_path='sync-addons')
     def sync_addons(self, request, pk=None):
         course = self.get_object()
@@ -1083,7 +1246,13 @@ class QuestionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminQuestionSerializer
     pagination_class = AdminPagination
-    queryset = Question.objects.select_related('subject__academic_class', 'chapter__subject', 'topic').prefetch_related('options', 'pyq_meta__exam').all().order_by('-created_at')
+    queryset = Question.objects.select_related(
+        'subject__academic_class',
+        'chapter__subject__academic_class',
+        'topic',
+        'question_image',
+        'solution_image',
+    ).prefetch_related('options', 'pyq_meta__exam').all().order_by('-created_at')
     filter_backends = [filters.SearchFilter]
     search_fields = ['question_text', 'chapter__name', 'subject__name']
 
@@ -2052,9 +2221,74 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminStudentSerializer
     pagination_class = AdminPagination
-    queryset = User.objects.filter(role=User.Role.STUDENT).select_related('student_profile').all().order_by('-date_joined')
     filter_backends = [filters.SearchFilter]
     search_fields = ['email', 'username', 'first_name', 'last_name', 'phone_number']
+
+    def get_queryset(self):
+        return (
+            User.objects.filter(role=User.Role.STUDENT)
+            .select_related('student_profile')
+            .prefetch_related(
+                Prefetch(
+                    'enrollments',
+                    queryset=Enrollment.objects.filter(status='ACTIVE').select_related('course'),
+                    to_attr='prefetched_active_enrollments',
+                )
+            )
+            .annotate(
+                ann_test_attempts_count=Coalesce(
+                    Subquery(
+                        TestAttempt.objects.filter(user_id=OuterRef('pk'))
+                        .values('user_id')
+                        .annotate(c=Count('id'))
+                        .values('c')[:1],
+                        output_field=IntegerField(),
+                    ),
+                    Value(0),
+                ),
+                ann_dpp_attempts_count=Coalesce(
+                    Subquery(
+                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
+                        .values('user_id')
+                        .annotate(c=Count('id'))
+                        .values('c')[:1],
+                        output_field=IntegerField(),
+                    ),
+                    Value(0),
+                ),
+                ann_completed_videos_count=Coalesce(
+                    Subquery(
+                        VideoProgress.objects.filter(user_id=OuterRef('pk'), completed=True)
+                        .values('user_id')
+                        .annotate(c=Count('id'))
+                        .values('c')[:1],
+                        output_field=IntegerField(),
+                    ),
+                    Value(0),
+                ),
+                ann_dpp_correct=Coalesce(
+                    Subquery(
+                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
+                        .values('user_id')
+                        .annotate(s=Sum('correct_count'))
+                        .values('s')[:1],
+                        output_field=IntegerField(),
+                    ),
+                    Value(0),
+                ),
+                ann_dpp_incorrect=Coalesce(
+                    Subquery(
+                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
+                        .values('user_id')
+                        .annotate(s=Sum('incorrect_count'))
+                        .values('s')[:1],
+                        output_field=IntegerField(),
+                    ),
+                    Value(0),
+                ),
+            )
+            .order_by('-date_joined')
+        )
 
     @action(detail=True, methods=['post'], url_path='toggle-status')
     def toggle_status(self, request, pk=None):

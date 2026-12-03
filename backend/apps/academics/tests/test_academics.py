@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework import status
 
-from apps.academics.models import Course, Enrollment
+from apps.academics.models import Course, Enrollment, get_or_create_academic_class
 from apps.payments.models import Payment
 
 User = get_user_model()
@@ -221,10 +221,12 @@ class PricingSystemTests(TestCase):
         cat_id = cat_res.json()['id']
 
         # 2. Create Course in Category
+        cls11, _ = get_or_create_academic_class('Class 11', slug='class-11', code='11')
         course_res = self.client.post('/api/admin/courses/', {
             'title': 'RMO Olympiad Accelerator',
             'slug': 'rmo-olympiad-accelerator',
             'category': cat_id,
+            'classes': [str(cls11.id)],
             'price': '3500.00',
             'is_published': True,
         }, format='json')

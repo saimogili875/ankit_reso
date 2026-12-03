@@ -1178,6 +1178,10 @@ class AdminCourseSerializer(serializers.ModelSerializer):
 
     def validate(self, data):
         classes = data.get('classes')
+        if (self.instance is None and not classes) or (classes is not None and len(classes) == 0):
+            raise serializers.ValidationError({
+                "classes": "A course must have at least 1 eligible class."
+            })
         subjects = data.get('subjects')
         if subjects is not None:
             allowed_classes = set(classes) if classes is not None else (set(self.instance.classes.all()) if self.instance else set())
@@ -1478,21 +1482,41 @@ class AdminStudentSerializer(serializers.ModelSerializer):
         ]
 
     def get_enrolled_courses(self, obj):
+        prefetched = getattr(obj, 'prefetched_active_enrollments', None)
+        if prefetched is not None:
+            return [
+                {
+                    'course__id': e.course_id,
+                    'course__title': e.course.title if e.course else '',
+                    'enrolled_at': e.enrolled_at,
+                }
+                for e in prefetched
+            ]
         return list(
             Enrollment.objects.filter(user=obj, status='ACTIVE')
             .values('course__id', 'course__title', 'enrolled_at')
         )
 
     def get_test_attempts_count(self, obj):
+        if hasattr(obj, 'ann_test_attempts_count'):
+            return obj.ann_test_attempts_count or 0
         return TestAttempt.objects.filter(user=obj).count()
 
     def get_dpp_attempts_count(self, obj):
+        if hasattr(obj, 'ann_dpp_attempts_count'):
+            return obj.ann_dpp_attempts_count or 0
         return DPPAttempt.objects.filter(user=obj).count()
 
     def get_completed_videos_count(self, obj):
+        if hasattr(obj, 'ann_completed_videos_count'):
+            return obj.ann_completed_videos_count or 0
         return VideoProgress.objects.filter(user=obj, completed=True).count()
 
     def get_overall_accuracy(self, obj):
+        if hasattr(obj, 'ann_dpp_correct') and hasattr(obj, 'ann_dpp_incorrect'):
+            total_correct = obj.ann_dpp_correct or 0
+            total_ans = total_correct + (obj.ann_dpp_incorrect or 0)
+            return round((total_correct / total_ans) * 100, 1) if total_ans > 0 else 0.0
         attempts = DPPAttempt.objects.filter(user=obj)
         total_correct = sum(a.correct_count for a in attempts)
         total_ans = sum(a.correct_count + a.incorrect_count for a in attempts)
