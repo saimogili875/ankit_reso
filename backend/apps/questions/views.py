@@ -125,6 +125,9 @@ class DPPQuestionsView(APIView):
                 'negative_marks': dq.negative_marks,
             })
 
+        student_name = request.user.get_full_name() or request.user.username
+        student_code = getattr(getattr(request.user, 'student_profile', None), 'student_code', '') or ''
+        dpp_data['watermark_text'] = f"{student_name} • {student_code}" if student_code else student_name
         dpp_data['questions'] = questions_list
         return Response(dpp_data)
 

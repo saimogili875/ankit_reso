@@ -217,6 +217,10 @@ class TestStartView(APIView):
 
         time_remaining_seconds = max(0, duration_seconds - elapsed_seconds)
 
+        student_name = user.get_full_name() or user.username
+        student_code = getattr(getattr(user, 'student_profile', None), 'student_code', '') or ''
+        watermark_text = f"{student_name} • {student_code}" if student_code else student_name
+
         return Response({
             'attempt_id': str(attempt.id),
             'test_id': str(test.id),
@@ -230,6 +234,7 @@ class TestStartView(APIView):
             'questions': questions_data,
             'saved_answers': attempt.answers or {},
             'question_states': attempt.question_states or {},
+            'watermark_text': watermark_text,
         }, status=status.HTTP_200_OK)
 
 

@@ -103,6 +103,10 @@ class MaterialPagesMetaView(APIView):
                 'url': f"/api/materials/{material.id}/page/{p}/?token={token}",
             })
 
+        student_name = request.user.get_full_name() or request.user.username
+        student_code = getattr(getattr(request.user, 'student_profile', None), 'student_code', '') or ''
+        watermark_user = f"{student_name} • {student_code}" if student_code else student_name
+
         return Response({
             'item_id': str(material.id),
             'title': material.title,
@@ -111,7 +115,7 @@ class MaterialPagesMetaView(APIView):
             'is_solution': False,
             'total_pages': total_pages,
             'pages': pages,
-            'watermark_user': request.user.get_full_name() or request.user.username,
+            'watermark_user': watermark_user,
         }, status=status.HTTP_200_OK)
 
 
@@ -143,7 +147,9 @@ class MaterialPageImageView(APIView):
         r2_key = (material.effective_r2_key or '').strip()
         pdf_bytes = load_protected_pdf_bytes(r2_key)
         student_name = user.get_full_name() or user.username
-        student_id = user.email or user.phone or 'Student ID'
+        student_code = getattr(getattr(user, 'student_profile', None), 'student_code', '') or ''
+        raw_ident = user.email or user.phone or 'Student ID'
+        student_id = f"{student_code} • {raw_ident}" if student_code else raw_ident
         jpeg_data = render_pdf_page_to_jpeg(
             pdf_bytes_or_path=pdf_bytes,
             page_number=page_number,

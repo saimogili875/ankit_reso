@@ -127,12 +127,37 @@ export default function AdminCoursesPage() {
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [isSearchingStudents, setIsSearchingStudents] = useState(false);
 
-  // Test Series Modal Tab
-  const [modalTab, setModalTab] = useState<'details' | 'test-series'>('details');
-  const [testSeriesList, setTestSeriesList] = useState<AdminTestSeriesItem[]>([]);
-  const [isLoadingSeries, setIsLoadingSeries] = useState(false);
-  const [isSavingSeries, setIsSavingSeries] = useState(false);
-  const [seriesFormData, setSeriesFormData] = useState({
+  // Inline "+" in Content Tree
+  const [addingSubjForClass, setAddingSubjForClass] = useState<string | null>(null);
+  const [inlineSubjName, setInlineSubjName] = useState('');
+  const [addingChapForSubj, setAddingChapForSubj] = useState<number | null>(null);
+  const [inlineChapName, setInlineChapName] = useState('');
+
+  // Chapter Items State
+  const [modulesList, setModulesList] = useState<ModuleOrNoteItem[]>([]);
+  const [notesList, setNotesList] = useState<ModuleOrNoteItem[]>([]);
+  const [lecturesList, setLecturesList] = useState<LectureItem[]>([]);
+  const [dppsList, setDppsList] = useState<DPPItem[]>([]);
+  const [isLoadingChapterItems, setIsLoadingChapterItems] = useState(false);
+
+  // Add/Edit Modals + Reusable LocationPickerModal
+  const [pickerOpenFor, setPickerOpenFor] = useState<ChapterTab | null>(null);
+  const [changingFormLoc, setChangingFormLoc] = useState(false);
+  const [pendingLoc, setPendingLoc] = useState<LocationPickerResult | null>(null);
+
+  // Reuse from another course modal (LINK / COPY)
+  const [reuseKind, setReuseKind] = useState<ChapterTab | null>(null);
+  const [reuseCandidates, setReuseCandidates] = useState<
+    Array<{ id: string; title: string; course_title: string; chapter_name: string; subject_name: string }>
+  >([]);
+  const [isLoadingReuse, setIsLoadingReuse] = useState(false);
+  const [reuseMode, setReuseMode] = useState<'LINK' | 'COPY'>('LINK');
+  const [isReusing, setIsReusing] = useState(false);
+
+  // PDF Item Form Modal (Modules & Short Notes)
+  const [pdfModalKind, setPdfModalKind] = useState<'MODULES' | 'SHORT_NOTES' | null>(null);
+  const [editingPdfItem, setEditingPdfItem] = useState<ModuleOrNoteItem | null>(null);
+  const [pdfForm, setPdfForm] = useState({
     title: '',
     description: '',
     order: 0,
@@ -284,6 +309,10 @@ export default function AdminCoursesPage() {
     e.preventDefault();
     if (!selectedCourse) return;
     if (overviewForm.classes.length === 0) {
+      showFeedback('error', 'Select at least one eligible academic class for this course.');
+      return;
+    }
+    if (overviewForm.classes.length === 0) {
       showFeedback('error', 'Please select at least 1 eligible class for this course.');
       return;
     }
@@ -342,6 +371,10 @@ export default function AdminCoursesPage() {
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCourseForm.title.trim()) return;
+    if (newCourseForm.classes.length === 0) {
+      showFeedback('error', 'Select at least one eligible academic class.');
+      return;
+    }
     if (newCourseForm.classes.length === 0) {
       showFeedback('error', 'Select at least 1 eligible class before creating a course.');
       return;
@@ -459,16 +492,48 @@ export default function AdminCoursesPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this course? Enrolled students will lose access.')) return;
+  // Open LocationPickerModal before opening Add Form
+  const handleOpenReuse = async (kind: ChapterTab) => {
+    if (!selectedCourse || !selectedLoc) return;
+    setReuseKind(kind);
+    setIsLoadingReuse(true);
+    setReuseCandidates([]);
     try {
-      await apiClient.delete(`/admin-panel/courses/${id}/`);
-      setFeedback({ type: 'success', message: 'Course deleted successfully.' });
-      fetchData();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to delete course.';
-      setFeedback({ type: 'error', message });
+      const res = await apiClient.get<typeof reuseCandidates>(
+        `/admin-panel/courses/${selectedCourse.id}/reusable-library/?kind=${kind}`
+      );
+      setReuseCandidates(asList(res));
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load reusable items.');
+      setReuseKind(null);
+    } finally {
+      setIsLoadingReuse(false);
     }
+  };
+
+  const handleReuseContent = async (sourceId: string) => {
+    if (!selectedCourse || !selectedLoc || !reuseKind) return;
+    setIsReusing(true);
+    try {
+      await apiClient.post(`/admin-panel/courses/${selectedCourse.id}/reuse-content/`, {
+        kind: reuseKind,
+        source_id: sourceId,
+        target_chapter_id: selectedLoc.chapterId,
+        mode: reuseMode,
+      });
+      await loadChapterContent(selectedCourse.id, selectedLoc.chapterId);
+      setReuseKind(null);
+      showFeedback('success', `Content ${reuseMode === 'LINK' ? 'linked' : 'copied'} into ${selectedLoc.chapterName}.`);
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to reuse content.');
+    } finally {
+      setIsReusing(false);
+    }
+  };
+
+  const handleTriggerAdd = (kind: ChapterTab) => {
+    setPickerOpenFor(kind);
+    setChangingFormLoc(false);
   };
 
   const handleToggleStatus = async (course: CourseItem) => {
@@ -903,48 +968,49 @@ export default function AdminCoursesPage() {
                   )}
                 </div>
 
-            {/* Right: 4 Chapter Content Tabs (Modules | Lectures | DPP | Short Notes) */}
-            <Card className="lg:col-span-8 p-5 bg-slate-900 border-slate-800 space-y-4">
-              {!selectedLoc ? (
-                <div className="py-16 text-center space-y-3">
-                  <BookOpen className="w-10 h-10 text-slate-600 mx-auto" />
-                  <h3 className="text-sm font-bold text-slate-200">Select a Chapter or Add Content</h3>
-                  <p className="text-xs text-slate-400 max-w-md mx-auto">
-                    Pick any chapter on the left tree, or launch an Add button below using the Location Picker modal.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2 pt-2">
-                    <Button size="sm" onClick={() => handleTriggerAdd('MODULES')} className="bg-brand-600 gap-1.5">
-                      <Plus className="w-3.5 h-3.5" /> Module
-                    </Button>
-                    <Button size="sm" onClick={() => handleTriggerAdd('LECTURES')} className="bg-indigo-600 gap-1.5">
-                      <Plus className="w-3.5 h-3.5" /> Lecture
-                    </Button>
-                    <Button size="sm" onClick={() => handleTriggerAdd('DPP')} className="bg-emerald-600 gap-1.5">
-                      <Plus className="w-3.5 h-3.5" /> DPP
-                    </Button>
-                    <Button size="sm" onClick={() => handleTriggerAdd('SHORT_NOTES')} className="bg-amber-600 gap-1.5">
-                      <Plus className="w-3.5 h-3.5" /> Short Note
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Chapter Breadcrumb & Tabs */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
-                    <div>
-                      <p className="text-[11px] text-brand-400 font-semibold">
-                        {selectedLoc.className} &gt; {selectedLoc.subjectName}
+                {/* Right: 4 Chapter Content Tabs (Modules | Lectures | DPP | Short Notes) */}
+                <Card className="lg:col-span-8 p-5 bg-slate-900 border-slate-800 space-y-4">
+                  {!selectedLoc ? (
+                    <div className="py-16 text-center space-y-3">
+                      <BookOpen className="w-10 h-10 text-slate-600 mx-auto" />
+                      <h3 className="text-sm font-bold text-slate-200">Select a Chapter or Add Content</h3>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        Pick any chapter on the left tree, or launch an Add button below using the Location Picker modal.
                       </p>
-                      <h2 className="text-lg font-bold text-white">{selectedLoc.chapterName}</h2>
+                      <div className="flex flex-wrap justify-center gap-2 pt-2">
+                        <Button size="sm" onClick={() => handleTriggerAdd('MODULES')} className="bg-brand-600 gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> Module
+                        </Button>
+                        <Button size="sm" onClick={() => handleTriggerAdd('LECTURES')} className="bg-indigo-600 gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> Lecture
+                        </Button>
+                        <Button size="sm" onClick={() => handleTriggerAdd('DPP')} className="bg-emerald-600 gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> DPP
+                        </Button>
+                        <Button size="sm" onClick={() => handleTriggerAdd('SHORT_NOTES')} className="bg-amber-600 gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> Short Note
+                        </Button>
+                      </div>
                     </div>
+                  ) : (
+                    <>
+                      {/* Chapter Breadcrumb & Tabs */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                        <div>
+                          <p className="text-[11px] text-brand-400 font-semibold">
+                            {selectedLoc.className} &gt; {selectedLoc.subjectName}
+                          </p>
+                          <h2 className="text-lg font-bold text-white">{selectedLoc.chapterName}</h2>
+                        </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => handleOpenReuseModal(activeChapterTab)}
-                        className="border-slate-700 text-slate-200 gap-1.5 text-xs"
+                        onClick={() => handleOpenReuse(activeChapterTab)}
+                        className="border-slate-700 text-slate-200 hover:bg-slate-800 gap-1.5"
                       >
+                        <Layers className="w-3.5 h-3.5" />
                         Reuse from another course
                       </Button>
                       <Button
@@ -964,18 +1030,18 @@ export default function AdminCoursesPage() {
                     </div>
                   </div>
 
-                  {/* Four Content Tabs */}
-                  <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
-                    {(
-                      [
-                        { id: 'MODULES', label: `Modules (${modulesList.length})`, icon: FileText },
-                        { id: 'LECTURES', label: `Lectures (${lecturesList.length})`, icon: Video },
-                        { id: 'DPP', label: `DPP (${dppsList.length})`, icon: HelpCircle },
-                        { id: 'SHORT_NOTES', label: `Short Notes (${notesList.length})`, icon: BookOpen },
-                      ] as const
-                    ).map((tab) => {
-                      const Icon = tab.icon;
-                      return (
+                      {/* Four Content Tabs */}
+                      <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
+                        {(
+                          [
+                            { id: 'MODULES', label: `Modules (${modulesList.length})`, icon: FileText },
+                            { id: 'LECTURES', label: `Lectures (${lecturesList.length})`, icon: Video },
+                            { id: 'DPP', label: `DPP (${dppsList.length})`, icon: HelpCircle },
+                            { id: 'SHORT_NOTES', label: `Short Notes (${notesList.length})`, icon: BookOpen },
+                          ] as const
+                        ).map((tab) => {
+                          const Icon = tab.icon;
+                          return (
                         <button
                           type="button"
                           onClick={() => setFormData({ ...formData, subjects: subjectsList.map((s) => String(s.id)) })}
@@ -993,7 +1059,7 @@ export default function AdminCoursesPage() {
                         </button>
                       </div>
                     )}
-                  </div>
+                    </div>
 
                   {subjectsList.length === 0 ? (
                     <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
@@ -1303,17 +1369,116 @@ export default function AdminCoursesPage() {
           </div>
         )}
 
+          {/* REUSE FROM ANOTHER COURSE MODAL */}
+          {reuseKind && selectedLoc && (
+            <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+              <Card className="w-full max-w-2xl bg-slate-900 border-slate-800 p-6 space-y-4 max-h-[85vh] flex flex-col">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      Reuse {reuseKind.replace('_', ' ')} from Another Course
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Target: {selectedLoc.className} &gt; {selectedLoc.subjectName} &gt; {selectedLoc.chapterName}
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setReuseKind(null)} className="text-slate-400 hover:text-white">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="text"
+                    value={reuseSearch}
+                    onChange={(e) => setReuseSearch(e.target.value)}
+                    placeholder="Filter by title or chapter..."
+                    className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <div className="flex gap-1.5 p-1 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setReuseMode('LINK')}
+                      className={`px-3 py-1 rounded font-semibold ${reuseMode === 'LINK' ? 'bg-brand-600 text-white' : 'text-slate-400'
+                        }`}
+                    >
+                      Link (Sync edits)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReuseMode('COPY')}
+                      className={`px-3 py-1 rounded font-semibold ${reuseMode === 'COPY' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+                        }`}
+                    >
+                      Copy (Clone)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                  {isLoadingReuse ? (
+                    <div className="py-10 flex justify-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-brand-400" />
+                    </div>
+                  ) : (
+                    reuseCandidates
+                      .filter((item) =>
+                        `${item.title} ${item.source_course_title} ${item.chapter_name}`
+                          .toLowerCase()
+                          .includes(reuseSearch.trim().toLowerCase())
+                      )
+                      .map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-white truncate">{item.title}</p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              From: {item.source_course_title} {item.chapter_name ? `• ${item.chapter_name}` : ''}
+                              {item.asset_filename ? ` • PDF: ${item.asset_filename}` : ''}
+                              {item.video_title ? ` • Video: ${item.video_title}` : ''}
+                              {typeof item.questions_count === 'number' ? ` • ${item.questions_count} Qs` : ''}
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            disabled={isSubmittingReuse}
+                            onClick={() => handleConfirmReuse(item.id)}
+                            className="bg-brand-600 hover:bg-brand-500 text-white text-xs shrink-0"
+                          >
+                            Reuse ({reuseMode})
+                          </Button>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </Card>
+            </div>
+          )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setIsDppModalOpen(false)} className="border-slate-700">
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isSavingItem} className="bg-emerald-600 hover:bg-emerald-500 text-white">
+                    {isSavingItem ? 'Saving...' : 'Save DPP'}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          </div>
+        )}
+
         {/* REUSE FROM ANOTHER COURSE MODAL */}
-        {reuseKind && selectedLoc && (
-          <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <Card className="w-full max-w-2xl bg-slate-900 border-slate-800 p-6 space-y-4 max-h-[85vh] flex flex-col">
+        {reuseKind && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <Card className="w-full max-w-xl max-h-[85vh] flex flex-col bg-slate-900 border-slate-800 p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-bold text-white">
-                    Reuse {reuseKind.replace('_', ' ')} from Another Course
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Target: {selectedLoc.className} &gt; {selectedLoc.subjectName} &gt; {selectedLoc.chapterName}
+                  <h3 className="text-base font-bold text-white">Reuse {reuseKind.replace('_', ' ')} from another course</h3>
+                  <p className="text-xs text-slate-400">
+                    Target: {selectedLoc?.className} &gt; {selectedLoc?.subjectName} &gt; {selectedLoc?.chapterName}
                   </p>
                 </div>
                 <button type="button" onClick={() => setReuseKind(null)} className="text-slate-400 hover:text-white">
@@ -1321,34 +1486,29 @@ export default function AdminCoursesPage() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="text"
-                  value={reuseSearch}
-                  onChange={(e) => setReuseSearch(e.target.value)}
-                  placeholder="Filter by title or chapter..."
-                  className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
-                />
-                <div className="flex gap-1.5 p-1 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setReuseMode('LINK')}
-                    className={`px-3 py-1 rounded font-semibold ${
-                      reuseMode === 'LINK' ? 'bg-brand-600 text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    Link (Sync edits)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReuseMode('COPY')}
-                    className={`px-3 py-1 rounded font-semibold ${
-                      reuseMode === 'COPY' ? 'bg-emerald-600 text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    Copy (Clone)
-                  </button>
-                </div>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setReuseMode('LINK')}
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${
+                    reuseMode === 'LINK'
+                      ? 'bg-brand-500/20 border-brand-500 text-brand-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  Link (syncs file/video, no duplicate)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReuseMode('COPY')}
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${
+                    reuseMode === 'COPY'
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  Copy (independent clone)
+                </button>
               </div>
 
               <div className="flex-1 overflow-y-auto space-y-2 pr-1">
@@ -1356,37 +1516,30 @@ export default function AdminCoursesPage() {
                   <div className="py-10 flex justify-center">
                     <Loader2 className="w-5 h-5 animate-spin text-brand-400" />
                   </div>
+                ) : reuseCandidates.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-8 text-center">No reusable items found in other courses.</p>
                 ) : (
-                  reuseCandidates
-                    .filter((item) =>
-                      `${item.title} ${item.source_course_title} ${item.chapter_name}`
-                        .toLowerCase()
-                        .includes(reuseSearch.trim().toLowerCase())
-                    )
-                    .map((item) => (
-                      <div
-                        key={item.id}
-                        className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate">{item.title}</p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            From: {item.source_course_title} {item.chapter_name ? `• ${item.chapter_name}` : ''}
-                            {item.asset_filename ? ` • PDF: ${item.asset_filename}` : ''}
-                            {item.video_title ? ` • Video: ${item.video_title}` : ''}
-                            {typeof item.questions_count === 'number' ? ` • ${item.questions_count} Qs` : ''}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          disabled={isSubmittingReuse}
-                          onClick={() => handleConfirmReuse(item.id)}
-                          className="bg-brand-600 hover:bg-brand-500 text-white text-xs shrink-0"
-                        >
-                          Reuse ({reuseMode})
-                        </Button>
+                  reuseCandidates.map((cand) => (
+                    <div
+                      key={cand.id}
+                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">{cand.title}</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {cand.course_title} · {cand.subject_name} · {cand.chapter_name}
+                        </p>
                       </div>
-                    ))
+                      <Button
+                        size="sm"
+                        disabled={isReusing}
+                        onClick={() => handleReuseContent(cand.id)}
+                        className="bg-brand-600 hover:bg-brand-500 text-white text-xs shrink-0"
+                      >
+                        {reuseMode === 'LINK' ? 'Link' : 'Copy'}
+                      </Button>
+                    </div>
+                  ))
                 )}
               </div>
             </Card>
@@ -1399,146 +1552,145 @@ export default function AdminCoursesPage() {
             <div className="w-full max-w-5xl">
               <SecureDocumentViewer itemId={previewDocItem.id} onClose={() => setPreviewDocItem(null)} />
             </div>
-          </div>
-        )}
-      </div>
-    );
+          )}
+        </div>
+      );
   }
 
-  // =========================================================================
-  // RENDER: COURSE LIST VIEW
-  // =========================================================================
-  return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2.5">
-            <GraduationCap className="w-6 h-6 text-brand-400" /> Courses
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Open any course to manage Overview (eligible classes, pricing, publish) and Content (Modules, Lectures, DPP, Short Notes).
-          </p>
-        </div>
+      // =========================================================================
+      // RENDER: COURSE LIST VIEW
+      // =========================================================================
+      return (
+      <div className="space-y-6 max-w-7xl mx-auto pb-16">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2.5">
+              <GraduationCap className="w-6 h-6 text-brand-400" /> Courses
+            </h1>
+            <p className="text-xs text-slate-400 mt-1">
+              Open any course to manage Overview (eligible classes, pricing, publish) and Content (Modules, Lectures, DPP, Short Notes).
+            </p>
+          </div>
       )}
 
-      {/* Enrolled Students Modal */}
-      {selectedCourseForStudents && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-xl max-h-[85vh] flex flex-col shadow-2xl">
-            <div className="p-6 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-brand-400" />
-                  Enrolled Students
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">{selectedCourseForStudents.title}</p>
-              </div>
-              <button onClick={() => setSelectedCourseForStudents(null)} className="text-slate-400 hover:text-slate-200">✕</button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-4 flex-1">
-              {/* Enroll new student form with dynamic search */}
-              <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
-                <div className="text-xs font-semibold text-slate-300">Enrol student manually</div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Search student by name, email, or phone..."
-                    value={studentSearchQuery}
-                    onChange={(e) => {
-                      setStudentSearchQuery(e.target.value);
-                      loadStudentsForEnroll(e.target.value);
-                    }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
-                  />
-                  {isSearchingStudents && (
-                    <div className="absolute right-2.5 top-2 text-slate-400">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    </div>
-                  )}
+          {/* Enrolled Students Modal */}
+          {selectedCourseForStudents && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-xl max-h-[85vh] flex flex-col shadow-2xl">
+                <div className="p-6 border-b border-slate-800 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
+                      <Users className="w-5 h-5 text-brand-400" />
+                      Enrolled Students
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">{selectedCourseForStudents.title}</p>
+                  </div>
+                  <button onClick={() => setSelectedCourseForStudents(null)} className="text-slate-400 hover:text-slate-200">✕</button>
                 </div>
 
-                <form onSubmit={handleEnrollStudent} className="flex gap-2">
-                  <select
-                    value={selectedStudentToEnroll}
-                    onChange={(e) => setSelectedStudentToEnroll(e.target.value)}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="">
-                      {allStudentsList.length === 0
-                        ? isSearchingStudents ? 'Searching...' : 'No students found (type to search)'
-                        : 'Select student to enroll...'}
-                    </option>
-                    {allStudentsList.map((stu) => (
-                      <option key={stu.id} value={stu.id}>
-                        {stu.name} ({stu.email})
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="submit"
-                    disabled={!selectedStudentToEnroll || isEnrollingStudent}
-                    className="bg-brand-500 hover:bg-brand-600 text-white text-xs shrink-0"
-                  >
-                    <UserPlus className="w-3.5 h-3.5 mr-1.5" />
-                    {isEnrollingStudent ? 'Enrolling...' : 'Enroll'}
-                  </Button>
-                </form>
-              </div>
-
-              {/* Enrolled list */}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  Active Enrolled Students ({enrolledStudents.length})
-                </h3>
-
-                {isLoadingStudents ? (
-                  <div className="py-8 flex justify-center text-slate-400">
-                    <Loader2 className="w-6 h-6 animate-spin text-brand-400" />
-                  </div>
-                ) : enrolledStudents.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic p-4 bg-slate-950 rounded-lg border border-slate-800 text-center">
-                    No students currently enrolled in this course.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {enrolledStudents.map((st) => (
-                      <div
-                        key={st.id}
-                        className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-200">{st.name}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">{st.email}</div>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            Enrolled: {new Date(st.enrolled_at).toLocaleDateString()}
-                          </div>
+                <div className="p-6 overflow-y-auto space-y-4 flex-1">
+                  {/* Enroll new student form with dynamic search */}
+                  <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+                    <div className="text-xs font-semibold text-slate-300">Enrol student manually</div>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="Search student by name, email, or phone..."
+                        value={studentSearchQuery}
+                        onChange={(e) => {
+                          setStudentSearchQuery(e.target.value);
+                          loadStudentsForEnroll(e.target.value);
+                        }}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
+                      />
+                      {isSearchingStudents && (
+                        <div className="absolute right-2.5 top-2 text-slate-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         </div>
+                      )}
+                    </div>
 
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleUnenrollStudent(st.id)}
-                          className="h-8 px-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 text-xs"
-                        >
-                          <UserMinus className="w-3.5 h-3.5 mr-1" />
-                          Unenroll
-                        </Button>
-                      </div>
-                    ))}
+                    <form onSubmit={handleEnrollStudent} className="flex gap-2">
+                      <select
+                        value={selectedStudentToEnroll}
+                        onChange={(e) => setSelectedStudentToEnroll(e.target.value)}
+                        className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
+                      >
+                        <option value="">
+                          {allStudentsList.length === 0
+                            ? isSearchingStudents ? 'Searching...' : 'No students found (type to search)'
+                            : 'Select student to enroll...'}
+                        </option>
+                        {allStudentsList.map((stu) => (
+                          <option key={stu.id} value={stu.id}>
+                            {stu.name} ({stu.email})
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        type="submit"
+                        disabled={!selectedStudentToEnroll || isEnrollingStudent}
+                        className="bg-brand-500 hover:bg-brand-600 text-white text-xs shrink-0"
+                      >
+                        <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+                        {isEnrollingStudent ? 'Enrolling...' : 'Enroll'}
+                      </Button>
+                    </form>
                   </div>
-                )}
+
+                  {/* Enrolled list */}
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                      Active Enrolled Students ({enrolledStudents.length})
+                    </h3>
+
+                    {isLoadingStudents ? (
+                      <div className="py-8 flex justify-center text-slate-400">
+                        <Loader2 className="w-6 h-6 animate-spin text-brand-400" />
+                      </div>
+                    ) : enrolledStudents.length === 0 ? (
+                      <p className="text-xs text-slate-500 italic p-4 bg-slate-950 rounded-lg border border-slate-800 text-center">
+                        No students currently enrolled in this course.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {enrolledStudents.map((st) => (
+                          <div
+                            key={st.id}
+                            className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs"
+                          >
+                            <div>
+                              <div className="font-semibold text-slate-200">{st.name}</div>
+                              <div className="text-[11px] text-slate-400 font-mono">{st.email}</div>
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                Enrolled: {new Date(st.enrolled_at).toLocaleDateString()}
+                              </div>
+                            </div>
+
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleUnenrollStudent(st.id)}
+                              className="h-8 px-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 text-xs"
+                            >
+                              <UserMinus className="w-3.5 h-3.5 mr-1" />
+                              Unenroll
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-4 border-t border-slate-800 flex justify-end">
+                  <Button variant="outline" onClick={() => setSelectedCourseForStudents(null)} className="border-slate-800 text-slate-300">
+                    Done
+                  </Button>
+                </div>
               </div>
             </div>
-
-            <div className="p-4 border-t border-slate-800 flex justify-end">
-              <Button variant="outline" onClick={() => setSelectedCourseForStudents(null)} className="border-slate-800 text-slate-300">
-                Done
-              </Button>
-            </div>
-          </div>
+          )}
         </div>
-      )}
-    </div>
-  );
+        );
 }

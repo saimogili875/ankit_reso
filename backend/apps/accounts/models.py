@@ -1,6 +1,9 @@
 import re
 import uuid
-from django.db import models
+import time
+from django.db import models, transaction, IntegrityError
+from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.contrib.auth.models import AbstractUser
 from apps.core.models import TimeStampedModel
 
@@ -39,6 +42,9 @@ class User(AbstractUser):
     is_verified = models.BooleanField(default=False)
     is_email_verified = models.BooleanField(default=False)
     is_phone_verified = models.BooleanField(default=False)
+    active_session_key = models.CharField(max_length=64, blank=True, default='')
+    active_clerk_session_id = models.CharField(max_length=128, blank=True, default='')
+    active_clerk_session_iat = models.BigIntegerField(default=0)
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username', 'first_name', 'last_name']
@@ -81,9 +87,62 @@ class User(AbstractUser):
         super().save(*args, **kwargs)
 
 
+class StudentCodeCounter(models.Model):
+    """
+    Atomic per-year sequence counter for ANK{YY}-{6-digit sequence} student codes.
+    """
+    year = models.PositiveSmallIntegerField(primary_key=True)
+    last_seq = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'student_code_counters'
+
+
+def allocate_next_student_code(year_2digit: int | None = None) -> str:
+    """
+    Atomically generates the next unique ANK{YY}-XXXXXX code inside a DB transaction.
+    Safe under concurrent profile creations on both PostgreSQL and SQLite.
+    """
+    yy = year_2digit if year_2digit is not None else (timezone.now().year % 100)
+    prefix = f"ANK{yy:02d}-"
+
+    for attempt in range(8):
+        try:
+            with transaction.atomic():
+                counter, created = StudentCodeCounter.objects.get_or_create(
+                    year=yy,
+                    defaults={'last_seq': 0},
+                )
+                counter = StudentCodeCounter.objects.select_for_update().get(year=yy)
+                # Ensure counter never trails existing codes in StudentProfile
+                latest = (
+                    StudentProfile.objects.filter(student_code__startswith=prefix)
+                    .order_by('-student_code')
+                    .values_list('student_code', flat=True)
+                    .first()
+                )
+                if latest:
+                    try:
+                        latest_num = int(latest.split('-')[-1])
+                        if latest_num > counter.last_seq:
+                            counter.last_seq = latest_num
+                    except (ValueError, IndexError):
+                        pass
+
+                counter.last_seq += 1
+                counter.save(update_fields=['last_seq'])
+                return f"{prefix}{counter.last_seq:06d}"
+        except Exception:
+            if attempt == 7:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+    raise RuntimeError("Failed to allocate unique student_code.")
+
+
 class StudentProfile(TimeStampedModel):
     """
-    Student profile storing JEE target year, target exam (Main / Advanced), and progress metrics.
+    Student profile storing unique immutable student_code, JEE target year, target exam, and progress metrics.
     """
     class TargetExam(models.TextChoices):
         JEE_MAIN = 'JEE_MAIN', 'JEE Main'
@@ -91,6 +150,15 @@ class StudentProfile(TimeStampedModel):
         BOTH = 'BOTH', 'JEE Main & Advanced'
 
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='student_profile')
+    student_code = models.CharField(
+        max_length=20,
+        unique=True,
+        db_index=True,
+        editable=False,
+        null=True,
+        blank=True,
+        help_text="Immutable unique student ID in ANK{YY}-000001 format.",
+    )
     academic_class = models.CharField(max_length=20, default='12', blank=True)
     target_exam = models.CharField(max_length=20, choices=TargetExam.choices, default=TargetExam.BOTH)
     target_year = models.IntegerField(default=2025)
@@ -147,8 +215,26 @@ class StudentProfile(TimeStampedModel):
     class Meta:
         db_table = 'student_profiles'
 
+    def save(self, *args, **kwargs):
+        if self.pk:
+            existing_code = (
+                StudentProfile.objects.filter(pk=self.pk)
+                .values_list('student_code', flat=True)
+                .first()
+            )
+            if existing_code:
+                if self.student_code and self.student_code != existing_code:
+                    raise ValidationError({'student_code': 'student_code cannot be changed once assigned.'})
+                self.student_code = existing_code
+
+        if not self.student_code:
+            created_year = (self.created_at.year % 100) if getattr(self, 'created_at', None) else None
+            self.student_code = allocate_next_student_code(created_year)
+
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"Student Profile: {self.user.email}"
+        return f"Student Profile: {self.user.email} ({self.student_code or 'unassigned'})"
 
 
 class ConsentRecord(TimeStampedModel):

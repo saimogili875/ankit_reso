@@ -81,3 +81,29 @@ def send_email_otp_task(self, email: str, otp_code: str, purpose: str = "signup_
         if self:
             raise self.retry(exc=exc)
         return False
+
+
+@shared_task(bind=True, max_retries=5, default_retry_delay=30, time_limit=30, soft_time_limit=20)
+def sync_clerk_username_task(self, user_id: str):
+    """
+    Retries setting Clerk user.username = StudentProfile.student_code when initial API sync fails.
+    """
+    from .models import User
+    from .clerk_sync import patch_clerk_username
+
+    user = User.objects.select_related('student_profile').filter(id=user_id).first()
+    if not user or not user.clerk_id:
+        return False
+    profile = getattr(user, 'student_profile', None)
+    student_code = getattr(profile, 'student_code', None) if profile else None
+    if not student_code:
+        return False
+
+    try:
+        return patch_clerk_username(user.clerk_id, student_code)
+    except Exception as exc:
+        logger.warning("Celery Clerk username sync retry for user %s (%s): %s", user_id, student_code, exc)
+        if self:
+            raise self.retry(exc=exc)
+        return False
+

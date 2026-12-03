@@ -18,6 +18,8 @@ import {
   Calendar,
   LogOut,
   Target,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/hooks/use-auth';
@@ -32,6 +34,7 @@ interface UserData {
   phone_number?: string;
   is_admin: boolean;
   student_profile?: {
+    student_code?: string;
     target_year?: number;
     target_exam?: string;
     bio?: string;
@@ -46,6 +49,7 @@ export default function ProfilePage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
 
   // Editable Form fields
   const [firstName, setFirstName] = useState('');
@@ -179,12 +183,28 @@ export default function ProfilePage() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <UserButton />
+          <UserButton
+            userProfileProps={{
+              appearance: {
+                elements: {
+                  profileSection__username: { display: 'none' },
+                },
+              },
+            }}
+          />
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => openUserProfile()}
+            onClick={() =>
+              openUserProfile({
+                appearance: {
+                  elements: {
+                    profileSection__username: { display: 'none' },
+                  },
+                },
+              })
+            }
             className="border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 text-xs font-semibold"
           >
             Manage Account
@@ -206,8 +226,35 @@ export default function ProfilePage() {
         <form onSubmit={handleSaveProfile} className="space-y-6">
           <div className="border-b border-slate-800 pb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
             <GraduationCap className="w-4 h-4 text-brand-400" />
-            <span>Academic Target & Profile Details</span>
+            <span>Academic Target &amp; Profile Details</span>
           </div>
+
+          {user?.student_profile?.student_code && (
+            <div className="p-3.5 rounded-xl bg-slate-950/80 border border-brand-500/30 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Unique Student ID (Read-only · Use with password to log in)
+                </p>
+                <p className="text-lg font-mono font-extrabold text-brand-300 tracking-wide">
+                  {user.student_profile.student_code}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(user.student_profile?.student_code || '');
+                  setCopiedId(true);
+                  setTimeout(() => setCopiedId(false), 2000);
+                }}
+                className="border-slate-700 text-slate-200 hover:text-white gap-1.5 text-xs"
+              >
+                {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedId ? 'Copied' : 'Copy ID'}</span>
+              </Button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

@@ -41,6 +41,7 @@ class Payment(TimeStampedModel):
         blank=True,
         db_index=True
     )
+    student_code = models.CharField(max_length=20, blank=True, default='', db_index=True)
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -51,6 +52,13 @@ class Payment(TimeStampedModel):
 
     class Meta:
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.student_code and self.user_id:
+            profile = getattr(self.user, 'student_profile', None)
+            if profile and profile.student_code:
+                self.student_code = profile.student_code
+        super().save(*args, **kwargs)
 
     def __str__(self):
         course_title = self.course.title if self.course else 'Direct Payment'

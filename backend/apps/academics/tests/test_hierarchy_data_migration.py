@@ -23,13 +23,15 @@ class AcademicHierarchyDataMigrationTestCase(TransactionTestCase):
     def _get_apps_for_academics_migration(self, executor, target_migration_name):
         nodes = [
             ('academics', target_migration_name),
+            ('accounts', '0007_studentprofile_is_flagged_bulk_viewing'),
             ('content', '0010_scheduleevent_live_platform_and_more'),
             ('coursecontent', '0004_contentitem_share_mode_coursesection_share_mode_and_more'),
+            ('payments', '0006_update_payment_entitlement_for_course_only'),
             ('questions', '0005_question_question_image_question_question_image_url_and_more'),
             ('tests', '0005_testseries_and_gating_fields'),
         ]
         for app in executor.loader.migrated_apps:
-            if app not in {'academics', 'content', 'coursecontent', 'questions', 'tests'}:
+            if app not in {'academics', 'accounts', 'content', 'coursecontent', 'payments', 'questions', 'tests'}:
                 app_leaves = [n for n in executor.loader.graph.leaf_nodes() if n[0] == app]
                 if app_leaves:
                     nodes.append(app_leaves[0])
@@ -42,8 +44,10 @@ class AcademicHierarchyDataMigrationTestCase(TransactionTestCase):
         # Step 1: Migrate backwards cleanly to pre-0010 academics + pre-Phase1 leaves
         old_target = [
             ('academics', '0009_check_duplicate_course_titles'),
+            ('accounts', '0007_studentprofile_is_flagged_bulk_viewing'),
             ('content', '0010_scheduleevent_live_platform_and_more'),
             ('coursecontent', '0004_contentitem_share_mode_coursesection_share_mode_and_more'),
+            ('payments', '0006_update_payment_entitlement_for_course_only'),
             ('questions', '0005_question_question_image_question_question_image_url_and_more'),
             ('tests', '0005_testseries_and_gating_fields'),
         ]

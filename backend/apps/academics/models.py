@@ -368,11 +368,19 @@ class Enrollment(TimeStampedModel):
     """
     user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='enrollments')
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='enrollments')
+    student_code = models.CharField(max_length=20, blank=True, default='', db_index=True)
     enrolled_at = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=20, default='ACTIVE')
 
     class Meta:
         unique_together = ('user', 'course')
+
+    def save(self, *args, **kwargs):
+        if not self.student_code and self.user_id:
+            profile = getattr(self.user, 'student_profile', None)
+            if profile and profile.student_code:
+                self.student_code = profile.student_code
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.user.email} -> {self.course.title} ({self.status})"

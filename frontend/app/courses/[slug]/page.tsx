@@ -28,6 +28,7 @@ import { EnrollmentModal } from '@/components/home/enrollment-modal';
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { HlsVideoPlayer } from '@/components/video/hls-player';
 import { MathText } from '@/components/ui/math-text';
+import { ContentWatermarkOverlay } from '@/components/ui/ContentWatermarkOverlay';
 
 interface ModuleOrNoteStudentItem {
   id: string;
@@ -119,14 +120,16 @@ interface LecturePlaybackPayload {
 
 interface DPPQuestionItem {
   id: string;
-  question_text: string;
-  question_type: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  question_text?: string;
+  questionText?: string;
+  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
   question_image_url?: string | null;
-  options: Array<{ id: string; option_text: string; image_url?: string | null }>;
+  options: Array<{ id: string; option_text?: string; text?: string; image_url?: string | null }>;
 }
 
 interface DPPQuestionsResponse {
   title: string;
+  watermark_text?: string;
   questions: DPPQuestionItem[];
 }
 
@@ -167,6 +170,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
 
   const [activeDpp, setActiveDpp] = useState<DPPStudentItem | null>(null);
   const [dppQuestions, setDppQuestions] = useState<DPPQuestionItem[]>([]);
+  const [dppWatermark, setDppWatermark] = useState<string>('');
   const [dppAnswers, setDppAnswers] = useState<Record<string, string>>({});
   const [dppResult, setDppResult] = useState<DPPSubmitResult | null>(null);
   const [isLoadingDpp, setIsLoadingDpp] = useState(false);
@@ -262,6 +266,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     try {
       const res = await apiClient.get<DPPQuestionsResponse>(`/questions/dpps/${dpp.id}/questions/`);
       setDppQuestions(res.questions || []);
+      setDppWatermark(res.watermark_text || '');
     } catch (err) {
       setFeedback({ type: 'error', message: err instanceof ApiError ? err.message : 'Could not load DPP questions.' });
       setActiveDpp(null);
@@ -715,11 +720,22 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
 
       {/* INTERACTIVE DPP MODAL (No PDF download) */}
       {activeDpp && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-slate-900 border-slate-800 p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 select-none"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <Card className="relative overflow-hidden w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-slate-900 border-slate-800 p-6 space-y-4">
+            <ContentWatermarkOverlay text={dppWatermark} className="fixed inset-0 z-40" />
+            <div className="relative z-10 flex items-center justify-between pb-3 border-b border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-white">{activeDpp.title}</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-bold text-white">{activeDpp.title}</h3>
+                  {dppWatermark && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                      {dppWatermark}
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-400">Interactive question-by-question practice</p>
               </div>
               <button type="button" onClick={() => setActiveDpp(null)} className="text-slate-400 hover:text-white">
@@ -748,7 +764,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                     <div key={q.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                       <div className="text-sm text-white font-medium">
                         <span className="text-brand-400 font-bold mr-1.5">Q{idx + 1}.</span>
-                        <MathText content={q.question_text} imageUrl={q.question_image_url} />
+                        <MathText content={q.questionText || q.question_text || ''} imageUrl={q.question_image_url} />
                       </div>
                       <div className="space-y-1.5">
                         {q.options.map((opt) => {
@@ -768,7 +784,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                                     : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
                               }`}
                             >
-                              <MathText content={opt.option_text} imageUrl={opt.image_url} />
+                              <MathText content={opt.text || opt.option_text || ''} imageUrl={opt.image_url} />
                             </button>
                           );
                         })}

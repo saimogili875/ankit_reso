@@ -359,6 +359,10 @@ class SecureItemPagesMetaView(APIView):
                 'url': page_url,
             })
 
+        student_name = (user.get_full_name() or user.username) if user and user.is_authenticated else 'Student Preview'
+        student_code = (getattr(getattr(user, 'student_profile', None), 'student_code', '') or '') if user and user.is_authenticated else ''
+        watermark_user = f"{student_name} • {student_code}" if student_code else student_name
+
         return Response({
             'item_id': str(item.id),
             'title': item.title,
@@ -367,7 +371,7 @@ class SecureItemPagesMetaView(APIView):
             'is_solution': is_solution,
             'total_pages': total_pages,
             'pages': pages,
-            'watermark_user': user.get_full_name() or user.username if user and user.is_authenticated else 'Student Preview',
+            'watermark_user': watermark_user,
         }, status=status.HTTP_200_OK)
 
 
@@ -411,7 +415,9 @@ class SecurePageImageView(APIView):
             check_and_flag_bulk_viewing(user, item, ip_addr, user_agent)
 
         student_name = (user.get_full_name() or user.username) if user and user.is_authenticated else 'Visitor'
-        student_id = (user.email or user.phone or 'Student ID') if user and user.is_authenticated else 'Guest Preview'
+        student_code = (getattr(getattr(user, 'student_profile', None), 'student_code', '') or '') if user and user.is_authenticated else ''
+        raw_ident = (user.email or user.phone or 'Student ID') if user and user.is_authenticated else 'Guest Preview'
+        student_id = f"{student_code} • {raw_ident}" if student_code else raw_ident
 
         target_pdf = resolve_pdf_key(item, solution=is_solution)
         pdf_bytes = load_protected_pdf_bytes(target_pdf)

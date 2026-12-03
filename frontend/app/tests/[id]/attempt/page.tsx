@@ -15,6 +15,7 @@ import { apiClient } from '@/lib/api-client';
 import { LoadingState } from '@/components/ui/loading-state';
 import { ErrorState } from '@/components/ui/error-state';
 import { MathText } from '@/components/ui/math-text';
+import { ContentWatermarkOverlay } from '@/components/ui/ContentWatermarkOverlay';
 
 type PaletteState = 'NOT_VISITED' | 'NOT_ANSWERED' | 'ANSWERED' | 'MARKED_REVIEW' | 'ANSWERED_AND_MARKED';
 
@@ -61,6 +62,7 @@ interface StartResponse {
   saved_answers: { [qId: string]: string };
   question_states: { [qId: string]: PaletteState };
   already_submitted?: boolean;
+  watermark_text?: string;
 }
 
 export default function CBTAttemptPage() {
@@ -74,6 +76,7 @@ export default function CBTAttemptPage() {
   // Test data
   const [attemptId, setAttemptId] = useState<string>('');
   const [testTitle, setTestTitle] = useState<string>('');
+  const [watermarkText, setWatermarkText] = useState<string>('');
   const [sections, setSections] = useState<CBTSection[]>([]);
   const [questions, setQuestions] = useState<CBTQuestion[]>([]);
 
@@ -104,6 +107,7 @@ export default function CBTAttemptPage() {
 
       setAttemptId(res.attempt_id);
       setTestTitle(res.title);
+      setWatermarkText(res.watermark_text || '');
       setSections(res.sections || []);
       setQuestions(res.questions || []);
 
@@ -380,7 +384,11 @@ export default function CBTAttemptPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div
+      className="relative min-h-screen bg-slate-950 text-slate-100 flex flex-col select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <ContentWatermarkOverlay text={watermarkText} className="fixed inset-0 z-40" />
       {/* 1. CBT TOP BAR */}
       <header className="h-14 sm:h-16 bg-slate-900 border-b border-slate-800 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-md">
         <div className="flex items-center gap-3">
@@ -391,7 +399,14 @@ export default function CBTAttemptPage() {
             <h1 className="text-xs sm:text-sm font-bold text-slate-100 truncate max-w-xs sm:max-w-md">
               {testTitle}
             </h1>
-            <span className="text-[10px] text-slate-400 block">JEE Computer Based Test</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-slate-400 block">JEE Computer Based Test</span>
+              {watermarkText && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 hidden sm:inline-block">
+                  {watermarkText}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

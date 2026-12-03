@@ -172,6 +172,7 @@ class Doubt(TimeStampedModel):
         RESOLVED = 'RESOLVED', 'Resolved'
 
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='doubts')
+    student_code = models.CharField(max_length=20, blank=True, default='', db_index=True)
     subject = models.ForeignKey(Subject, on_delete=models.SET_NULL, null=True, blank=True, related_name='doubts')
     title = models.CharField(max_length=255, blank=True)
     question_text = models.TextField()
@@ -183,6 +184,13 @@ class Doubt(TimeStampedModel):
 
     class Meta:
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.student_code and self.student_id:
+            profile = getattr(self.student, 'student_profile', None)
+            if profile and profile.student_code:
+                self.student_code = profile.student_code
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"Doubt #{self.id} by {self.student.email} [{self.status}]"

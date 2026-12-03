@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -19,6 +19,15 @@ export default function SignInPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const reason = new URLSearchParams(window.location.search).get('reason');
+      if (reason === 'signed_in_elsewhere') {
+        setError('You were logged out because you signed in elsewhere.');
+      }
+    }
+  }, []);
 
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,7 +113,9 @@ export default function SignInPage() {
         {activeTab === 'credentials' ? (
           <div className="bg-white rounded-2xl border border-[#E3E7EE] shadow-sm p-6 sm:p-8">
             <h2 className="text-xl font-bold text-slate-900 mb-1">Welcome back</h2>
-            <p className="text-sm text-slate-500 mb-6">Enter your student username or registered email.</p>
+            <p className="text-sm text-slate-500 mb-6">
+              Sign in with your Student ID (e.g. ANK26-000001), email, or mobile number.
+            </p>
 
             {error && (
               <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl flex items-start gap-2">
@@ -116,7 +127,7 @@ export default function SignInPage() {
             <form onSubmit={handleStudentLogin} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Username or Email
+                  Student ID / Email / Phone
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -124,7 +135,7 @@ export default function SignInPage() {
                     type="text"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="e.g. SriNri@2026 or email"
+                    placeholder="ANK26-000001, email, or phone"
                     required
                     autoComplete="username"
                     className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E3E7EE] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2B2FB8] focus:ring-2 focus:ring-[#2B2FB8]/10"
