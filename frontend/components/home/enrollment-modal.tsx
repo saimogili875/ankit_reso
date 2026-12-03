@@ -26,7 +26,7 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
   courseSubtitle = 'Structured learning, video lectures, and practice problems for JEE preparation',
   courseId = 'jee-complete',
   price = 0,
-  isFree = true,
+  isFree: _isFree = true,
 }) => {
   const router = useRouter();
   const { user } = useAuth();
@@ -34,7 +34,7 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
   const alreadyEnrolled = isEnrolled(courseId);
 
   const priceNum = Number(price) || 0;
-  const requiresPayment = !isFree && priceNum > 0;
+  const requiresPayment = priceNum > 0;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);

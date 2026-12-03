@@ -11,6 +11,7 @@ import {
   GraduationCap,
   CheckCircle2,
   Calendar,
+  Lock,
   ArrowRight,
   BookOpen,
   AlertCircle,
@@ -32,7 +33,9 @@ interface CourseData {
   subtitle?: string;
   description?: string;
   thumbnail_url?: string;
-  exam_type: string;
+  image?: string;
+  exam_name?: string;
+  exam_type?: string;
   price: string | number;
   original_price: string | number;
   discount_badge?: string;
@@ -59,6 +62,7 @@ export default function CoursesCatalogPage() {
 
   // Enrollment modal state
   const [enrollModalTarget, setEnrollModalTarget] = useState<CourseData | null>(null);
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
   const fetchCourses = async () => {
     setIsLoading(true);
@@ -123,7 +127,7 @@ export default function CoursesCatalogPage() {
   const filteredCourses = useMemo(() => {
     return courses.filter((c) => {
       const priceNum = Number(c.price) || 0;
-      const isFree = c.is_free || priceNum === 0;
+      const isFree = priceNum <= 0;
 
       if (activeFilter === 'enrolled') return c.is_enrolled;
       if (activeFilter === 'free') return isFree;
@@ -147,7 +151,7 @@ export default function CoursesCatalogPage() {
     }
 
     const priceNum = Number(course.price) || 0;
-    const isFree = course.is_free || priceNum === 0;
+    const isFree = priceNum <= 0;
 
     if (isFree) {
       // One-tap free enrollment
@@ -289,14 +293,25 @@ export default function CoursesCatalogPage() {
             <Card className="p-10 text-center bg-white dark:bg-slate-900 border-[#E3E7EE] dark:border-slate-800 space-y-3">
               <BookOpen className="w-12 h-12 text-slate-400 mx-auto" />
               <h3 className="font-heading text-base font-bold text-[#101828] dark:text-slate-200">
-                {activeFilter === 'enrolled' ? 'You have no enrolled courses yet' : 'No Courses Found'}
+                {activeFilter === 'enrolled'
+                  ? (isAuthenticated ? 'You have no enrolled courses yet' : 'Sign in to view your enrolled courses')
+                  : 'No Courses Found'}
               </h3>
               <p className="text-xs text-[#5B6475] dark:text-slate-400 max-w-sm mx-auto">
                 {activeFilter === 'enrolled'
-                  ? 'Select any course below to begin learning or purchase a course.'
+                  ? (isAuthenticated
+                    ? 'Select any course below to begin learning or purchase a course.'
+                    : 'Sign in with your student account to access your enrolled programs.')
                   : 'Faculty and administrators will publish upcoming JEE courses here.'}
               </p>
-              {activeFilter !== 'all' && (
+              {activeFilter === 'enrolled' && !isAuthenticated ? (
+                <Link
+                  href="/sign-in?redirect_url=/courses"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2B2FB8] dark:text-blue-400 underline pt-2"
+                >
+                  Sign in now
+                </Link>
+              ) : activeFilter !== 'all' && (
                 <button
                   onClick={() => setActiveFilter('all')}
                   className="text-xs font-bold text-[#2B2FB8] dark:text-blue-400 underline pt-2"
@@ -310,7 +325,10 @@ export default function CoursesCatalogPage() {
               {filteredCourses.map((course) => {
                 const priceNum = Number(course.price) || 0;
                 const originalPriceNum = Number(course.original_price) || 0;
-                const isFree = course.is_free || priceNum === 0;
+                const isFree = priceNum <= 0;
+                const thumbSrc = failedThumbs[course.id]
+                  ? '/images/hero/slide-1.jpg'
+                  : (course.thumbnail_url || course.image || '/images/hero/slide-1.jpg');
 
                 return (
                   <Card
@@ -321,15 +339,16 @@ export default function CoursesCatalogPage() {
                       {/* Thumbnail Banner */}
                       <div className="relative aspect-video w-full overflow-hidden bg-slate-950 border-b border-slate-800">
                         <Image
-                          src={course.thumbnail_url || '/images/hero/slide-1.jpg'}
+                          src={thumbSrc}
                           alt={course.title}
                           fill
                           className="object-cover"
+                          onError={() => setFailedThumbs((prev) => ({ ...prev, [course.id]: true }))}
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />
                         <div className="absolute top-3 left-3 flex gap-2">
                           <Badge className="bg-[#2B2FB8] text-white border-0 text-xs shadow-md">
-                            {course.exam_type.replace('_', ' ')}
+                            {(course.exam_name || course.exam_type || 'Course').replace(/_/g, ' ')}
                           </Badge>
                           {course.discount_badge && (
                             <Badge className="bg-emerald-600 text-white border-0 text-xs shadow-md">
@@ -342,11 +361,9 @@ export default function CoursesCatalogPage() {
                       {/* Body Content */}
                       <div className="p-5 sm:p-6 space-y-3">
                         <div className="space-y-1">
-                          <Link href={`/courses/${course.slug}`} className="block group">
-                            <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100 group-hover:text-[#2B2FB8] dark:group-hover:text-blue-400 transition-colors">
-                              {course.title}
-                            </h3>
-                          </Link>
+                          <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100">
+                            {course.title}
+                          </h3>
                           {course.subtitle && (
                             <p className="text-xs text-[#5B6475] dark:text-slate-400 font-medium">
                               {course.subtitle}
@@ -393,61 +410,65 @@ export default function CoursesCatalogPage() {
                     <div className="text-lg font-black text-[#101828] dark:text-white">
                       {isFree ? 'FREE' : `₹${priceNum}`}
                     </div>
-                    {originalPriceNum > 0 && (
+                    {originalPriceNum > priceNum && (
                       <div className="text-xs text-slate-400 line-through">₹{originalPriceNum}</div>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/courses/${course.slug}`}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#E3E7EE] dark:border-slate-700 text-xs font-semibold text-[#101828] dark:text-slate-200 hover:border-[#2B2FB8] min-h-[44px]"
-                    >
-                      View Content
-                    </Link>
+                      {/* Footer Pricing & CTA */}
+                      <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-lg font-black text-[#101828] dark:text-white">
+                            {isFree ? 'FREE' : `₹${priceNum}`}
+                          </div>
+                          {originalPriceNum > 0 && (
+                            <div className="text-xs text-slate-400 line-through">₹{originalPriceNum}</div>
+                          )}
+                        </div>
 
-                    {course.is_enrolled ? (
-                      <Link
-                        href={`/courses/${course.slug}`}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 min-h-[44px]"
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>Open Course</span>
-                      </Link>
-                    ) : course.allow_self_enrollment ? (
-                      <Button
-                        onClick={() => handleSelfEnroll(course)}
-                        disabled={enrollingCourseId === course.id}
-                        className={
-                          !isFree
-                            ? "bg-[#2B2FB8] hover:bg-[#232799] text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-[#2B2FB8]/20 min-h-[44px]"
-                            : "bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-emerald-600/20 min-h-[44px]"
-                        }
-                      >
-                        {!isFree ? (
-                          <>
-                            <CreditCard className="w-4 h-4" />
-                            <span>Buy Now (₹{priceNum})</span>
-                          </>
+                        {course.is_enrolled ? (
+                          <Link
+                            href="/learn"
+                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 min-h-[44px]"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>Open Course</span>
+                          </Link>
+                        ) : course.allow_self_enrollment ? (
+                          <Button
+                            onClick={() => handleSelfEnroll(course)}
+                            disabled={enrollingCourseId === course.id}
+                            className={
+                              !isFree
+                                ? "bg-[#2B2FB8] hover:bg-[#232799] text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-[#2B2FB8]/20 min-h-[44px]"
+                                : "bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-emerald-600/20 min-h-[44px]"
+                            }
+                          >
+                            {!isFree ? (
+                              <>
+                                <CreditCard className="w-4 h-4" />
+                                <span>Buy Now (₹{priceNum})</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>{enrollingCourseId === course.id ? 'Enrolling...' : 'Enroll Free'}</span>
+                                <ArrowRight className="w-4 h-4" />
+                              </>
+                            )}
+                          </Button>
                         ) : (
-                          <>
-                            <span>{enrollingCourseId === course.id ? 'Enrolling...' : 'Enroll Free'}</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </>
+                          <span className="text-xs font-medium text-slate-400">Admin Managed</span>
                         )}
-                      </Button>
-                    ) : (
-                      <span className="text-xs font-medium text-slate-400">Admin Managed</span>
-                    )}
-                  </div>
-                </div>
-              </Card>
-                );
+                      </div>
+                    </div>
+                  </Card>
+                      );
               })}
-            </div>
+                    </div>
           )}
-        </>
-      )}
+                  </>
+                )
+              }
 
       {/* Enrollment Modal */}
       {enrollModalTarget && (
@@ -461,7 +482,7 @@ export default function CoursesCatalogPage() {
           courseSubtitle={enrollModalTarget.subtitle}
           courseId={enrollModalTarget.id}
           price={enrollModalTarget.price}
-          isFree={enrollModalTarget.is_free}
+          isFree={(Number(enrollModalTarget.price) || 0) <= 0}
         />
       )}
     </div>

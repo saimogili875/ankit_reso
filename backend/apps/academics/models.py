@@ -129,6 +129,12 @@ class Course(TimeStampedModel):
             return self.exam.name
         return "JEE"
 
+    def save(self, *args, **kwargs):
+        from decimal import Decimal
+        price_val = Decimal(str(self.price or 0))
+        self.is_free = price_val <= Decimal('0')
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.title
 

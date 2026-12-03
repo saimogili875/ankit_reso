@@ -215,7 +215,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
       return;
     }
     const course = data.course;
-    const isFree = course.is_free || Number(course.price) <= 0;
+    const isFree = Number(course.price) <= 0;
     if (isFree && course.allow_self_enrollment) {
       setIsEnrollingFree(true);
       try {
@@ -310,7 +310,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
   }
 
   const { course, hierarchy_tree } = data;
-  const isFree = course.is_free || Number(course.price) <= 0;
+  const isFree = Number(course.price) <= 0;
   const activeClass = hierarchy_tree.find((c) => c.id === selectedClassId) || hierarchy_tree[0] || null;
   const activeSubjects = activeClass?.subjects || [];
   const activeSubject = activeSubjects.find((s) => s.id === selectedSubjectId) || activeSubjects[0] || null;
@@ -333,7 +333,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             {course.exam_type && (
-              <Badge className="bg-brand-600 text-white text-[11px]">{course.exam_type.replace('_', ' ')}</Badge>
+              <Badge className="bg-brand-600 text-white text-[11px]">{course.exam_type.replace(/_/g, ' ')}</Badge>
             )}
             <Badge
               className={
