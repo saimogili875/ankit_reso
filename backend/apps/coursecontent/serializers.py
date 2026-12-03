@@ -180,6 +180,8 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
     lock_reason = serializers.SerializerMethodField()
     is_solution_locked = serializers.SerializerMethodField()
     solution_lock_reason = serializers.SerializerMethodField()
+    viewer_mode = serializers.SerializerMethodField()
+    is_downloadable = serializers.SerializerMethodField()
     video_info = serializers.SerializerMethodField()
     exam_info = serializers.SerializerMethodField()
     viewer_url = serializers.SerializerMethodField()
@@ -211,6 +213,7 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
             'group_label',
             'is_exam',
             'viewer_mode',
+            'is_downloadable',
             'has_pdf',
             'has_solution_pdf',
             'video_info',
@@ -220,6 +223,12 @@ class ContentItemStudentSerializer(serializers.ModelSerializer):
             'release_at',
             'solution_release_at',
         ]
+
+    def get_viewer_mode(self, obj: ContentItem) -> str:
+        return ContentItem.ViewerMode.STRONG
+
+    def get_is_downloadable(self, obj: ContentItem) -> bool:
+        return False
 
     def get_section_type(self, obj: ContentItem) -> str | None:
         return obj.section.section_type if obj.section else None

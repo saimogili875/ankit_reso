@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { apiClient, ApiError } from '@/lib/api-client';
+import { apiClient, ApiError, buildApiUrl } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -25,7 +25,7 @@ interface PageItem {
 interface ViewerMetaResponse {
   item_id: string;
   title: string;
-  viewer_mode: 'STRONG' | 'BASIC';
+  viewer_mode: 'STRONG';
   is_solution: boolean;
   total_pages: number;
   pages: PageItem[];
@@ -35,12 +35,14 @@ interface ViewerMetaResponse {
 interface SecureDocumentViewerProps {
   itemId: string;
   isSolution?: boolean;
+  pagesUrl?: string;
   onClose?: () => void;
 }
 
 export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
   itemId,
   isSolution = false,
+  pagesUrl,
   onClose,
 }) => {
   const [meta, setMeta] = useState<ViewerMetaResponse | null>(null);
@@ -51,13 +53,24 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ['s', 'p'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  useEffect(() => {
     async function loadPages() {
       setIsLoading(true);
       setErrorMsg(null);
       try {
-        const res = await apiClient.get<ViewerMetaResponse>(
-          `/course-content/items/${itemId}/pages/?solution=${isSolution ? '1' : '0'}`
-        );
+        const endpoint = pagesUrl
+          ? pagesUrl.replace(/^\/api(?=\/)/, '')
+          : `/course-content/items/${itemId}/pages/?solution=${isSolution ? '1' : '0'}`;
+        const res = await apiClient.get<ViewerMetaResponse>(endpoint);
         setMeta(res);
         setCurrentPage(1);
       } catch (err: unknown) {
@@ -69,7 +82,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       }
     }
     loadPages();
-  }, [itemId, isSolution]);
+  }, [itemId, isSolution, pagesUrl]);
 
   const totalPages = meta?.total_pages || meta?.pages?.length || 1;
   const currentPageItem = meta?.pages?.find((p) => p.page_number === currentPage) || meta?.pages?.[0];
@@ -206,7 +219,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
             {/* The secure page image rendered server-side */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={currentPageItem.url}
+              src={buildApiUrl(currentPageItem.url)}
               alt={`Page ${currentPage}`}
               onDragStart={(e) => e.preventDefault()}
               className="rounded-lg border border-slate-800 shadow-2xl w-full h-auto object-contain pointer-events-none select-none"

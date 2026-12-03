@@ -586,6 +586,8 @@ class AdminAssetSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def get_public_url(self, obj):
+        if obj.kind == Asset.Kind.PDF:
+            return None
         from storage.service import storage_service
         return storage_service.get_public_url(obj.r2_key)
 

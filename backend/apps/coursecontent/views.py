@@ -19,6 +19,8 @@ from .serializers import (
 from .security import (
     generate_page_token,
     verify_page_token,
+    get_pdf_page_count,
+    load_protected_pdf_bytes,
     render_pdf_page_to_jpeg,
     check_and_flag_bulk_viewing,
 )
@@ -140,11 +142,47 @@ class StudentCourseContentView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+def _user_can_access_item(user, item: ContentItem, is_solution: bool = False):
+    """
+    Enforces course enrollment (or is_free_preview / admin) plus release_at gates.
+    Returns (allowed: bool, error_response: Response | None).
+    """
+    is_admin = bool(user and user.is_authenticated and (user.is_staff or getattr(user, 'role', '') == 'ADMIN'))
+    if is_admin:
+        return True, None
+
+    course = item.course or (item.section.course if item.section else None)
+    is_enrolled = False
+    if user and user.is_authenticated and course:
+        is_enrolled = Enrollment.objects.filter(user=user, course=course, status='ACTIVE').exists()
+
+    if not is_enrolled and not item.is_free_preview:
+        return False, Response(
+            {'error': 'Content is locked. Enrollment in this course is required.'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    now = timezone.now()
+    if item.release_at and now < item.release_at:
+        return False, Response(
+            {'error': f'Content will unlock at {item.release_at.isoformat()}.'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    if is_solution and item.solution_release_at and now < item.solution_release_at:
+        return False, Response(
+            {'error': f'Solutions will unlock at {item.solution_release_at.isoformat()}.'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    return True, None
+
+
 class SecureItemPagesMetaView(APIView):
     """
     GET /api/course-content/items/{item_id}/pages/?solution=0|1
     Returns secure viewer metadata and short-lived signed URLs for each page image.
-    Strictly enforces course enrollment, release schedules, and solution gating.
+    Always enforces STRONG watermarked page-image viewer mode (no downloads / no direct R2 URLs).
     """
     permission_classes = [permissions.AllowAny]
 
@@ -155,47 +193,20 @@ class SecureItemPagesMetaView(APIView):
             is_published=True
         )
 
-        course = item.course or (item.section.course if item.section else None)
         user = request.user
-        is_enrolled = False
-
-        if user and user.is_authenticated:
-            if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
-                is_enrolled = True
-            elif course:
-                is_enrolled = Enrollment.objects.filter(user=user, course=course, status='ACTIVE').exists()
-
-        if not is_enrolled and not item.is_free_preview:
-            return Response(
-                {'error': 'Content is locked. Enrollment in this course is required.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        now = timezone.now()
-        if item.release_at and now < item.release_at and not (user and (user.is_staff or getattr(user, 'role', '') == 'ADMIN')):
-            return Response(
-                {'error': f'Content will unlock at {item.release_at.isoformat()}.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
         is_solution = request.query_params.get('solution') in ['1', 'true', 'True']
-        if is_solution:
-            if item.solution_release_at and now < item.solution_release_at and not (user and (user.is_staff or getattr(user, 'role', '') == 'ADMIN')):
-                return Response(
-                    {'error': f'Solutions will unlock at {item.solution_release_at.isoformat()}.'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+        allowed, err_resp = _user_can_access_item(user, item, is_solution=is_solution)
+        if not allowed:
+            return err_resp
 
         target_pdf = resolve_pdf_key(item, solution=is_solution)
         if not target_pdf:
             return Response({'error': 'No document available for this item.'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Basic mode (toolbar hidden) vs Strong mode (rendered page images)
-        viewer_mode = item.viewer_mode or 'STRONG'
+        viewer_mode = ContentItem.ViewerMode.STRONG
         user_id_str = str(user.id) if user and user.is_authenticated else 'guest'
 
-        # Estimate or inspect pages (defaulting to 15 pages or inspecting PDF)
-        total_pages = 10
+        total_pages = get_pdf_page_count(target_pdf, default=10)
         pages = []
         for p in range(1, total_pages + 1):
             token = generate_page_token(user_id_str, str(item.id), p, is_solution=is_solution)
@@ -209,6 +220,7 @@ class SecureItemPagesMetaView(APIView):
             'item_id': str(item.id),
             'title': item.title,
             'viewer_mode': viewer_mode,
+            'is_downloadable': False,
             'is_solution': is_solution,
             'total_pages': total_pages,
             'pages': pages,
@@ -220,14 +232,14 @@ class SecurePageImageView(APIView):
     """
     GET /api/course-content/items/{item_id}/page/{page_number}/?token=...&sol=0|1
     Streams the watermarked JPEG image of a single document page.
-    Validates cryptographic signature, enforces max-age expiration, logs access,
+    Validates cryptographic signature, re-checks course enrollment/preview, logs access,
     and flags bulk-viewing scraping anomalies.
     """
     permission_classes = [permissions.AllowAny]
 
     def get(self, request, item_id, page_number):
         item = get_object_or_404(
-            ContentItem.objects.select_related('section', 'section__course'),
+            ContentItem.objects.select_related('course', 'section', 'section__course'),
             id=item_id,
             is_published=True
         )
@@ -240,6 +252,11 @@ class SecurePageImageView(APIView):
         # Cryptographic token verification (expires in 300 seconds)
         if not verify_page_token(token, user_id_str, str(item.id), page_number, is_solution=is_solution):
             return HttpResponse('Forbidden: Invalid or expired viewing token.', status=403, content_type='text/plain')
+
+        # Re-enforce enrollment / free preview / release gate
+        allowed, _ = _user_can_access_item(user, item, is_solution=is_solution)
+        if not allowed:
+            return HttpResponse('Forbidden: Enrollment required.', status=403, content_type='text/plain')
 
         # Log viewing and check bulk-viewing anomaly
         ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1'))
@@ -254,10 +271,11 @@ class SecurePageImageView(APIView):
         student_id = (user.email or user.phone or 'Student ID') if user and user.is_authenticated else 'Guest Preview'
 
         target_pdf = resolve_pdf_key(item, solution=is_solution)
+        pdf_bytes = load_protected_pdf_bytes(target_pdf)
 
         # Render watermarked JPEG
         jpeg_data = render_pdf_page_to_jpeg(
-            pdf_bytes_or_path=None,  # Or target_pdf path if local
+            pdf_bytes_or_path=pdf_bytes,
             page_number=page_number,
             student_name=student_name,
             student_identifier=student_id,
@@ -265,8 +283,9 @@ class SecurePageImageView(APIView):
 
         response = HttpResponse(jpeg_data, content_type='image/jpeg')
         response['Content-Disposition'] = 'inline'
-        response['Cache-Control'] = 'private, no-store, max-age=300'
+        response['Cache-Control'] = 'private, no-store, no-cache, must-revalidate, max-age=0'
         response['X-Content-Type-Options'] = 'nosniff'
+        response['X-Frame-Options'] = 'SAMEORIGIN'
         return response
 
 

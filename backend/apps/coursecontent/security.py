@@ -1,7 +1,10 @@
 import io
-import math
+import os
+import hashlib
 import logging
+import tempfile
 from typing import Optional, Tuple
+from django.core.cache import cache
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from django.utils import timezone
 from datetime import timedelta
@@ -99,6 +102,52 @@ def apply_moving_watermark(image: Image.Image, student_name: str, student_identi
     # Composite
     watermarked = Image.alpha_composite(base, overlay).convert('RGB')
     return watermarked
+
+
+def load_protected_pdf_bytes(r2_key: str) -> Optional[bytes]:
+    """
+    Loads protected PDF bytes from private R2 storage with short-lived caching.
+    Returns None when R2 is not configured (e.g. offline test/dev mode).
+    """
+    clean_key = (r2_key or '').strip()
+    if not clean_key:
+        return None
+    cache_key = f"sec_pdf_bytes_{hashlib.sha256(clean_key.encode('utf-8')).hexdigest()}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        from storage.service import storage_service
+        if not storage_service.provider.is_configured:
+            return None
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=True) as tmp:
+            ok = storage_service.download_file(clean_key, tmp.name)
+            if ok and os.path.exists(tmp.name):
+                with open(tmp.name, 'rb') as f:
+                    data = f.read()
+                if data:
+                    cache.set(cache_key, data, timeout=300)
+                    return data
+    except Exception as exc:
+        logger.warning(f"Could not fetch R2 PDF {clean_key}: {exc}")
+    return None
+
+
+def get_pdf_page_count(r2_key: str, default: int = 10) -> int:
+    """
+    Returns total PDF pages by inspecting downloaded bytes via pypdfium2,
+    falling back to default when R2 storage is unavailable.
+    """
+    pdf_bytes = load_protected_pdf_bytes(r2_key)
+    if not pdf_bytes:
+        return default
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(pdf_bytes)
+        return max(1, len(pdf))
+    except Exception as exc:
+        logger.warning(f"Failed to count PDF pages for {r2_key}: {exc}")
+        return default
 
 
 def render_pdf_page_to_jpeg(

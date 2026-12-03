@@ -982,4 +982,88 @@ class CleanupUnusedAssetsCommandTestCase(TestCase):
         self.assertTrue(Asset.objects.filter(id=self.recent_asset.id).exists())
 
 
+class Phase2ContentSecurityTests(TestCase):
+    """Phase 2: STRONG mode enforced for Modules/Notes, PDF assets hide public_url, enrollment re-checked on pages."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.student = User.objects.create_user(
+            username='p2_student',
+            email='p2_student@example.com',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        self.other_student = User.objects.create_user(
+            username='p2_other',
+            email='p2_other@example.com',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        self.course = Course.objects.create(title='P2 Course', slug='p2-course', price=500, is_published=True)
+        self.section = CourseSection.objects.create(
+            course=self.course, section_type='SHORT_NOTES', title='Short Notes', order=1, is_published=True
+        )
+        self.pdf_asset = Asset.objects.create(
+            kind=Asset.Kind.PDF,
+            r2_key='courses/notes/p2_notes.pdf',
+            original_filename='p2_notes.pdf',
+            size_bytes=4096,
+            content_type='application/pdf',
+            sha256='d' * 64,
+        )
+        self.img_asset = Asset.objects.create(
+            kind=Asset.Kind.IMAGE,
+            r2_key='questions/images/p2_diagram.png',
+            original_filename='p2_diagram.png',
+            size_bytes=1024,
+            content_type='image/png',
+            sha256='e' * 64,
+        )
+        # Even if DB viewer_mode was left as BASIC, API must enforce STRONG and non-downloadable
+        self.item = ContentItem.objects.create(
+            course=self.course,
+            section=self.section,
+            title='Electrostatics Short Notes',
+            pdf_asset=self.pdf_asset,
+            viewer_mode='BASIC',
+            is_published=True,
+        )
+        self.enrollment = Enrollment.objects.create(user=self.student, course=self.course, status='ACTIVE')
+
+    def test_viewer_forces_strong_mode_and_rechecks_enrollment_on_page_render(self):
+        self.client.force_authenticate(user=self.student)
+        course_res = self.client.get(f'/api/course-content/courses/{self.course.id}/')
+        self.assertEqual(course_res.status_code, status.HTTP_200_OK)
+        item_payload = course_res.data['sections'][0]['items'][0]
+        self.assertEqual(item_payload['viewer_mode'], 'STRONG')
+        self.assertFalse(item_payload['is_downloadable'])
+
+        meta_res = self.client.get(f'/api/course-content/items/{self.item.id}/pages/')
+        self.assertEqual(meta_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(meta_res.data['viewer_mode'], 'STRONG')
+        self.assertFalse(meta_res.data['is_downloadable'])
+        page_url = meta_res.data['pages'][0]['url']
+
+        # Token bound to self.student cannot be used by other_student
+        self.client.force_authenticate(user=self.other_student)
+        self.assertEqual(self.client.get(page_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Even for self.student, cancelling enrollment immediately blocks the already-minted token
+        self.enrollment.status = 'EXPIRED'
+        self.enrollment.save(update_fields=['status'])
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(self.client.get(page_url).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_asset_serializer_blocks_public_url_for_pdfs(self):
+        from apps.adminpanel.serializers import AdminAssetSerializer
+
+        pdf_data = AdminAssetSerializer(self.pdf_asset).data
+        self.assertIsNone(pdf_data['public_url'])
+        img_data = AdminAssetSerializer(self.img_asset).data
+        # Non-PDF asset preserves public URL resolution path (not forced None by PDF block)
+        self.assertNotIn('courses/notes/p2_notes.pdf', str(pdf_data['public_url']))
+        self.assertIn('id', img_data)
+
+
+
 
