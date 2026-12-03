@@ -50,13 +50,13 @@ interface Stat {
 }
 
 const quickActions: { label: string; hint: string; href: string; icon: LucideIcon }[] = [
-  { label: 'Add a question', hint: 'Question bank', href: '/admin/questions?new=true', icon: HelpCircle },
-  { label: 'Upload a video', hint: 'Videos & media', href: '/admin/videos', icon: Upload },
-  { label: 'Create a mock test', hint: 'CBT tests', href: '/admin/tests', icon: Clock },
-  { label: 'Add study material', hint: 'PDFs and notes', href: '/admin/materials', icon: FileText },
-  { label: 'Post an announcement', hint: 'Shown to students', href: '/admin/announcements', icon: Bell },
+  { label: 'Manage Courses', hint: 'Classes, modules, lectures & notes', href: '/admin/courses', icon: GraduationCap },
+  { label: 'Add a question', hint: 'Question bank & image upload', href: '/admin/questions?new=true', icon: HelpCircle },
+  { label: 'Create an exam', hint: 'CBT exams & rank board', href: '/admin/tests', icon: Clock },
+  { label: 'Update schedule', hint: 'Course & student timetable', href: '/admin/schedule', icon: Upload },
+  { label: 'Post an announcement', hint: 'Website & notices', href: '/admin/announcements', icon: Bell },
   { label: 'Review payments', hint: 'Orders and refunds', href: '/admin/payments', icon: CreditCard },
-  { label: 'Update home banners', hint: 'Website', href: '/admin/banners', icon: ImageIcon },
+  { label: 'Update website slides', hint: 'Home & banners', href: '/admin/home', icon: ImageIcon },
 ];
 
 export default function AdminOverviewPage() {
@@ -86,28 +86,28 @@ export default function AdminOverviewPage() {
 
   const sections: { title: string; manage: string; stats: Stat[] }[] = [
     {
-      title: 'Academics',
-      manage: '/admin/modules',
+      title: 'Courses & Syllabus',
+      manage: '/admin/courses',
       stats: [
         { label: 'Courses', value: n(data?.courses_count), icon: GraduationCap, href: '/admin/courses' },
-        { label: 'Subjects', value: n(data?.subjects_count), icon: Layers, href: '/admin/modules' },
-        { label: 'Chapters', value: n(data?.chapters_count), icon: FolderTree, href: '/admin/modules' },
-        { label: 'Lectures', value: n(data?.lectures_count), icon: BookOpen, href: '/admin/modules?tab=lectures' },
+        { label: 'Subjects', value: n(data?.subjects_count), icon: Layers, href: '/admin/courses' },
+        { label: 'Chapters', value: n(data?.chapters_count), icon: FolderTree, href: '/admin/courses' },
+        { label: 'Lectures', value: n(data?.lectures_count), icon: BookOpen, href: '/admin/courses' },
       ],
     },
     {
-      title: 'Content',
-      manage: '/admin/videos',
+      title: 'Content & Assessment',
+      manage: '/admin/questions',
       stats: [
-        { label: 'Videos', value: n(data?.videos_count), icon: Video, href: '/admin/videos' },
+        { label: 'Videos', value: n(data?.videos_count), icon: Video, href: '/admin/courses' },
         { label: 'Questions', value: n(data?.questions_count), icon: HelpCircle, href: '/admin/questions' },
-        { label: 'DPP sets', value: n(data?.dpps_count), icon: Layers, href: '/admin/modules?tab=dpps' },
-        { label: 'Mock tests', value: n(data?.tests_count), icon: Clock, href: '/admin/tests' },
-        { label: 'Study materials', value: n(data?.materials_count), icon: FileText, href: '/admin/materials' },
+        { label: 'DPP sets', value: n(data?.dpps_count), icon: Layers, href: '/admin/courses' },
+        { label: 'Exams & Tests', value: n(data?.tests_count), icon: Clock, href: '/admin/tests' },
+        { label: 'Modules & Notes', value: n(data?.materials_count), icon: FileText, href: '/admin/courses' },
       ],
     },
     {
-      title: 'Students and support',
+      title: 'Students & Website',
       manage: '/admin/students',
       stats: [
         { label: 'Students', value: n(data?.students_count), icon: Users, href: '/admin/students' },

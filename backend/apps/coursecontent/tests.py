@@ -88,11 +88,16 @@ class CourseContentGatingTestCase(TestCase):
             order=1,
             is_published=True,
         )
+        from .models import Asset
+        mod_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/maths-quad-10.pdf', original_filename='maths-quad-10.pdf', size_bytes=1024, content_type='application/pdf')
+        mod_sol = Asset.objects.create(kind='PDF', r2_key='courses/modules/maths-quad-10-sol.pdf', original_filename='maths-quad-10-sol.pdf', size_bytes=1024, content_type='application/pdf')
+        prev_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/sample-preview.pdf', original_filename='sample-preview.pdf', size_bytes=1024, content_type='application/pdf')
+
         self.module_item = ContentItem.objects.create(
             section=self.modules_sec,
             title='Quadratic Equations Complete Module',
-            pdf='courses/modules/maths-quad-10.pdf',
-            solution_pdf='courses/modules/maths-quad-10-sol.pdf',
+            pdf_asset=mod_pdf,
+            solution_pdf_asset=mod_sol,
             order=1,
             is_published=True,
             is_free_preview=False,
@@ -100,7 +105,7 @@ class CourseContentGatingTestCase(TestCase):
         self.preview_item = ContentItem.objects.create(
             section=self.modules_sec,
             title='Sample Free Chapter Preview',
-            pdf='courses/modules/sample-preview.pdf',
+            pdf_asset=prev_pdf,
             order=2,
             is_published=True,
             is_free_preview=True,
@@ -127,14 +132,16 @@ class CourseContentGatingTestCase(TestCase):
             status=Video.Status.READY,
             is_published=True,
         )
+        aits_pdf = Asset.objects.create(kind='PDF', r2_key='tests/aits-01.pdf', original_filename='aits-01.pdf', size_bytes=1024, content_type='application/pdf')
+        aits_sol = Asset.objects.create(kind='PDF', r2_key='tests/aits-01-sol.pdf', original_filename='aits-01-sol.pdf', size_bytes=1024, content_type='application/pdf')
         self.exam_item = ContentItem.objects.create(
             section=self.test_sec,
             title='AITS Minor Test 01',
             exam=self.exam,
             is_exam=True,
             video=self.video,
-            pdf='tests/aits-01.pdf',
-            solution_pdf='tests/aits-01-sol.pdf',
+            pdf_asset=aits_pdf,
+            solution_pdf_asset=aits_sol,
             solution_release_at=timezone.now() + timedelta(days=2), # solution locked for 2 days
             order=1,
             is_published=True,
@@ -256,11 +263,14 @@ class SecureViewingTestCase(TestCase):
             is_published=True
         )
 
+        from .models import Asset
+        rot_pdf = Asset.objects.create(kind='PDF', r2_key='courses/modules/rotational-dynamics.pdf', original_filename='rotational-dynamics.pdf', size_bytes=1024, content_type='application/pdf')
+        rot_sol = Asset.objects.create(kind='PDF', r2_key='courses/modules/rotational-dynamics-sol.pdf', original_filename='rotational-dynamics-sol.pdf', size_bytes=1024, content_type='application/pdf')
         self.item = ContentItem.objects.create(
             section=self.section,
             title='Rotational Dynamics Module',
-            pdf='courses/modules/rotational-dynamics.pdf',
-            solution_pdf='courses/modules/rotational-dynamics-sol.pdf',
+            pdf_asset=rot_pdf,
+            solution_pdf_asset=rot_sol,
             order=1,
             is_published=True,
             is_free_preview=False,
@@ -409,27 +419,39 @@ class Step14AssetAndSharingTestCase(TestCase):
             content_type='application/pdf',
             sha256='22' * 32,
         )
-        item = ContentItem.objects.create(
+        source_item = ContentItem.objects.create(
             section=self.section,
-            title='Dual Key Item',
-            pdf='legacy/key.pdf',
-            pdf_asset=asset
+            title='Source Item',
+            pdf_asset=asset,
         )
-        # Prefers asset.r2_key
-        self.assertEqual(resolve_pdf_key(item), 'assets/pdf/new_asset.pdf')
+        linked_item = ContentItem.objects.create(
+            section=self.section,
+            title='Linked Item',
+            source_item=source_item,
+            share_mode='LINK',
+        )
+        self.assertEqual(resolve_pdf_key(source_item), 'assets/pdf/new_asset.pdf')
+        self.assertEqual(resolve_pdf_key(linked_item), 'assets/pdf/new_asset.pdf')
 
-        # Falls back to legacy key when asset is None
-        item.pdf_asset = None
-        item.save()
-        self.assertEqual(resolve_pdf_key(item), 'legacy/key.pdf')
+        linked_item.source_item = None
+        linked_item.save()
+        self.assertEqual(resolve_pdf_key(linked_item), '')
 
     def test_sharing_link_mode_and_idempotency(self):
         self.client.force_authenticate(user=self.admin)
+        from apps.coursecontent.models import Asset
+        asset = Asset.objects.create(
+            kind='PDF',
+            r2_key='materials/test.pdf',
+            original_filename='test.pdf',
+            size_bytes=1024,
+            content_type='application/pdf',
+        )
         test = Test.objects.create(title='Calculus Test', total_marks=100)
         item = ContentItem.objects.create(
             section=self.section,
             title='Item To Share',
-            pdf='materials/test.pdf',
+            pdf_asset=asset,
             exam=test,
             is_published=True
         )
@@ -538,7 +560,7 @@ class StudentSidePagesAndSecurityTests(TestCase):
         # Academics hierarchy
         self.exam, _ = Exam.objects.get_or_create(slug='jee-main-step7', defaults={'name': 'JEE Main Step7'})
         self.academic_class, _ = AcademicClass.objects.get_or_create(
-            exam=self.exam, slug='class-11-step7', defaults={'name': 'Class 11 Step7'}
+            slug='class-11-step7', defaults={'name': 'Class 11 Step7', 'code': 'class11s7'}
         )
         self.subject, _ = Subject.objects.get_or_create(
             academic_class=self.academic_class, slug='physics-step7', defaults={'name': 'Physics'}
@@ -958,6 +980,90 @@ class CleanupUnusedAssetsCommandTestCase(TestCase):
 
         # Recent unreferenced asset must be preserved (under 7 days cutoff)
         self.assertTrue(Asset.objects.filter(id=self.recent_asset.id).exists())
+
+
+class Phase2ContentSecurityTests(TestCase):
+    """Phase 2: STRONG mode enforced for Modules/Notes, PDF assets hide public_url, enrollment re-checked on pages."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.student = User.objects.create_user(
+            username='p2_student',
+            email='p2_student@example.com',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        self.other_student = User.objects.create_user(
+            username='p2_other',
+            email='p2_other@example.com',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        self.course = Course.objects.create(title='P2 Course', slug='p2-course', price=500, is_published=True)
+        self.section = CourseSection.objects.create(
+            course=self.course, section_type='SHORT_NOTES', title='Short Notes', order=1, is_published=True
+        )
+        self.pdf_asset = Asset.objects.create(
+            kind=Asset.Kind.PDF,
+            r2_key='courses/notes/p2_notes.pdf',
+            original_filename='p2_notes.pdf',
+            size_bytes=4096,
+            content_type='application/pdf',
+            sha256='d' * 64,
+        )
+        self.img_asset = Asset.objects.create(
+            kind=Asset.Kind.IMAGE,
+            r2_key='questions/images/p2_diagram.png',
+            original_filename='p2_diagram.png',
+            size_bytes=1024,
+            content_type='image/png',
+            sha256='e' * 64,
+        )
+        # Even if DB viewer_mode was left as BASIC, API must enforce STRONG and non-downloadable
+        self.item = ContentItem.objects.create(
+            course=self.course,
+            section=self.section,
+            title='Electrostatics Short Notes',
+            pdf_asset=self.pdf_asset,
+            viewer_mode='BASIC',
+            is_published=True,
+        )
+        self.enrollment = Enrollment.objects.create(user=self.student, course=self.course, status='ACTIVE')
+
+    def test_viewer_forces_strong_mode_and_rechecks_enrollment_on_page_render(self):
+        self.client.force_authenticate(user=self.student)
+        course_res = self.client.get(f'/api/course-content/courses/{self.course.id}/')
+        self.assertEqual(course_res.status_code, status.HTTP_200_OK)
+        item_payload = course_res.data['sections'][0]['items'][0]
+        self.assertEqual(item_payload['viewer_mode'], 'STRONG')
+        self.assertFalse(item_payload['is_downloadable'])
+
+        meta_res = self.client.get(f'/api/course-content/items/{self.item.id}/pages/')
+        self.assertEqual(meta_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(meta_res.data['viewer_mode'], 'STRONG')
+        self.assertFalse(meta_res.data['is_downloadable'])
+        page_url = meta_res.data['pages'][0]['url']
+
+        # Token bound to self.student cannot be used by other_student
+        self.client.force_authenticate(user=self.other_student)
+        self.assertEqual(self.client.get(page_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Even for self.student, cancelling enrollment immediately blocks the already-minted token
+        self.enrollment.status = 'EXPIRED'
+        self.enrollment.save(update_fields=['status'])
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(self.client.get(page_url).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_asset_serializer_blocks_public_url_for_pdfs(self):
+        from apps.adminpanel.serializers import AdminAssetSerializer
+
+        pdf_data = AdminAssetSerializer(self.pdf_asset).data
+        self.assertIsNone(pdf_data['public_url'])
+        img_data = AdminAssetSerializer(self.img_asset).data
+        # Non-PDF asset preserves public URL resolution path (not forced None by PDF block)
+        self.assertNotIn('courses/notes/p2_notes.pdf', str(pdf_data['public_url']))
+        self.assertIn('id', img_data)
+
 
 
 

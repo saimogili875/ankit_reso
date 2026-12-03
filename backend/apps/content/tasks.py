@@ -312,10 +312,9 @@ def transcode_video_hls_task(self, video_id: str):
         video.error_message = ''
         video.save()
 
-        # Update lecture duration if lecture is attached
-        if video.lecture and video.duration_seconds > 0:
-            video.lecture.duration_seconds = video.duration_seconds
-            video.lecture.save(update_fields=['duration_seconds'])
+        # Update duration on attached lectures
+        if video.duration_seconds > 0:
+            video.assigned_lectures.update(duration_seconds=video.duration_seconds)
 
         # Storage lifecycle rule: delete original uploaded MP4 after READY to save 44% R2 storage
         if getattr(settings, 'DELETE_ORIGINAL_AFTER_PROCESSING', True):

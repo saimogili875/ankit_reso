@@ -5,6 +5,7 @@ import { useUser, useClerk } from '@clerk/nextjs';
 import { apiClient, clearAuthCookies } from '@/lib/api-client';
 
 export interface StudentProfileData {
+  student_code?: string;
   target_exam?: string;
   target_year?: number | string;
   bio?: string;
@@ -32,6 +33,8 @@ export interface AuthUser {
 interface CurrentUserResponse {
   authenticated: boolean;
   user: AuthUser | null;
+  logged_out_reason?: string;
+  message?: string;
 }
 
 interface AuthContextValue {
@@ -64,6 +67,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         setUser(null);
         clearAuthCookies();
+        if (
+          res?.logged_out_reason === 'signed_in_elsewhere' &&
+          typeof window !== 'undefined' &&
+          !window.location.pathname.startsWith('/sign-in')
+        ) {
+          window.location.href = '/sign-in?reason=signed_in_elsewhere';
+        }
         return null;
       }
     } catch {

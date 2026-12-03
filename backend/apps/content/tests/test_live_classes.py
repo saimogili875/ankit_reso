@@ -44,7 +44,7 @@ class LiveClassScheduleTests(TestCase):
 
         # Create academic hierarchy
         self.exam = Exam.objects.create(name='JEE Main Live', slug='jee-main-live')
-        self.academic_class = AcademicClass.objects.create(exam=self.exam, name='Class 12', slug='class-12')
+        self.academic_class = AcademicClass.objects.create(name='Class 12', slug='class-12')
         self.subject = Subject.objects.create(academic_class=self.academic_class, name='Physics', slug='physics')
 
         # Courses
@@ -52,13 +52,13 @@ class LiveClassScheduleTests(TestCase):
             exam=self.exam,
             title='Course A - Enrolled',
             slug='course-a-enrolled',
-            status='PUBLISHED',
+            is_published=True,
         )
         self.course_b = Course.objects.create(
             exam=self.exam,
             title='Course B - Other',
             slug='course-b-other',
-            status='PUBLISHED',
+            is_published=True,
         )
 
         # Enroll student in course_a only

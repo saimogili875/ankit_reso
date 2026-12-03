@@ -46,14 +46,13 @@ class R2StorageSafetyTests(TestCase):
             password='Password123!',
             role=User.Role.STUDENT,
         )
-        self.exam = Exam.objects.create(name='Class 10 Exam', slug='class-10-exam')
-        self.academic_class = AcademicClass.objects.create(exam=self.exam, name='Class 10', slug='class-10', code='class10')
+        self.academic_class = AcademicClass.objects.create(name='Class 10', slug='class-10', code='class10')
         self.course = Course.objects.create(
             title='Sample Course',
             slug='sample-course',
-            academic_class=self.academic_class,
             price=999,
         )
+        self.course.classes.add(self.academic_class)
         self.book = BookProduct.objects.create(
             title='Sample Book',
             slug='sample-book',
@@ -344,10 +343,10 @@ class R2StorageSafetyTests(TestCase):
         bad_course = Course.objects.create(
             title='Bad Course',
             slug='bad-course',
-            academic_class=self.academic_class,
             price=500,
             image='/media/courses/local_course.webp',
         )
+        bad_course.classes.add(self.academic_class)
         bad_banner = BannerSlide.objects.create(
             title='Bad Banner',
             image='https://r2.cloudflarestorage.com/banner.webp?X-Amz-Signature=banner_sig_456',

@@ -27,7 +27,7 @@ class CBTTestSubmitC4Tests(TestCase):
         self.client.force_authenticate(user=self.user)
 
         self.exam = Exam.objects.create(name='JEE Main CBT', slug='jee-main-cbt')
-        self.academic_class = AcademicClass.objects.create(exam=self.exam, name='Class 12', slug='class-12', code='12')
+        self.academic_class = AcademicClass.objects.create(name='Class 12', slug='class-12', code='12')
         self.subject = Subject.objects.create(academic_class=self.academic_class, name='Chemistry CBT', slug='chem-cbt')
         self.category = Category.objects.create(subject=self.subject, name='Physical', slug='physical-cbt')
         self.chapter = Chapter.objects.create(subject=self.subject, category=self.category, name='Thermodynamics', slug='thermo-cbt', order=1)

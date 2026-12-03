@@ -6,9 +6,50 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.academics.models import Course, CourseChapter, Enrollment
 from apps.progress.models import DPPAttempt
 from .models import Question, QuestionOption, PYQ, DPP, DPPQuestion
 from .serializers import QuestionSerializer, DPPSerializer, DPPQuestionSerializer
+
+
+def _user_can_access_dpp(user, dpp: DPP):
+    """
+    Checks enrollment / admin access for course-scoped DPPs.
+    """
+    if not user or not user.is_authenticated:
+        return False, Response({'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+    if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
+        return True, None
+
+    if dpp.course_id:
+        is_enrolled = Enrollment.objects.filter(
+            user=user,
+            course_id=dpp.course_id,
+            status='ACTIVE',
+        ).exists()
+        if not is_enrolled:
+            return False, Response(
+                {'error': 'Enrollment in this course is required to access its DPPs.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return True, None
+
+    # If chapter is explicitly linked to courses, require active enrollment in one of them
+    linked_course_ids = list(
+        CourseChapter.objects.filter(chapter_id=dpp.chapter_id).values_list('course_id', flat=True)
+    )
+    if linked_course_ids:
+        is_enrolled = Enrollment.objects.filter(
+            user=user,
+            course_id__in=linked_course_ids,
+            status='ACTIVE',
+        ).exists()
+        if not is_enrolled:
+            return False, Response(
+                {'error': 'Enrollment in an eligible course is required to access this DPP.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+    return True, None
 
 class DPPListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
@@ -18,6 +59,12 @@ class DPPListView(generics.ListAPIView):
         queryset = DPP.objects.filter(is_published=True)
         chapter_param = self.request.query_params.get('chapter', None)
         subject_param = self.request.query_params.get('subject', None)
+        course_param = self.request.query_params.get('course', None)
+
+        if course_param:
+            queryset = queryset.filter(
+                models.Q(course_id=course_param) | models.Q(course__isnull=True)
+            )
 
         if chapter_param:
             try:
@@ -31,11 +78,16 @@ class DPPListView(generics.ListAPIView):
         if subject_param:
             try:
                 queryset = queryset.filter(
+                    models.Q(chapter__subject_id=subject_param) |
+                    models.Q(chapter__subject__slug=subject_param) |
                     models.Q(chapter__category__subject_id=subject_param) |
                     models.Q(chapter__category__subject__slug=subject_param)
                 )
             except (ValidationError, ValueError):
-                queryset = queryset.filter(chapter__category__subject__slug=subject_param)
+                queryset = queryset.filter(
+                    models.Q(chapter__subject__slug=subject_param) |
+                    models.Q(chapter__category__subject__slug=subject_param)
+                )
 
         return queryset.order_by('dpp_number', 'title')
 
@@ -47,7 +99,10 @@ class DPPQuestionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        dpp = get_object_or_404(DPP, id=pk)
+        dpp = get_object_or_404(DPP, id=pk, is_published=True)
+        allowed, err_resp = _user_can_access_dpp(request.user, dpp)
+        if not allowed:
+            return err_resp
 
         dpp_questions = dpp.dpp_questions.all().order_by('order')
         dpp_data = DPPSerializer(dpp).data
@@ -70,6 +125,9 @@ class DPPQuestionsView(APIView):
                 'negative_marks': dq.negative_marks,
             })
 
+        student_name = request.user.get_full_name() or request.user.username
+        student_code = getattr(getattr(request.user, 'student_profile', None), 'student_code', '') or ''
+        dpp_data['watermark_text'] = f"{student_name} • {student_code}" if student_code else student_name
         dpp_data['questions'] = questions_list
         return Response(dpp_data)
 
@@ -81,7 +139,10 @@ class DPPSubmitView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        dpp = get_object_or_404(DPP, id=pk)
+        dpp = get_object_or_404(DPP, id=pk, is_published=True)
+        allowed, err_resp = _user_can_access_dpp(request.user, dpp)
+        if not allowed:
+            return err_resp
 
         answers = request.data.get('answers', {})
         dpp_questions = dpp.dpp_questions.all()

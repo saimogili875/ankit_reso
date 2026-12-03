@@ -13,6 +13,7 @@ import { apiClient, ApiError } from '@/lib/api-client';
 import { asList, PaginatedResponse } from '@/lib/api-utils';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
+import { LocationPickerModal, LocationPickerResult } from '@/components/admin/LocationPickerModal';
 import {
   QuestionTree,
   QuestionTypeTabs,
@@ -74,6 +75,22 @@ function AdminQuestionsContent() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Location Picker + Add to DPP / Add to Exam State
+  const [isAddLocPickerOpen, setIsAddLocPickerOpen] = useState(false);
+  const [pickedAddLoc, setPickedAddLoc] = useState<{ subjectId?: string; chapterId?: string; label?: string } | null>(null);
+
+  const [dppFlowQuestion, setDppFlowQuestion] = useState<QuestionItem | null>(null);
+  const [dppPickerLocOpen, setDppPickerLocOpen] = useState(false);
+  const [dppSelectLoc, setDppSelectLoc] = useState<LocationPickerResult | null>(null);
+  const [chapterDpps, setChapterDpps] = useState<Array<{ id: string; title: string; dpp_number: number; questions_count: number }>>([]);
+  const [isLoadingDpps, setIsLoadingDpps] = useState(false);
+  const [newDppTitle, setNewDppTitle] = useState('');
+
+  const [examFlowQuestion, setExamFlowQuestion] = useState<QuestionItem | null>(null);
+  const [examChoices, setExamChoices] = useState<Array<{ id: string; title: string; test_type: string; questions_count: number }>>([]);
+  const [isLoadingExams, setIsLoadingExams] = useState(false);
+  const [isAssigningAction, setIsAssigningAction] = useState(false);
 
   // Feedback Alerts
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -337,6 +354,127 @@ function AdminQuestionsContent() {
     }
   };
 
+  // "..." -> Add to DPP Flow
+  const handleStartAddToDpp = (q: QuestionItem) => {
+    setDppFlowQuestion(q);
+    setDppSelectLoc(null);
+    setDppPickerLocOpen(true);
+  };
+
+  const handlePickedLocForDpp = async (loc: LocationPickerResult) => {
+    setDppPickerLocOpen(false);
+    setDppSelectLoc(loc);
+    setNewDppTitle(`${loc.chapterName} DPP`);
+    setIsLoadingDpps(true);
+    try {
+      const res = await apiClient.get<Array<{ id: string; title: string; dpp_number: number; questions_count: number }>>(
+        `/admin-panel/dpps/?course=${loc.courseId || ''}&chapter=${loc.chapterId}`
+      );
+      setChapterDpps(asList(res));
+    } catch {
+      setChapterDpps([]);
+    } finally {
+      setIsLoadingDpps(false);
+    }
+  };
+
+  const handleAttachToDpp = async (dppId: string) => {
+    if (!dppFlowQuestion) return;
+    setIsAssigningAction(true);
+    try {
+      const res = await apiClient.post<{ dpp_title: string; status: string }>(
+        `/admin-panel/questions/${dppFlowQuestion.id}/add-to-dpp/`,
+        { dpp_id: dppId }
+      );
+      setFeedback({
+        type: 'success',
+        message:
+          res.status === 'added'
+            ? `Added question to DPP "${res.dpp_title}".`
+            : `Question is already in DPP "${res.dpp_title}".`,
+      });
+      setDppFlowQuestion(null);
+      setDppSelectLoc(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof ApiError ? err.message : 'Failed to add question to DPP.',
+      });
+    } finally {
+      setIsAssigningAction(false);
+    }
+  };
+
+  const handleCreateDppAndAttach = async () => {
+    if (!dppFlowQuestion || !dppSelectLoc || !newDppTitle.trim()) return;
+    setIsAssigningAction(true);
+    try {
+      const created = await apiClient.post<{ id: string }>('/admin-panel/dpps/', {
+        course: dppSelectLoc.courseId || null,
+        chapter: dppSelectLoc.chapterId,
+        dpp_number: chapterDpps.length + 1,
+        title: newDppTitle.trim(),
+        duration_minutes: 30,
+        is_published: true,
+        question_ids: [dppFlowQuestion.id],
+      });
+      if (created?.id) {
+        setFeedback({ type: 'success', message: `Created DPP "${newDppTitle.trim()}" with question.` });
+      }
+      setDppFlowQuestion(null);
+      setDppSelectLoc(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof ApiError ? err.message : 'Could not create DPP.',
+      });
+    } finally {
+      setIsAssigningAction(false);
+    }
+  };
+
+  // "..." -> Add to Exam Flow
+  const handleStartAddToExam = async (q: QuestionItem) => {
+    setExamFlowQuestion(q);
+    setIsLoadingExams(true);
+    try {
+      const res = await apiClient.get<Array<{ id: string; title: string; test_type: string; questions_count: number }>>(
+        '/admin-panel/tests/?page_size=100'
+      );
+      setExamChoices(asList(res));
+    } catch {
+      setExamChoices([]);
+    } finally {
+      setIsLoadingExams(false);
+    }
+  };
+
+  const handleAttachToExam = async (testId: string) => {
+    if (!examFlowQuestion) return;
+    setIsAssigningAction(true);
+    try {
+      const res = await apiClient.post<{ test_title: string; status: string }>(
+        `/admin-panel/questions/${examFlowQuestion.id}/add-to-exam/`,
+        { test_id: testId }
+      );
+      setFeedback({
+        type: 'success',
+        message:
+          res.status === 'added'
+            ? `Added question to Exam "${res.test_title}".`
+            : `Question is already in Exam "${res.test_title}".`,
+      });
+      setExamFlowQuestion(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof ApiError ? err.message : 'Failed to add question to Exam.',
+      });
+    } finally {
+      setIsAssigningAction(false);
+    }
+  };
+
   return (
     <div className="space-y-5 pb-12">
       {/* PAGE HEADER */}
@@ -366,7 +504,7 @@ function AdminQuestionsContent() {
           <Button
             onClick={() => {
               setEditingQuestion(null);
-              setIsFormOpen(true);
+              setIsAddLocPickerOpen(true);
             }}
             className="bg-brand-500 hover:bg-brand-600 text-white flex items-center gap-2 shadow-lg shadow-brand-500/20"
           >
@@ -505,9 +643,12 @@ function AdminQuestionsContent() {
             onClearSelection={() => setSelectedIds([])}
             onEdit={(q) => {
               setEditingQuestion(q);
+              setPickedAddLoc(null);
               setIsFormOpen(true);
             }}
             onDelete={(q) => setDeleteTarget(q)}
+            onAddToDpp={handleStartAddToDpp}
+            onAddToExam={handleStartAddToExam}
             onBulkDelete={() => setBulkDeleteOpen(true)}
             onExport={handleExport}
             page={page}
@@ -525,14 +666,153 @@ function AdminQuestionsContent() {
         onClose={() => {
           setIsFormOpen(false);
           setEditingQuestion(null);
+          setPickedAddLoc(null);
         }}
         onSave={handleSaveQuestion}
         editingQuestion={editingQuestion}
         treeSelection={treeSelection}
+        initialLocation={pickedAddLoc}
         defaultType={activeTypeTab === 'ALL' || activeTypeTab === 'PYQ' ? 'SINGLE' : activeTypeTab}
         exams={examsLookup}
         isSaving={isSaving}
       />
+
+      {/* LOCATION PICKER BEFORE NEW QUESTION FORM */}
+      <LocationPickerModal
+        isOpen={isAddLocPickerOpen}
+        onClose={() => setIsAddLocPickerOpen(false)}
+        title="New Question: Pick Course > Class > Subject > Chapter"
+        onSelect={(loc) => {
+          setPickedAddLoc({
+            subjectId: String(loc.subjectId),
+            chapterId: loc.chapterId,
+            label: `${loc.courseTitle ? `${loc.courseTitle} > ` : ''}${loc.className} > ${loc.subjectName} > ${loc.chapterName}`,
+          });
+          setIsAddLocPickerOpen(false);
+          setIsFormOpen(true);
+        }}
+      />
+
+      {/* LOCATION PICKER FOR "..." -> ADD TO DPP */}
+      <LocationPickerModal
+        isOpen={dppPickerLocOpen}
+        onClose={() => {
+          setDppPickerLocOpen(false);
+          if (!dppSelectLoc) setDppFlowQuestion(null);
+        }}
+        title="Add to DPP: Pick Course > Class > Subject > Chapter"
+        onSelect={handlePickedLocForDpp}
+      />
+
+      {/* CHOOSE DPP MODAL */}
+      {dppFlowQuestion && dppSelectLoc && (
+        <div className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white">Choose DPP in {dppSelectLoc.chapterName}</h3>
+                <p className="text-[11px] text-slate-400">
+                  {dppSelectLoc.courseTitle} · {dppSelectLoc.subjectName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDppFlowQuestion(null);
+                  setDppSelectLoc(null);
+                }}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {isLoadingDpps ? (
+              <p className="text-xs text-slate-400 py-6 text-center">Loading DPPs...</p>
+            ) : (
+              <div className="space-y-2 max-h-52 overflow-y-auto">
+                {chapterDpps.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    disabled={isAssigningAction}
+                    onClick={() => handleAttachToDpp(d.id)}
+                    className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/50 text-left flex items-center justify-between text-xs"
+                  >
+                    <span className="font-semibold text-slate-100">
+                      DPP #{d.dpp_number} · {d.title}
+                    </span>
+                    <span className="text-slate-400">{d.questions_count} Qs</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-400">
+                Or create new DPP &amp; attach immediately
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newDppTitle}
+                  onChange={(e) => setNewDppTitle(e.target.value)}
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                />
+                <Button
+                  size="sm"
+                  disabled={isAssigningAction || !newDppTitle.trim()}
+                  onClick={handleCreateDppAndAttach}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs"
+                >
+                  Create &amp; Add
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CHOOSE EXAM MODAL FOR "..." -> ADD TO EXAM */}
+      {examFlowQuestion && (
+        <div className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">Add Question to Exam</h3>
+              <button
+                type="button"
+                onClick={() => setExamFlowQuestion(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {isLoadingExams ? (
+              <p className="text-xs text-slate-400 py-6 text-center">Loading Exams...</p>
+            ) : examChoices.length === 0 ? (
+              <p className="text-xs text-slate-400 py-6 text-center">No exams found. Create an exam first.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {examChoices.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    disabled={isAssigningAction}
+                    onClick={() => handleAttachToExam(ex.id)}
+                    className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-brand-500/50 text-left flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-100">{ex.title}</p>
+                      <p className="text-[10px] text-slate-500">{ex.test_type}</p>
+                    </div>
+                    <span className="text-slate-400">{ex.questions_count} Qs</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* SINGLE DELETE CONFIRM DIALOG */}
       <ConfirmDialog

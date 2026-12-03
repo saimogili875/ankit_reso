@@ -14,6 +14,9 @@ import {
   Sparkles,
   PlayCircle,
   CheckCircle2,
+  MoreHorizontal,
+  BookOpen,
+  Clock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +31,8 @@ interface QuestionListProps {
   onClearSelection: () => void;
   onEdit: (q: QuestionItem) => void;
   onDelete: (q: QuestionItem) => void;
+  onAddToDpp?: (q: QuestionItem) => void;
+  onAddToExam?: (q: QuestionItem) => void;
   onBulkDelete: () => void;
   onExport: (format: 'json' | 'csv') => void;
   page: number;
@@ -45,6 +50,8 @@ export const QuestionList: React.FC<QuestionListProps> = ({
   onClearSelection,
   onEdit,
   onDelete,
+  onAddToDpp,
+  onAddToExam,
   onBulkDelete,
   onExport,
   page,
@@ -54,6 +61,7 @@ export const QuestionList: React.FC<QuestionListProps> = ({
   isLoading,
 }) => {
   const [expandedSolutions, setExpandedSolutions] = useState<Record<string, boolean>>({});
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const toggleSolution = (id: string) => {
     setExpandedSolutions((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -319,24 +327,65 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                     )}
                   </div>
 
-                  {/* Action Buttons */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  {/* Horizontal "..." Action Menu */}
+                  <div className="relative flex items-center gap-1 shrink-0">
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => onEdit(q)}
-                      className="h-8 w-8 p-0 text-slate-400 hover:text-slate-100"
+                      aria-label="Question actions"
+                      onClick={() => setOpenMenuId((prev) => (prev === q.id ? null : q.id))}
+                      className="h-8 w-8 p-0 text-slate-300 hover:text-white hover:bg-slate-800"
                     >
-                      <Edit2 className="w-4 h-4" />
+                      <MoreHorizontal className="w-4 h-4" />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onDelete(q)}
-                      className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
+                    {openMenuId === q.id && (
+                      <div className="absolute right-0 top-9 z-30 w-44 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1 text-xs">
+                        {onAddToDpp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              onAddToDpp(q);
+                            }}
+                            className="w-full px-3 py-2 text-left text-emerald-300 hover:bg-slate-800 flex items-center gap-2 font-medium"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" /> Add to DPP
+                          </button>
+                        )}
+                        {onAddToExam && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              onAddToExam(q);
+                            }}
+                            className="w-full px-3 py-2 text-left text-brand-300 hover:bg-slate-800 flex items-center gap-2 font-medium"
+                          >
+                            <Clock className="w-3.5 h-3.5" /> Add to Exam
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            onEdit(q);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            onDelete(q);
+                          }}
+                          className="w-full px-3 py-2 text-left text-rose-400 hover:bg-slate-800 flex items-center gap-2"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

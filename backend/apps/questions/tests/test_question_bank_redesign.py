@@ -34,22 +34,21 @@ class QuestionBankRedesignTests(TestCase):
         self.client_admin.force_authenticate(user=self.admin)
         self.client_student.force_authenticate(user=self.student)
 
-        # Hierarchy 1: JEE Main -> Class 11 -> Physics -> Kinematics & Dynamics
+        # Hierarchy 1: Class 11 -> Physics -> Kinematics & Dynamics, Biology -> Cell Biology
         self.exam_jee, _ = Exam.objects.get_or_create(slug='jee-main', defaults={'name': 'JEE Main'})
-        self.class_11, _ = AcademicClass.objects.get_or_create(exam=self.exam_jee, slug='class-11', defaults={'name': 'Class 11'})
+        self.exam_neet, _ = Exam.objects.get_or_create(slug='neet', defaults={'name': 'NEET'})
+        self.class_11, _ = AcademicClass.objects.get_or_create(slug='class-11', defaults={'name': 'Class 11', 'code': 'class11'})
         self.subj_phy, _ = Subject.objects.get_or_create(academic_class=self.class_11, slug='physics', defaults={'name': 'Physics'})
         self.chap_kin, _ = Chapter.objects.get_or_create(subject=self.subj_phy, slug='kinematics', defaults={'name': 'Kinematics'})
         self.chap_dyn, _ = Chapter.objects.get_or_create(subject=self.subj_phy, slug='dynamics', defaults={'name': 'Dynamics'})
 
-        # Hierarchy 2: JEE Main -> Class 12 -> Math -> Calculus
-        self.class_12, _ = AcademicClass.objects.get_or_create(exam=self.exam_jee, slug='class-12', defaults={'name': 'Class 12'})
+        # Hierarchy 2: Class 12 -> Math -> Calculus
+        self.class_12, _ = AcademicClass.objects.get_or_create(slug='class-12', defaults={'name': 'Class 12', 'code': 'class12'})
         self.subj_math, _ = Subject.objects.get_or_create(academic_class=self.class_12, slug='mathematics', defaults={'name': 'Mathematics'})
         self.chap_calc, _ = Chapter.objects.get_or_create(subject=self.subj_math, slug='calculus', defaults={'name': 'Calculus'})
 
-        # Hierarchy 3: NEET -> Class 11 -> Biology -> Cell Biology
-        self.exam_neet, _ = Exam.objects.get_or_create(slug='neet', defaults={'name': 'NEET'})
-        self.class_neet11, _ = AcademicClass.objects.get_or_create(exam=self.exam_neet, slug='class-11', defaults={'name': 'Class 11'})
-        self.subj_bio, _ = Subject.objects.get_or_create(academic_class=self.class_neet11, slug='biology', defaults={'name': 'Biology'})
+        # Hierarchy 3: Class 11 -> Biology -> Cell Biology
+        self.subj_bio, _ = Subject.objects.get_or_create(academic_class=self.class_11, slug='biology', defaults={'name': 'Biology'})
         self.chap_cell, _ = Chapter.objects.get_or_create(subject=self.subj_bio, slug='cell-biology', defaults={'name': 'Cell Biology'})
 
         # Create 5 distinct questions
@@ -208,12 +207,12 @@ class QuestionBankRedesignTests(TestCase):
         self.assertEqual(results[0]['id'], str(self.q3.id))
 
     def test_filter_by_exam_and_class(self):
-        # Filter by NEET
-        resp_neet = self.client_admin.get(f'/api/admin-panel/questions/?exam={self.exam_neet.id}')
-        self.assertEqual(resp_neet.status_code, status.HTTP_200_OK)
-        results = resp_neet.data.get('results', [])
+        # Filter by PYQ Exam (JEE Main)
+        resp_jee = self.client_admin.get(f'/api/admin-panel/questions/?exam={self.exam_jee.id}')
+        self.assertEqual(resp_jee.status_code, status.HTTP_200_OK)
+        results = resp_jee.data.get('results', [])
         self.assertEqual(len(results), 1)
-        self.assertEqual(results[0]['id'], str(self.q5.id))
+        self.assertEqual(results[0]['id'], str(self.q4.id))
 
         # Filter by Class 12
         resp_c12 = self.client_admin.get(f'/api/admin-panel/questions/?class={self.class_12.id}')
@@ -277,10 +276,10 @@ class QuestionBankRedesignTests(TestCase):
         tree = resp.data
         self.assertIsInstance(tree, list)
 
-        jee_node = next((node for node in tree if node['name'] == 'JEE Main'), None)
-        self.assertIsNotNone(jee_node)
-        self.assertEqual(jee_node['questions_count'], 4) # Q1, Q2, Q3, Q4
+        c11_node = next((node for node in tree if node['name'] == 'Class 11'), None)
+        self.assertIsNotNone(c11_node)
+        self.assertEqual(c11_node['questions_count'], 4) # Q1, Q2, Q3, Q5
 
-        neet_node = next((node for node in tree if node['name'] == 'NEET'), None)
-        self.assertIsNotNone(neet_node)
-        self.assertEqual(neet_node['questions_count'], 1) # Q5
+        c12_node = next((node for node in tree if node['name'] == 'Class 12'), None)
+        self.assertIsNotNone(c12_node)
+        self.assertEqual(c12_node['questions_count'], 1) # Q4

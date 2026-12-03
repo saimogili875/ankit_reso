@@ -65,10 +65,21 @@ interface VideoOption {
   status?: string;
 }
 
+interface StudentOption {
+  id: string;
+  email: string;
+  username: string;
+  first_name?: string;
+  last_name?: string;
+}
+
 interface ScheduleEventItem {
   id: string;
-  course: string;
-  course_title: string;
+  course?: string | null;
+  course_title?: string | null;
+  student?: string | null;
+  student_email?: string | null;
+  student_name?: string | null;
   event_type: 'EXAM' | 'PRACTICE_DEADLINE' | 'RECORDED_CLASS' | 'LIVE_CLASS' | 'OTHER';
   live_platform?: 'YOUTUBE_LIVE' | 'ZOOM' | 'MEET' | 'OTHER';
   title: string;
@@ -116,6 +127,7 @@ function AdminScheduleContent() {
 
   // Options
   const [courses, setCourses] = useState<CourseOption[]>([]);
+  const [students, setStudents] = useState<StudentOption[]>([]);
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const [chapters, setChapters] = useState<ChapterOption[]>([]);
   const [tests, setTests] = useState<TestOption[]>([]);
@@ -131,7 +143,9 @@ function AdminScheduleContent() {
   const [isSavingEvent, setIsSavingEvent] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [eventFormData, setEventFormData] = useState({
+    targetMode: 'COURSE' as 'COURSE' | 'STUDENT',
     course: '',
+    student: '',
     event_type: 'LIVE_CLASS' as ScheduleEventItem['event_type'],
     live_platform: 'ZOOM' as 'YOUTUBE_LIVE' | 'ZOOM' | 'MEET' | 'OTHER',
     title: '',
@@ -161,7 +175,7 @@ function AdminScheduleContent() {
     setIsLoading(true);
     try {
       const query = courseId ? `?course=${courseId}` : '';
-      const [evRes, optRes, vidRes] = await Promise.all([
+      const [evRes, optRes, vidRes, stuRes] = await Promise.all([
         apiClient.get<ScheduleEventItem[]>(`/admin-panel/schedule/${query}`),
         apiClient.get<{
           courses: CourseOption[];
@@ -172,10 +186,12 @@ function AdminScheduleContent() {
           lectures: LectureOption[];
         }>(`/admin-panel/options/${query}`),
         apiClient.get<{ results: VideoOption[] } | VideoOption[]>('/admin-panel/videos/?page_size=100').catch(() => null),
+        apiClient.get<StudentOption[]>('/admin-panel/students/?page_size=100').catch(() => []),
       ]);
 
       setEvents(asList<ScheduleEventItem>(evRes));
       setCourses(optRes?.courses || []);
+      setStudents(asList<StudentOption>(stuRes));
       setSubjects(optRes?.subjects || []);
       setChapters(optRes?.chapters || []);
       setTests(optRes?.tests || []);
@@ -208,7 +224,9 @@ function AdminScheduleContent() {
     setEditingEventId(null);
     const now = new Date();
     setEventFormData({
+      targetMode: 'COURSE',
       course: courseId || (courses.length > 0 ? courses[0].id : ''),
+      student: students.length > 0 ? students[0].id : '',
       event_type: 'LIVE_CLASS',
       live_platform: 'ZOOM',
       title: '',
@@ -230,7 +248,9 @@ function AdminScheduleContent() {
   const openEditEventModal = (item: ScheduleEventItem) => {
     setEditingEventId(item.id);
     setEventFormData({
-      course: item.course,
+      targetMode: item.student && !item.course ? 'STUDENT' : 'COURSE',
+      course: item.course || '',
+      student: item.student || '',
       event_type: item.event_type,
       live_platform: item.live_platform || 'OTHER',
       title: item.title,
@@ -251,8 +271,9 @@ function AdminScheduleContent() {
 
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!eventFormData.title.trim() || !eventFormData.course || !eventFormData.start_time) {
-      setFeedback({ type: 'error', message: 'Title, Course, and Start time are required.' });
+    const targetOk = eventFormData.targetMode === 'COURSE' ? !!eventFormData.course : !!eventFormData.student;
+    if (!eventFormData.title.trim() || !targetOk || !eventFormData.start_time) {
+      setFeedback({ type: 'error', message: 'Title, Target (Course or Student), and Start time are required.' });
       return;
     }
 
@@ -279,7 +300,8 @@ function AdminScheduleContent() {
     setIsSavingEvent(true);
     try {
       const payload = {
-        course: eventFormData.course,
+        course: eventFormData.targetMode === 'COURSE' ? eventFormData.course : null,
+        student: eventFormData.targetMode === 'STUDENT' ? eventFormData.student : null,
         event_type: eventFormData.event_type,
         live_platform: eventFormData.event_type === 'LIVE_CLASS' ? eventFormData.live_platform : 'OTHER',
         title: eventFormData.title.trim(),
@@ -524,7 +546,9 @@ function AdminScheduleContent() {
                       )}
 
                       <Badge variant="outline" className="border-slate-800 bg-slate-950 text-slate-300 text-xs">
-                        {ev.course_title}
+                        {ev.student_name || ev.student_email
+                          ? `Student: ${ev.student_name || ev.student_email}`
+                          : `Course: ${ev.course_title || 'General'}`}
                       </Badge>
 
                       {(ev.subject_label || ev.subject_name) && (
@@ -784,18 +808,60 @@ function AdminScheduleContent() {
             </div>
 
             <form onSubmit={handleSaveEvent} className="p-6 overflow-y-auto space-y-4 flex-1">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Course *</label>
-                <select
-                  required
-                  value={eventFormData.course}
-                  onChange={(e) => setEventFormData({ ...eventFormData, course: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>{c.title}</option>
-                  ))}
-                </select>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-300">Schedule Target *</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEventFormData({ ...eventFormData, targetMode: 'COURSE' })}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border ${
+                      eventFormData.targetMode === 'COURSE'
+                        ? 'bg-brand-600 text-white border-brand-500'
+                        : 'bg-slate-950 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Course
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEventFormData({ ...eventFormData, targetMode: 'STUDENT' })}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold border ${
+                      eventFormData.targetMode === 'STUDENT'
+                        ? 'bg-brand-600 text-white border-brand-500'
+                        : 'bg-slate-950 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    Individual Student
+                  </button>
+                </div>
+
+                {eventFormData.targetMode === 'COURSE' ? (
+                  <select
+                    required
+                    value={eventFormData.course}
+                    onChange={(e) => setEventFormData({ ...eventFormData, course: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">Select Course...</option>
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>{c.title}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    required
+                    value={eventFormData.student}
+                    onChange={(e) => setEventFormData({ ...eventFormData, student: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">Select Student...</option>
+                    {students.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.first_name || s.username} ({s.email})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>

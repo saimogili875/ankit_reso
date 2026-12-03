@@ -25,6 +25,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ContentWatermarkOverlay } from '@/components/ui/ContentWatermarkOverlay';
 
 interface ApiSubject {
   id: string;
@@ -73,6 +74,7 @@ interface ApiDPPDetail {
   id: string;
   title: string;
   duration_minutes: number;
+  watermark_text?: string;
   questions: ApiQuestion[];
 }
 
@@ -446,13 +448,22 @@ export default function PracticePage() {
         </div>
       ) : activeDPP && activeDPP.questions && activeDPP.questions.length > 0 && currentQ ? (
         /* VIEW 6: ACTIVE DPP QUIZ INTERFACE */
-        <div className="space-y-6 max-w-4xl mx-auto">
+        <div
+          className="relative space-y-6 max-w-4xl mx-auto select-none"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <ContentWatermarkOverlay text={activeDPP.watermark_text} className="fixed inset-0 z-30" />
           {/* Header Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-900 border border-slate-800">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="purple">DPP Quiz</Badge>
                 <h3 className="font-extrabold text-base text-white">{activeDPP.title}</h3>
+                {activeDPP.watermark_text && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                    {activeDPP.watermark_text}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 Question {currentQuestionIdx + 1} of {activeDPP.questions.length} • Marking (+{currentQ.positive_marks} / -{currentQ.negative_marks})

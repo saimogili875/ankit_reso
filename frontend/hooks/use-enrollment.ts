@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { apiClient } from '@/lib/api-client';
+import { apiClient, ApiError } from '@/lib/api-client';
 
 export interface EnrollmentRecord {
   courseId: string;
@@ -14,6 +14,13 @@ interface EnrolledCourseApi {
   title: string;
   slug?: string;
   created_at?: string;
+}
+
+export interface EnrollResult {
+  success: boolean;
+  alreadyEnrolled: boolean;
+  paymentRequired?: boolean;
+  error?: string;
 }
 
 export function useEnrollment() {
@@ -52,13 +59,13 @@ export function useEnrollment() {
   const isEnrolled = useCallback(
     (courseId?: string): boolean => {
       if (!courseId) return Object.keys(enrollments).length > 0;
-      return !!enrollments[courseId] || Object.keys(enrollments).length > 0;
+      return Boolean(enrollments[courseId]);
     },
     [enrollments]
   );
 
   const enroll = useCallback(
-    async (courseId: string = 'jee-complete'): Promise<{ success: boolean; alreadyEnrolled: boolean }> => {
+    async (courseId: string = 'jee-complete'): Promise<EnrollResult> => {
       try {
         const res = await apiClient.post<{ already_enrolled?: boolean }>('/academics/enrollment/enroll/', {
           course_id: courseId,
@@ -66,9 +73,22 @@ export function useEnrollment() {
         const alreadyEnrolled = Boolean(res?.already_enrolled);
         await loadEnrollments();
         return { success: true, alreadyEnrolled };
-      } catch (e) {
-        console.warn('API enrollment failed:', e);
-        return { success: false, alreadyEnrolled: false };
+      } catch (e: unknown) {
+        if (e instanceof ApiError) {
+          const dataObj = (e.data && typeof e.data === 'object' ? e.data : {}) as Record<string, unknown>;
+          const paymentRequired = e.status === 402 || Boolean(dataObj.payment_required);
+          const msg = e.status === 401
+            ? 'Please sign in to enroll in this course.'
+            : (typeof dataObj.error === 'string' && dataObj.error) || e.message || 'Enrollment failed.';
+          return {
+            success: false,
+            alreadyEnrolled: false,
+            paymentRequired,
+            error: msg,
+          };
+        }
+        const msg = e instanceof Error ? e.message : 'Enrollment failed.';
+        return { success: false, alreadyEnrolled: false, error: msg };
       }
     },
     [loadEnrollments]

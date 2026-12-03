@@ -128,9 +128,8 @@ class StudentDoubtImageUploadTests(TestCase):
         """
         Verify student can submit a Doubt record with the returned image_url.
         """
-        from apps.academics.models import Exam, AcademicClass, Subject
-        exam = Exam.objects.create(name='JEE Main Doubt', slug='jee-main-doubt')
-        aclass = AcademicClass.objects.create(exam=exam, name='Class 11', slug='c11', code='11')
+        from apps.academics.models import get_or_create_academic_class, Subject
+        aclass, _ = get_or_create_academic_class('Class 11', slug='c11', code='11')
         subject = Subject.objects.create(academic_class=aclass, name='Physics Doubt', slug='phy-doubt')
 
         self.client.force_authenticate(user=self.student_a)

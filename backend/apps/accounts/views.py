@@ -9,13 +9,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle, BaseThrottle
 from django.contrib.auth import login, logout
+from django.contrib.sessions.models import Session
+from django.core.cache import cache
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_exempt
 from django.utils.decorators import method_decorator
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from django.core.exceptions import ValidationError
 
-from .models import User, StudentProfile, normalize_phone
+from .models import User, StudentProfile, ProfileAuditLog, normalize_phone
+from .clerk_sync import sync_student_code_to_clerk
 from apps.academics.models import Enrollment
 from .otp import OTPService, TOKEN_MAX_AGE_SECONDS
 from .sms import send_sms
@@ -205,6 +208,11 @@ class LoginView(APIView):
         serializer = LoginSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.validated_data['user']
+            prev_sid = user.active_session_key
+
+            if user.role == User.Role.STUDENT:
+                StudentProfile.objects.get_or_create(user=user)
+
             login(request, user)
 
             remember_me = serializer.validated_data.get('remember_me', False)
@@ -212,6 +220,19 @@ class LoginView(APIView):
                 request.session.set_expiry(1209600) # 2 weeks
             else:
                 request.session.set_expiry(0)       # browser session
+
+            if not request.session.session_key:
+                request.session.save()
+            cur_sid = request.session.session_key or ''
+
+            # Single active login per student: invalidate previous session
+            if user.role == User.Role.STUDENT:
+                if prev_sid and prev_sid != cur_sid:
+                    Session.objects.filter(session_key=prev_sid).delete()
+                    cache.set(f"kicked_session_{prev_sid}", True, timeout=86400)
+                if cur_sid and user.active_session_key != cur_sid:
+                    user.active_session_key = cur_sid
+                    user.save(update_fields=['active_session_key'])
 
             # Reset failure count for this identifier and IP upon successful login
             LoginFailedIdentifierRateThrottle.clear_login_failures(request)
@@ -365,8 +386,22 @@ class CurrentUserView(APIView):
         return [permissions.IsAuthenticated()]
 
     def get(self, request):
+        if getattr(request, '_session_kicked_elsewhere', False):
+            request._clear_kicked_cookie = True
+            return Response(
+                {
+                    'authenticated': False,
+                    'user': None,
+                    'logged_out_reason': 'signed_in_elsewhere',
+                    'message': 'You were logged out because you signed in elsewhere.',
+                },
+                status=status.HTTP_200_OK,
+            )
         if not request.user.is_authenticated:
             return Response({'authenticated': False, 'user': None}, status=status.HTTP_200_OK)
+        if request.user.role == User.Role.STUDENT:
+            profile, _ = StudentProfile.objects.get_or_create(user=request.user)
+            request.user.student_profile = profile
         serializer = UserSerializer(request.user, context={'request': request})
         return Response({'authenticated': True, 'user': serializer.data}, status=status.HTTP_200_OK)
 
@@ -412,6 +447,15 @@ class CurrentUserView(APIView):
         if 'last_selected_course_id' in request.data:
             profile.last_selected_course_id = str(request.data['last_selected_course_id'])[:100]
         profile.save()
+
+        changed_fields = [k for k in data.keys() if k not in ('email_token', 'phone_token', 'theme')]
+        if changed_fields:
+            ProfileAuditLog.objects.create(
+                user=user,
+                action='profile_updated',
+                changed_by=user.email or str(user.id),
+                changes={'fields': changed_fields},
+            )
 
         user_data = UserSerializer(user, context={'request': request}).data
         return Response({
@@ -667,7 +711,20 @@ class ClerkWebhookView(APIView):
                     user.first_name = first_name
                     user.last_name = last_name
                     user.full_name = f"{first_name} {last_name}".strip()
-                if username and not User.objects.filter(username__iexact=username).exclude(id=user.id).exists():
+                profile, _ = StudentProfile.objects.get_or_create(user=user)
+                if user.role == User.Role.STUDENT and profile.student_code:
+                    # student_code is immutable: revert any username modification made in Clerk UI
+                    if username and username != profile.student_code:
+                        logger.warning(
+                            "Reverting unauthorized Clerk username change (%s -> %s) for student %s",
+                            username,
+                            profile.student_code,
+                            user.id,
+                        )
+                        sync_student_code_to_clerk(user)
+                    elif not username:
+                        sync_student_code_to_clerk(user)
+                elif username and not User.objects.filter(username__iexact=username).exclude(id=user.id).exists():
                     user.username = username
                 user.save()
             elif email:
@@ -690,7 +747,9 @@ class ClerkWebhookView(APIView):
                     is_email_verified=True,
                     is_verified=True,
                 )
-                StudentProfile.objects.get_or_create(user=user)
+                profile, _ = StudentProfile.objects.get_or_create(user=user)
+                if username != profile.student_code:
+                    sync_student_code_to_clerk(user)
 
         elif event_type == 'user.deleted':
             # Deactivate student without deleting historical test / payment data

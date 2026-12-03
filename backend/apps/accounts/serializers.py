@@ -9,11 +9,12 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = StudentProfile
         fields = [
-            'academic_class', 'target_exam', 'target_year',
+            'student_code', 'academic_class', 'target_exam', 'target_year',
             'city', 'state', 'school_or_coaching',
             'preferred_language', 'contact_phone', 'is_onboarded',
             'avatar_url', 'bio', 'last_selected_course_id',
         ]
+        read_only_fields = ['student_code']
 
 class UserSerializer(serializers.ModelSerializer):
     student_profile = StudentProfileSerializer(read_only=True)
@@ -188,10 +189,12 @@ class SignupSerializer(serializers.Serializer):
             is_verified=True,
         )
 
-        StudentProfile.objects.create(
+        StudentProfile.objects.update_or_create(
             user=user,
-            target_exam=target_exam,
-            target_year=target_year
+            defaults={
+                'target_exam': target_exam,
+                'target_year': target_year,
+            }
         )
         return user
 
@@ -231,10 +234,12 @@ class RegisterSerializer(serializers.Serializer):
             last_name=validated_data.get('last_name', ''),
             phone_number=validated_data.get('phone_number', '')
         )
-        StudentProfile.objects.create(
+        StudentProfile.objects.update_or_create(
             user=user,
-            target_exam=target_exam,
-            target_year=target_year
+            defaults={
+                'target_exam': target_exam,
+                'target_year': target_year,
+            }
         )
         return user
 
@@ -269,6 +274,12 @@ class LoginSerializer(serializers.Serializer):
             norm_phone = normalize_phone(identifier)
             user = User.objects.select_related('student_profile').filter(phone=norm_phone).first() or User.objects.select_related('student_profile').filter(phone_number=norm_phone).first()
         
+        # 2b. Student ID (ANK26-000001) lookup
+        if not user:
+            user = User.objects.select_related('student_profile').filter(
+                student_profile__student_code__iexact=identifier
+            ).first()
+
         # 3. Fallback to username (even if identifier contains '@', e.g. username='SriNri@2026')
         if not user:
             user = User.objects.select_related('student_profile').filter(username__iexact=identifier).first()
@@ -351,6 +362,13 @@ class UpdateProfileSerializer(serializers.Serializer):
 
     def validate(self, data):
         user = self.context['request'].user
+
+        if hasattr(self, 'initial_data') and isinstance(self.initial_data, dict) and 'student_code' in self.initial_data:
+            profile = getattr(user, 'student_profile', None)
+            incoming = str(self.initial_data.get('student_code') or '').strip()
+            current_code = (profile.student_code or '') if profile else ''
+            if incoming and incoming != current_code:
+                raise serializers.ValidationError({'student_code': 'Student ID cannot be modified.'})
 
         # If changing email, verify email_token
         if 'email' in data and data['email'].strip().lower() != user.email.lower():

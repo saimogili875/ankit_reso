@@ -287,9 +287,13 @@ export async function apiFetch<T = unknown>(endpoint: string, options: RequestIn
 
           if (response.status === 401) {
             clearAuthCookies();
-            if (!isPublicRoute && !isRedirecting) {
+            const isKicked =
+              errorData?.code === 'signed_in_elsewhere' ||
+              String(errorData?.detail || '').toLowerCase().includes('signed in elsewhere');
+            if ((isKicked || !isPublicRoute) && !isRedirecting) {
               isRedirecting = true;
-              window.location.href = currentPath.startsWith('/admin') ? '/admin/login' : '/sign-in';
+              const base = currentPath.startsWith('/admin') ? '/admin/login' : '/sign-in';
+              window.location.href = isKicked ? `${base}?reason=signed_in_elsewhere` : base;
             }
           } else if (response.status === 403) {
             const detail = (typeof errorData?.detail === 'string' ? errorData.detail : '').toLowerCase();

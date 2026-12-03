@@ -63,6 +63,10 @@ class R2StorageClient:
             f"https://{self.account_id}.r2.cloudflarestorage.com" if self.account_id else ""
         )
 
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.access_key_id and self.secret_access_key and self.endpoint_url)
+
     def _get_client(self):
         """Initializes and returns the boto3 S3 client for Cloudflare R2."""
         if not (self.access_key_id and self.secret_access_key and self.endpoint_url):

@@ -25,57 +25,8 @@ class Command(BaseCommand):
         updated_materials = 0
 
         with transaction.atomic():
-            # 1. Backfill ContentItem primary PDF
-            items_pdf = ContentItem.objects.filter(pdf__gt='', pdf_asset__isnull=True)
-            for item in items_pdf:
-                key = item.pdf.strip()
-                if not key:
-                    continue
-                filename = os.path.basename(key) or f"item_{item.id}.pdf"
-                sha_hash = hashlib.sha256(key.encode('utf-8')).hexdigest()
-                asset, created = Asset.objects.get_or_create(
-                    r2_key=key,
-                    defaults={
-                        'kind': Asset.Kind.PDF,
-                        'original_filename': filename,
-                        'size_bytes': 0,
-                        'content_type': 'application/pdf',
-                        'sha256': sha_hash,
-                    }
-                )
-                if created:
-                    created_assets += 1
-                if not dry_run:
-                    item.pdf_asset = asset
-                    item.save(update_fields=['pdf_asset'])
-                updated_items += 1
-
-            # 2. Backfill ContentItem solution PDF
-            items_sol = ContentItem.objects.filter(solution_pdf__gt='', solution_pdf_asset__isnull=True)
-            for item in items_sol:
-                key = item.solution_pdf.strip()
-                if not key:
-                    continue
-                filename = os.path.basename(key) or f"solution_{item.id}.pdf"
-                sha_hash = hashlib.sha256(key.encode('utf-8')).hexdigest()
-                asset, created = Asset.objects.get_or_create(
-                    r2_key=key,
-                    defaults={
-                        'kind': Asset.Kind.PDF,
-                        'original_filename': filename,
-                        'size_bytes': 0,
-                        'content_type': 'application/pdf',
-                        'sha256': sha_hash,
-                    }
-                )
-                if created:
-                    created_assets += 1
-                if not dry_run:
-                    item.solution_pdf_asset = asset
-                    item.save(update_fields=['solution_pdf_asset'])
-                updated_items += 1
-
-            # 3. Backfill StudyMaterial
+            # Legacy ContentItem string keys (pdf / solution_pdf) were removed in migration 0006.
+            # Backfill StudyMaterial raw r2_object_key references into Asset records.
             materials = StudyMaterial.objects.filter(r2_object_key__gt='', asset__isnull=True)
             for mat in materials:
                 key = mat.r2_object_key.strip()

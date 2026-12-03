@@ -38,28 +38,82 @@ from .chatbot_service import generate_chatbot_response
 logger = logging.getLogger(__name__)
 
 
+def _user_can_access_lecture(user, lecture, video):
+    """
+    Returns (allowed: bool, error_response: Response | None) for lecture video endpoints.
+    Checks admin role, free preview, and active enrollment in any course containing the lecture's subject/class.
+    """
+    is_admin = bool(user and user.is_authenticated and (user.is_staff or getattr(user, 'role', '') == 'ADMIN'))
+    if is_admin or (video and video.is_free_preview):
+        return True, None
+
+    if lecture:
+        from apps.academics.models import Course, Enrollment
+        course_filter = Q()
+        if getattr(lecture, 'course_id', None):
+            course_filter |= Q(id=lecture.course_id)
+        if lecture.chapter:
+            subject = getattr(lecture.chapter, 'subject', None) or (
+                getattr(lecture.chapter.category, 'subject', None) if getattr(lecture.chapter, 'category', None) else None
+            )
+            if subject and not getattr(lecture, 'course_id', None):
+                course_filter |= Q(subjects=subject)
+                if getattr(subject, 'academic_class_id', None):
+                    course_filter |= Q(classes=subject.academic_class_id)
+        if course_filter:
+            courses = Course.objects.filter(course_filter).distinct()
+            if courses.exists():
+                if not user or not user.is_authenticated:
+                    return False, Response(
+                        {'error': 'Authentication required to access course lecture video.'},
+                        status=status.HTTP_401_UNAUTHORIZED
+                    )
+                is_enrolled = Enrollment.objects.filter(
+                    user=user,
+                    course__in=courses,
+                    status='ACTIVE'
+                ).exists()
+                if not is_enrolled:
+                    return False, Response(
+                        {'error': 'You must be enrolled in this course to access lecture video playback.'},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+    return True, None
+
+
 class LectureVideoView(APIView):
     def get(self, request, pk):
         video = None
+        lecture = None
         try:
-            video = Video.objects.filter(lecture_id=pk).first() or Video.objects.filter(id=pk).first()
+            lecture = Lecture.objects.select_related(
+                'course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+            ).filter(id=pk).first()
+            if lecture:
+                video = lecture.effective_video
+            if not video:
+                video = Video.objects.filter(id=pk).first()
+                if video and not lecture:
+                    lecture = Lecture.objects.select_related(
+                        'course', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+                    ).filter(video=video).first()
         except (ValidationError, ValueError):
             video = None
 
         if not video:
-            try:
-                lecture = Lecture.objects.get(id=pk)
-                video = lecture.effective_video
-                if not video:
-                    return Response({
-                        'id': None,
-                        'lecture_id': str(lecture.id),
-                        'title': lecture.title,
-                        'video_url': None,
-                        'message': 'No video uploaded yet for this lecture.',
-                    }, status=status.HTTP_404_NOT_FOUND)
-            except (Lecture.DoesNotExist, Exception):
-                return Response({'error': 'Video or Lecture not found'}, status=status.HTTP_404_NOT_FOUND)
+            if lecture:
+                return Response({
+                    'id': None,
+                    'lecture_id': str(lecture.id),
+                    'title': lecture.title,
+                    'video_url': None,
+                    'message': 'No video uploaded yet for this lecture.',
+                }, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': 'Video or Lecture not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        allowed, err_resp = _user_can_access_lecture(request.user, lecture, video)
+        if not allowed:
+            return err_resp
 
         play_url = None
         if video.video_source_type == Video.VideoSourceType.CLOUD and video.r2_object_key:
@@ -89,39 +143,26 @@ class LecturePlaybackView(APIView):
 
     def get(self, request, pk):
         user = request.user
-        lecture = Lecture.objects.filter(id=pk).select_related('chapter__category__subject').first()
+        lecture = Lecture.objects.filter(id=pk).select_related(
+            'course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+        ).first()
         video = None
         if lecture:
-            video = Video.objects.filter(lecture=lecture).first()
+            video = lecture.effective_video
         else:
-            video = Video.objects.filter(id=pk).select_related('lecture').first()
+            video = Video.objects.filter(id=pk).first()
             if video:
-                lecture = video.lecture
+                lecture = Lecture.objects.filter(video=video).select_related(
+                    'course', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+                ).first()
 
         if not video:
             return Response({'error': 'Video or Lecture not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         # Enforce enrollment check (Admins bypass; free previews bypass)
-        is_admin = (user.is_staff or getattr(user, 'role', '') == 'ADMIN')
-        if not is_admin and not video.is_free_preview:
-            course = None
-            if lecture and lecture.chapter:
-                subject = getattr(lecture.chapter.category, 'subject', None)
-                if subject:
-                    course = subject.courses.first()
-
-            if course:
-                from apps.academics.models import Enrollment
-                is_enrolled = Enrollment.objects.filter(
-                    user=user,
-                    course=course,
-                    status='ACTIVE'
-                ).exists()
-                if not is_enrolled:
-                    return Response(
-                        {'error': 'You must be enrolled in this course to access lecture video playback.'},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
+        allowed, err_resp = _user_can_access_lecture(user, lecture, video)
+        if not allowed:
+            return err_resp
 
         # Fetch student resume progress
         from apps.progress.models import VideoProgress
@@ -202,13 +243,15 @@ class VideoMultipartUploadInitiateView(APIView):
 
         video = Video.objects.create(
             title=title,
-            lecture=lecture,
             video_source_type=Video.VideoSourceType.CLOUD,
             status=Video.Status.UPLOADED,
             original_key=unique_key,
             file_size=file_size,
             processing_progress=0,
         )
+        if lecture:
+            lecture.video = video
+            lecture.save(update_fields=['video'])
 
         PART_SIZE = 10 * 1024 * 1024 # 10 MB per part
         num_parts = max(1, math.ceil(file_size / PART_SIZE)) if file_size > 0 else 1
@@ -385,7 +428,7 @@ class VideoPlaybackStatView(APIView):
         stat = VideoPlaybackStat.objects.create(
             user=request.user,
             video=video,
-            lecture=video.lecture,
+            lecture=Lecture.objects.filter(video=video).first(),
             time_to_first_frame_ms=request.data.get('time_to_first_frame_ms'),
             startup_time_ms=request.data.get('startup_time_ms'),
             rebuffer_count=int(request.data.get('rebuffer_count', 0)),

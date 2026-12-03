@@ -50,8 +50,10 @@ export const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
       const res = await enroll(courseId);
       if (res.success) {
         setSuccess(true);
+      } else if (res.paymentRequired) {
+        setPaymentError(res.error || 'Payment required to enroll in this course. Please proceed with Razorpay checkout.');
       } else {
-        setPaymentError('Payment required to enroll in this course. Please proceed with Razorpay checkout.');
+        setPaymentError(res.error || 'Enrollment could not be completed. Please try again.');
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Enrollment failed.';

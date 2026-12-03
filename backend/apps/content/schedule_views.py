@@ -16,7 +16,8 @@ from .serializers import (
 
 class ScheduleListView(APIView):
     """
-    Student schedule endpoint returning only items belonging to the student's enrolled courses.
+    Student schedule endpoint returning items belonging to the student's enrolled courses
+    or explicitly assigned to the student personally.
     Supports tab grouping: Today, Upcoming (next 30 days), and Past.
     """
     permission_classes = [IsAuthenticated]
@@ -27,7 +28,23 @@ class ScheduleListView(APIView):
             Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
         )
 
-        if not enrolled_course_ids:
+        now = timezone.now()
+        start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_of_today = start_of_today + timedelta(days=1)
+        next_30_days = end_of_today + timedelta(days=30)
+
+        target_filter = Q(student=user)
+        if enrolled_course_ids:
+            target_filter |= Q(course_id__in=enrolled_course_ids)
+
+        events_qs = ScheduleEvent.objects.filter(
+            target_filter,
+            is_published=True
+        ).select_related(
+            'course', 'student', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video'
+        )
+
+        if not enrolled_course_ids and not events_qs.exists():
             return Response({
                 'enrolled_courses_count': 0,
                 'today': [],
@@ -35,19 +52,6 @@ class ScheduleListView(APIView):
                 'past': [],
                 'message': 'Enroll in a course to see your schedule.'
             }, status=status.HTTP_200_OK)
-
-        now = timezone.now()
-        start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        end_of_today = start_of_today + timedelta(days=1)
-        next_30_days = end_of_today + timedelta(days=30)
-
-        # Base queryset for published events in enrolled courses
-        events_qs = ScheduleEvent.objects.filter(
-            course_id__in=enrolled_course_ids,
-            is_published=True
-        ).select_related(
-            'course', 'subject', 'chapter', 'test', 'dpp', 'lecture', 'recording_video'
-        )
 
         course_id = request.query_params.get('course')
         if course_id:
@@ -94,25 +98,23 @@ class ScheduleTodayView(APIView):
             Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
         )
 
-        if not enrolled_course_ids:
-            return Response({
-                'events': [],
-                'live_now': None,
-            }, status=status.HTTP_200_OK)
-
         now = timezone.now()
         start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end_of_today = start_of_today + timedelta(days=1)
 
         setattr(request, '_enrolled_course_ids', set(enrolled_course_ids))
 
+        target_filter = Q(student=user)
+        if enrolled_course_ids:
+            target_filter |= Q(course_id__in=enrolled_course_ids)
+
         today_events = ScheduleEvent.objects.filter(
-            course_id__in=enrolled_course_ids,
+            target_filter,
             is_published=True
         ).filter(
             Q(start_time__range=(start_of_today, end_of_today)) |
             Q(start_time__lte=now, end_time__gte=now)
-        ).select_related('course', 'subject', 'chapter', 'recording_video').order_by('start_time')
+        ).select_related('course', 'student', 'subject', 'chapter', 'recording_video').order_by('start_time')
 
         context = {'request': request}
 

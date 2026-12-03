@@ -55,7 +55,6 @@ class CourseCategoryListView(APIView):
             'features',
             'courses__addons',
             'courses__course_features',
-            'courses__academic_class',
             'courses__classes',
             'courses__subjects',
         ).order_by('order', 'created_at')
@@ -77,7 +76,7 @@ class CoursePricingDetailView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request, slug):
-        qs = Course.objects.select_related('category', 'academic_class').prefetch_related(
+        qs = Course.objects.select_related('category').prefetch_related(
             'addons', 'course_features', 'classes', 'subjects'
         )
 
@@ -110,7 +109,7 @@ class CourseCategoryDetailView(APIView):
         courses = Course.objects.filter(
             category=category,
             is_published=True
-        ).select_related('category', 'academic_class').prefetch_related(
+        ).select_related('category').prefetch_related(
             'addons', 'course_features', 'classes', 'subjects'
         ).order_by('display_order', 'created_at')
 

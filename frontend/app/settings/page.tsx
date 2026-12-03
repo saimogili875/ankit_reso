@@ -17,6 +17,8 @@ import {
   Loader2,
   LogOut,
   HardDrive,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useTheme } from '@/providers/theme-provider';
@@ -63,6 +65,7 @@ export default function SettingsPage() {
   const [devices, setDevices] = useState<DeviceSession[]>([]);
   const [isLoggingOutOthers, setIsLoggingOutOthers] = useState(false);
   const [deviceFeedback, setDeviceFeedback] = useState<string | null>(null);
+  const [copiedStudentId, setCopiedStudentId] = useState(false);
 
   // DPDP state
   const [isExporting, setIsExporting] = useState(false);
@@ -234,12 +237,33 @@ export default function SettingsPage() {
       {/* Page Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground font-heading">
-          Settings & Preferences
+          Settings &amp; Preferences
         </h1>
         <p className="text-sm text-muted mt-1">
           Manage appearance, active curriculum, active sessions, and data privacy rights.
         </p>
       </div>
+
+      {user?.student_profile?.student_code && (
+        <section className="glass-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3 border border-primary/30">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-muted">Student ID (Immutable)</p>
+            <p className="text-lg font-mono font-extrabold text-primary">{String(user.student_profile.student_code)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(String(user.student_profile?.student_code || ''));
+              setCopiedStudentId(true);
+              setTimeout(() => setCopiedStudentId(false), 2000);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-semibold text-foreground hover:border-primary"
+          >
+            {copiedStudentId ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copiedStudentId ? 'Copied' : 'Copy ID'}</span>
+          </button>
+        </section>
+      )}
 
       {/* 1. APPEARANCE THEME SECTION */}
       <section className="glass-card rounded-2xl p-6 sm:p-7 space-y-5">

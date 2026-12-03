@@ -18,12 +18,10 @@ class Command(BaseCommand):
 
         # 1. Academic Classes
         c11, _ = AcademicClass.objects.get_or_create(
-            exam=demo_exam,
             code='class11',
             defaults={'name': 'Class 11', 'slug': 'class-11', 'order': 1}
         )
         c12, _ = AcademicClass.objects.get_or_create(
-            exam=demo_exam,
             code='class12',
             defaults={'name': 'Class 12', 'slug': 'class-12', 'order': 2}
         )
@@ -115,16 +113,18 @@ class Command(BaseCommand):
                     }
                 )
                 v_source = demo_videos[(idx - 1) % len(demo_videos)]
-                Video.objects.get_or_create(
-                    lecture=lecture_obj,
-                    defaults={
-                        'title': lec['title'],
-                        'duration_seconds': lec.get('duration_seconds', 1800),
-                        'video_source_type': Video.VideoSourceType.YOUTUBE,
-                        'youtube_video_id': v_source,
-                        'is_free_preview': True,
-                    }
-                )
+                if not lecture_obj.video_id:
+                    vid_obj, _ = Video.objects.get_or_create(
+                        title=lec['title'],
+                        youtube_video_id=v_source,
+                        defaults={
+                            'duration_seconds': lec.get('duration_seconds', 1800),
+                            'video_source_type': Video.VideoSourceType.YOUTUBE,
+                            'is_free_preview': True,
+                        }
+                    )
+                    lecture_obj.video = vid_obj
+                    lecture_obj.save(update_fields=['video'])
 
             # DPPs
             for d_idx, dpp_info in enumerate(dpps_data, 1):

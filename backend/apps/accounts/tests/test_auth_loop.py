@@ -30,7 +30,7 @@ class AuthLoopFixTests(TestCase):
         self.assertIsNone(response.data.get('user'))
 
     def test_anonymous_get_protected_returns_401_with_session_header(self):
-        response = self.client.get('/api/courses/')
+        response = self.client.get('/api/academics/enrollment/my-courses/')
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertTrue(response.headers.get('WWW-Authenticate') in ['Session', 'Bearer realm="Clerk"'])
 

@@ -34,6 +34,13 @@ class ClerkAuthTests(APITestCase):
         api_patcher.start()
         self.addCleanup(api_patcher.stop)
 
+        sync_patcher = patch(
+            'apps.accounts.clerk_sync.patch_clerk_username',
+            return_value=True,
+        )
+        sync_patcher.start()
+        self.addCleanup(sync_patcher.stop)
+
         # Existing student
         self.existing_student = User.objects.create_user(
             username='existing_student',
@@ -42,7 +49,7 @@ class ClerkAuthTests(APITestCase):
             first_name='Existing',
             last_name='Student',
         )
-        StudentProfile.objects.create(user=self.existing_student)
+        StudentProfile.objects.get_or_create(user=self.existing_student)
 
         # Existing admin
         self.admin_user = User.objects.create_user(

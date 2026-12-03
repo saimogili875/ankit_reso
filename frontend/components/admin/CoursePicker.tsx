@@ -30,7 +30,6 @@ export interface AdminCourse {
   original_price?: string | number;
   discount_badge?: string;
   is_free?: boolean;
-  status: 'DRAFT' | 'PUBLISHED';
   is_published?: boolean;
   allow_self_enrollment?: boolean;
   classes?: string[];
@@ -198,7 +197,7 @@ export function CoursePicker({
       const matchTitle = c.title.toLowerCase().includes(q);
       const matchExam = (c.exam_name || c.exam_type || '').toLowerCase().includes(q);
       const matchClasses = (c.classes_names || []).some((cls) => cls.toLowerCase().includes(q));
-      const matchStatus = c.status.toLowerCase().includes(q);
+      const matchStatus = (c.is_published ? 'published' : 'draft').includes(q);
       return matchTitle || matchExam || matchClasses || matchStatus;
     });
   }, [courses, searchQuery]);
@@ -282,12 +281,12 @@ export function CoursePicker({
                   <div className="absolute top-2.5 right-2.5">
                     <Badge
                       className={`text-[10px] font-semibold backdrop-blur-sm ${
-                        c.status === 'PUBLISHED'
+                        c.is_published
                           ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/30'
                           : 'bg-amber-950/80 text-amber-300 border border-amber-500/30'
                       }`}
                     >
-                      {c.status}
+                      {c.is_published ? 'PUBLISHED' : 'DRAFT'}
                     </Badge>
                   </div>
                 </div>
@@ -380,12 +379,12 @@ export function CourseHeader({
             )}
             <Badge
               className={`text-xs ${
-                course.status === 'PUBLISHED'
+                course.is_published
                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                   : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
               }`}
             >
-              {course.status}
+              {course.is_published ? 'PUBLISHED' : 'DRAFT'}
             </Badge>
           </div>
           {course.classes_names && course.classes_names.length > 0 && (

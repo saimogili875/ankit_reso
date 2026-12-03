@@ -9,6 +9,7 @@ from rest_framework.authentication import BaseAuthentication, SessionAuthenticat
 from rest_framework import exceptions
 
 from apps.accounts.models import User, StudentProfile
+from apps.accounts.clerk_sync import sync_student_code_to_clerk, revoke_clerk_session
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,8 @@ class ClerkJWTAuthentication(BaseAuthentication):
                 existing.clerk_id = clerk_id
                 existing.save(update_fields=['clerk_id'])
                 user = existing
+                StudentProfile.objects.get_or_create(user=user)
+                sync_student_code_to_clerk(user)
             else:
                 base_username = username or email.split('@')[0]
                 final_username = base_username
@@ -149,6 +152,7 @@ class ClerkJWTAuthentication(BaseAuthentication):
                     is_verified=True,
                 )
                 StudentProfile.objects.get_or_create(user=user)
+                sync_student_code_to_clerk(user)
 
         if not user.is_active:
             raise exceptions.AuthenticationFailed('User account is disabled. Please contact support.')
@@ -157,6 +161,31 @@ class ClerkJWTAuthentication(BaseAuthentication):
         is_admin_user = (str(user.role).upper() == User.Role.ADMIN or user.is_superuser or user.is_staff)
         if is_admin_user:
             raise exceptions.PermissionDenied('Use Admin login')
+
+        # Ensure student profile & student_code exist on first login
+        StudentProfile.objects.get_or_create(user=user)
+
+        # Single active session per student across Clerk sessions
+        sid = payload.get('sid')
+        if sid:
+            if cache.get(f"kicked_clerk_sid_{sid}"):
+                raise exceptions.AuthenticationFailed('You were logged out because you signed in elsewhere.')
+            iat = int(payload.get('iat') or 0)
+            if user.active_clerk_session_id and user.active_clerk_session_id != sid:
+                if iat >= (user.active_clerk_session_iat or 0):
+                    old_sid = user.active_clerk_session_id
+                    cache.set(f"kicked_clerk_sid_{old_sid}", True, timeout=86400)
+                    revoke_clerk_session(old_sid)
+                    user.active_clerk_session_id = sid
+                    user.active_clerk_session_iat = iat
+                    user.save(update_fields=['active_clerk_session_id', 'active_clerk_session_iat'])
+                else:
+                    cache.set(f"kicked_clerk_sid_{sid}", True, timeout=86400)
+                    raise exceptions.AuthenticationFailed('You were logged out because you signed in elsewhere.')
+            elif not user.active_clerk_session_id:
+                user.active_clerk_session_id = sid
+                user.active_clerk_session_iat = iat
+                user.save(update_fields=['active_clerk_session_id', 'active_clerk_session_iat'])
 
         return (user, payload)
 

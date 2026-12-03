@@ -101,6 +101,7 @@ class Command(BaseCommand):
 
         # Base Subjects
         Subject.objects.update_or_create(
+            academic_class=c11,
             slug='physics',
             defaults={
                 'name': 'Physics',
@@ -112,6 +113,7 @@ class Command(BaseCommand):
             }
         )
         Subject.objects.update_or_create(
+            academic_class=c11,
             slug='chemistry',
             defaults={
                 'name': 'Chemistry',
@@ -123,6 +125,7 @@ class Command(BaseCommand):
             }
         )
         Subject.objects.update_or_create(
+            academic_class=c11,
             slug='mathematics',
             defaults={
                 'name': 'Mathematics',
@@ -135,6 +138,7 @@ class Command(BaseCommand):
         )
 
         # Base Course
+        exam_jee, _ = Exam.objects.get_or_create(slug='jee', defaults={'name': 'JEE Main & Advanced'})
         main_course, _ = Course.objects.update_or_create(
             slug='jee-main-advanced-complete-course',
             defaults={
@@ -142,7 +146,7 @@ class Command(BaseCommand):
                 'subtitle': 'Structured lectures, DPPs, chapter notes, and mock tests for Class 11 & 12',
                 'description': 'Full syllabus comprehensive program covering Physics, Chemistry, and Mathematics for JEE Main and Advanced aspirants.',
                 'thumbnail_url': '/images/hero/slide-1.jpg',
-                'exam_type': Course.ExamType.BOTH,
+                'exam': exam_jee,
                 'price': 0.00,
                 'original_price': 7999.00,
                 'discount_badge': '100% OFF (FREE)',
@@ -156,7 +160,6 @@ class Command(BaseCommand):
                 ],
                 'start_date': date(2025, 1, 1),
                 'end_date': date(2025, 12, 31),
-                'status': Course.Status.PUBLISHED,
                 'is_published': True,
                 'allow_self_enrollment': True,
             }
@@ -171,7 +174,7 @@ class Command(BaseCommand):
                 'subtitle': 'Intensive multi-concept problem solving course for top 500 AIR aspirants',
                 'description': 'Rigorous problem solving, subjective Olympiad-level questions, and personalized faculty mentoring.',
                 'thumbnail_url': '/images/hero/slide-3.jpg',
-                'exam_type': Course.ExamType.JEE_ADVANCED,
+                'exam': exam_jee,
                 'price': 2999.00,
                 'original_price': 9999.00,
                 'discount_badge': '70% OFF',
@@ -184,7 +187,6 @@ class Command(BaseCommand):
                 ],
                 'start_date': date(2025, 2, 1),
                 'end_date': date(2025, 6, 30),
-                'status': Course.Status.PUBLISHED,
                 'is_published': True,
                 'allow_self_enrollment': False,
             }
@@ -307,14 +309,14 @@ class Command(BaseCommand):
         )
         phys_chap, _ = Chapter.objects.get_or_create(
             name='Rotational Dynamics',
-            category=phys_cat,
-            academic_class=c11,
-            defaults={'slug': 'rotational-dynamics', 'order': 4}
+            subject=physics_subj,
+            defaults={'category': phys_cat, 'slug': 'rotational-dynamics', 'order': 4}
         )
 
         chem_subj, _ = Subject.objects.get_or_create(
-            name='Chemistry',
-            defaults={'slug': 'chemistry', 'code': 'CHEM', 'order': 2, 'is_visible': True}
+            academic_class=c11,
+            slug='chemistry',
+            defaults={'name': 'Chemistry', 'order': 2, 'is_visible': True}
         )
         chem_cat, _ = Category.objects.get_or_create(
             name='Inorganic & Physical Chemistry',
@@ -323,13 +325,11 @@ class Command(BaseCommand):
         )
         chem_chap, _ = Chapter.objects.get_or_create(
             name='Chemical Bonding & Molecular Structure',
-            category=chem_cat,
-            academic_class=c11,
-            defaults={'slug': 'chemical-bonding', 'order': 3}
+            subject=chem_subj,
+            defaults={'category': chem_cat, 'slug': 'chemical-bonding', 'order': 3}
         )
 
         math_chap = Chapter.objects.filter(name__icontains='Integrals').first()
-        exam_jee, _ = Exam.objects.get_or_create(slug='jee', defaults={'name': 'JEE Main & Advanced'})
 
         # 9. Seed Questions if fewer than 6 exist
         if Question.objects.count() < 6:

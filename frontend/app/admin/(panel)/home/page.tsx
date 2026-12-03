@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
@@ -209,11 +210,18 @@ export default function AdminHomePage() {
         <div>
           <h1 className="text-2xl font-black tracking-tight text-white flex items-center gap-2">
             <Sliders className="w-6 h-6 text-indigo-400" />
-            <span>Home Page & Highlights</span>
+            <span>Website &amp; Public Storefront</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Manage promotional hero carousel slides, quick navigation cards, and curriculum subjects
+            Manage hero slides, quick links, banners, announcements, results, and books
           </p>
+          <div className="flex flex-wrap gap-2 mt-2.5">
+            <Link href="/admin/banners" className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Banner Sliders</Link>
+            <Link href="/admin/announcements" className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Announcements</Link>
+            <Link href="/admin/results" className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Topper Results</Link>
+            <Link href="/admin/books" className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Books Catalog</Link>
+            <Link href="/admin/book-orders" className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Book Orders</Link>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">

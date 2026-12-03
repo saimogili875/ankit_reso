@@ -4,9 +4,10 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Download, ShieldCheck, FileText, Loader2 } from 'lucide-react';
+import { Eye, ShieldCheck, FileText, Loader2, X } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
+import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 
 interface StudyMaterialItem {
   id: string;
@@ -16,12 +17,15 @@ interface StudyMaterialItem {
   subject_name?: string;
   chapter_name?: string;
   file_size_bytes: number;
-  download_url?: string;
+  viewer_url?: string;
+  viewer_mode?: 'STRONG';
+  is_downloadable?: boolean;
 }
 
 export default function MaterialsPage() {
   const [materials, setMaterials] = useState<StudyMaterialItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [selectedMaterial, setSelectedMaterial] = useState<StudyMaterialItem | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -87,26 +91,39 @@ export default function MaterialsPage() {
               </div>
               <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
                 <span className="text-[11px] text-emerald-400 flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Verified Resource
+                  <ShieldCheck className="w-3.5 h-3.5" /> Protected View Only
                 </span>
-                {mat.download_url ? (
-                  <a
-                    href={mat.download_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-200 font-medium transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download</span>
-                  </a>
-                ) : (
-                  <Button variant="outline" size="sm" className="gap-1.5 text-xs" disabled>
-                    <Download className="w-3.5 h-3.5" /> Download
-                  </Button>
-                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setSelectedMaterial(mat)}
+                >
+                  <Eye className="w-3.5 h-3.5" /> View PDF
+                </Button>
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      {selectedMaterial && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-5xl relative">
+            <button
+              type="button"
+              onClick={() => setSelectedMaterial(null)}
+              className="sr-only"
+              aria-label="Close document viewer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <SecureDocumentViewer
+              itemId={selectedMaterial.id}
+              pagesUrl={selectedMaterial.viewer_url || `/api/materials/${selectedMaterial.id}/pages/`}
+              onClose={() => setSelectedMaterial(null)}
+            />
+          </div>
         </div>
       )}
     </div>
