@@ -94,6 +94,41 @@ class VideoPlaybackStat(TimeStampedModel):
         return f"Stat for Video #{self.video_id} by {self.user.email if self.user else 'Anon'} ({self.selected_quality})"
 
 
+class VideoLike(TimeStampedModel):
+    """Per-student like on a Video."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='video_likes')
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='likes')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'video'], name='unique_user_video_like'),
+        ]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Like({self.user_id}, {self.video_id})"
+
+
+class VideoComment(TimeStampedModel):
+    """Comment / reply on a Video by enrolled students or admins."""
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='comments')
+    lecture = models.ForeignKey(Lecture, on_delete=models.SET_NULL, null=True, blank=True, related_name='comments')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='video_comments')
+    parent = models.ForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='replies')
+    body = models.TextField()
+    is_deleted = models.BooleanField(default=False)
+    is_moderated = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['video', 'is_deleted', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"Comment({self.user_id} on {self.video_id})"
+
+
 class HeroSlide(TimeStampedModel):
     """
     Admin-controlled promotional slides on the Home page.

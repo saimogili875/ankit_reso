@@ -18,7 +18,7 @@ from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from django.core.exceptions import ValidationError
 
 from .models import User, StudentProfile, ProfileAuditLog, normalize_phone
-from .clerk_sync import sync_student_code_to_clerk
+from .clerk_sync import sync_student_code_to_clerk, revoke_clerk_session
 from apps.academics.models import Enrollment
 from .otp import OTPService, TOKEN_MAX_AGE_SECONDS
 from .sms import send_sms
@@ -57,6 +57,7 @@ class CSRFTokenView(APIView):
     Returns the CSRF token in JSON and sets the CSRF cookie on the client response.
     Supports GET and HEAD requests.
     """
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
@@ -73,6 +74,7 @@ class CSRFTokenView(APIView):
 # ==========================================
 
 class SendSignupEmailOtpView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'otp_send'
 
@@ -96,6 +98,7 @@ class SendSignupEmailOtpView(APIView):
 
 
 class VerifySignupEmailOtpView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'otp_verify'
 
@@ -119,6 +122,7 @@ class VerifySignupEmailOtpView(APIView):
 
 
 class SendSignupPhoneOtpView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'otp_send'
 
@@ -142,6 +146,7 @@ class SendSignupPhoneOtpView(APIView):
 
 
 class VerifySignupPhoneOtpView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'otp_verify'
 
@@ -170,6 +175,7 @@ class SignupView(APIView):
     Enforces uniqueness, hashes passwords, sets both verification flags to True.
     Does NOT log the user in.
     """
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'signup'
 
@@ -195,6 +201,7 @@ class LoginView(APIView):
     Universal login supporting identifier (email, phone, or username) and password.
     Returns generic 'Invalid credentials' on failure. Throttled by IP and identifier.
     """
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_classes = [
         ScopedRateThrottle,
@@ -225,14 +232,19 @@ class LoginView(APIView):
                 request.session.save()
             cur_sid = request.session.session_key or ''
 
-            # Single active login per student: invalidate previous session
+            # Single active login per student: invalidate previous Django session AND any active Clerk session
             if user.role == User.Role.STUDENT:
                 if prev_sid and prev_sid != cur_sid:
                     Session.objects.filter(session_key=prev_sid).delete()
                     cache.set(f"kicked_session_{prev_sid}", True, timeout=86400)
-                if cur_sid and user.active_session_key != cur_sid:
-                    user.active_session_key = cur_sid
-                    user.save(update_fields=['active_session_key'])
+                if user.active_clerk_session_id:
+                    old_clerk_sid = user.active_clerk_session_id
+                    cache.set(f"kicked_clerk_sid_{old_clerk_sid}", True, timeout=86400)
+                    revoke_clerk_session(old_clerk_sid)
+                user.active_session_key = cur_sid
+                user.active_clerk_session_id = ''
+                user.active_clerk_session_iat = 0
+                user.save(update_fields=['active_session_key', 'active_clerk_session_id', 'active_clerk_session_iat'])
 
             # Reset failure count for this identifier and IP upon successful login
             LoginFailedIdentifierRateThrottle.clear_login_failures(request)
@@ -266,9 +278,15 @@ class LoginView(APIView):
 
 
 class LogoutView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        from django.contrib.auth import get_user
+        django_user = get_user(request)
+        if django_user and django_user.is_authenticated and getattr(django_user, 'active_session_key', ''):
+            django_user.active_session_key = ''
+            django_user.save(update_fields=['active_session_key'])
         logout(request)
         response = Response({'message': 'Logout successful'}, status=status.HTTP_200_OK)
         response.delete_cookie('user_role')
@@ -286,6 +304,7 @@ class ForgotPasswordView(APIView):
     Initiates password recovery. Always returns a generic success message
     to prevent user account enumeration.
     """
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'password_reset'
 
@@ -311,6 +330,7 @@ class ForgotPasswordView(APIView):
 
 
 class VerifyResetOtpView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'otp_verify'
 
@@ -334,6 +354,7 @@ class VerifyResetOtpView(APIView):
 
 
 class ResetPasswordView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     throttle_scope = 'password_reset'
 
@@ -386,6 +407,13 @@ class CurrentUserView(APIView):
         return [permissions.IsAuthenticated()]
 
     def get(self, request):
+        if request.user.is_authenticated:
+            if request.user.role == User.Role.STUDENT:
+                profile, _ = StudentProfile.objects.get_or_create(user=request.user)
+                request.user.student_profile = profile
+            serializer = UserSerializer(request.user, context={'request': request})
+            return Response({'authenticated': True, 'user': serializer.data}, status=status.HTTP_200_OK)
+
         if getattr(request, '_session_kicked_elsewhere', False):
             request._clear_kicked_cookie = True
             return Response(
@@ -397,13 +425,7 @@ class CurrentUserView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
-        if not request.user.is_authenticated:
-            return Response({'authenticated': False, 'user': None}, status=status.HTTP_200_OK)
-        if request.user.role == User.Role.STUDENT:
-            profile, _ = StudentProfile.objects.get_or_create(user=request.user)
-            request.user.student_profile = profile
-        serializer = UserSerializer(request.user, context={'request': request})
-        return Response({'authenticated': True, 'user': serializer.data}, status=status.HTTP_200_OK)
+        return Response({'authenticated': False, 'user': None}, status=status.HTTP_200_OK)
 
     def patch(self, request):
         serializer = UpdateProfileSerializer(data=request.data, context={'request': request})

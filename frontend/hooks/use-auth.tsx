@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { useUser, useClerk } from '@clerk/nextjs';
-import { apiClient, clearAuthCookies } from '@/lib/api-client';
+import { apiClient, clearAuthCookies, getClerkToken } from '@/lib/api-client';
 
 export interface StudentProfileData {
   student_code?: string;
@@ -52,42 +52,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { user: clerkUser, isLoaded: clerkLoaded } = useUser();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const isFetchingRef = useRef(false);
+  const inFlightFetchRef = useRef<Promise<AuthUser | null> | null>(null);
   const isMountedRef = useRef(true);
 
   const fetchUser = useCallback(async (): Promise<AuthUser | null> => {
-    if (isFetchingRef.current) return null;
-    isFetchingRef.current = true;
-    try {
-      const res = await apiClient.get<CurrentUserResponse>('/auth/me/');
-      if (!isMountedRef.current) return null;
-      if (res && res.authenticated && res.user) {
-        setUser(res.user);
-        return res.user;
-      } else {
-        setUser(null);
-        clearAuthCookies();
-        if (
-          res?.logged_out_reason === 'signed_in_elsewhere' &&
-          typeof window !== 'undefined' &&
-          !window.location.pathname.startsWith('/sign-in')
-        ) {
-          window.location.href = '/sign-in?reason=signed_in_elsewhere';
+    if (inFlightFetchRef.current) {
+      return inFlightFetchRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        // If Clerk user is loaded on window, wait briefly for getToken() to become ready
+        if (typeof window !== 'undefined') {
+          const clerkObj = (window as unknown as { Clerk?: { user?: unknown } }).Clerk;
+          if (clerkObj?.user) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const tok = await getClerkToken();
+              if (tok) break;
+              await new Promise((r) => setTimeout(r, 150));
+            }
+          }
+        }
+
+        const res = await apiClient.get<CurrentUserResponse>('/auth/me/');
+        if (!isMountedRef.current) return null;
+        if (res && res.authenticated && res.user) {
+          setUser(res.user);
+          return res.user;
+        } else {
+          setUser(null);
+          clearAuthCookies();
+          if (
+            res?.logged_out_reason === 'signed_in_elsewhere' &&
+            typeof window !== 'undefined' &&
+            !window.location.pathname.startsWith('/sign-in')
+          ) {
+            window.location.href = '/sign-in?reason=signed_in_elsewhere';
+          }
+          return null;
+        }
+      } catch {
+        if (isMountedRef.current) {
+          setUser(null);
+          clearAuthCookies();
         }
         return null;
+      } finally {
+        inFlightFetchRef.current = null;
+        if (isMountedRef.current) {
+          setIsLoading(false);
+        }
       }
-    } catch {
-      if (isMountedRef.current) {
-        setUser(null);
-        clearAuthCookies();
-      }
-      return null;
-    } finally {
-      isFetchingRef.current = false;
-      if (isMountedRef.current) {
-        setIsLoading(false);
-      }
-    }
+    })();
+
+    inFlightFetchRef.current = promise;
+    return promise;
   }, []);
 
   useEffect(() => {

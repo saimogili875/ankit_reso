@@ -13,7 +13,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser
-from rest_framework.throttling import SimpleRateThrottle
+from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
+from rest_framework.pagination import PageNumberPagination
+from django.utils.html import strip_tags
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Q
@@ -23,6 +25,7 @@ from apps.accounts.permissions import IsAdminRole
 from .models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt, VideoPlaybackStat,
     LandingBanner, LandingBannerSettings, StudentResult, OrphanedStorageKey,
+    VideoLike, VideoComment,
 )
 from .serializers import (
     VideoSerializer,
@@ -54,6 +57,8 @@ def _user_can_access_lecture(user, lecture, video):
         if getattr(lecture, 'course_id', None):
             course_filter |= Q(id=lecture.course_id)
         if lecture.chapter:
+            if not getattr(lecture, 'course_id', None):
+                course_filter |= Q(course_chapters__chapter=lecture.chapter, course_chapters__is_published=True)
             subject = getattr(lecture.chapter, 'subject', None) or (
                 getattr(lecture.chapter.category, 'subject', None) if getattr(lecture.chapter, 'category', None) else None
             )
@@ -61,14 +66,14 @@ def _user_can_access_lecture(user, lecture, video):
                 course_filter |= Q(subjects=subject)
                 if getattr(subject, 'academic_class_id', None):
                     course_filter |= Q(classes=subject.academic_class_id)
+        if not user or not user.is_authenticated:
+            return False, Response(
+                {'error': 'Authentication required to access course lecture video.'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
         if course_filter:
             courses = Course.objects.filter(course_filter).distinct()
             if courses.exists():
-                if not user or not user.is_authenticated:
-                    return False, Response(
-                        {'error': 'Authentication required to access course lecture video.'},
-                        status=status.HTTP_401_UNAUTHORIZED
-                    )
                 is_enrolled = Enrollment.objects.filter(
                     user=user,
                     course__in=courses,
@@ -79,6 +84,11 @@ def _user_can_access_lecture(user, lecture, video):
                         {'error': 'You must be enrolled in this course to access lecture video playback.'},
                         status=status.HTTP_403_FORBIDDEN
                     )
+                return True, None
+        return False, Response(
+            {'error': 'You must be enrolled in this course to access lecture video playback.'},
+            status=status.HTTP_403_FORBIDDEN
+        )
     return True, None
 
 
@@ -117,8 +127,9 @@ class LectureVideoView(APIView):
             return err_resp
 
         play_url = None
-        if video.video_source_type == Video.VideoSourceType.CLOUD and video.r2_object_key:
-            play_url = storage_service.get_secure_video_url(video.r2_object_key)
+        if video.video_source_type == Video.VideoSourceType.CLOUD and (video.hls_manifest_key or video.r2_object_key or video.original_key):
+            media_key = video.hls_manifest_key or video.r2_object_key or video.original_key
+            play_url = storage_service.get_secure_video_url(media_key)
         elif video.youtube_video_id:
             vid = video.youtube_video_id.strip()
             if vid.startswith('http'):
@@ -188,6 +199,7 @@ class LecturePlaybackView(APIView):
             'duration_seconds': video.duration_seconds,
             'video_source_type': video.video_source_type,
             'status': video.status,
+            'error_message': video.error_message,
             'youtube_video_id': video.youtube_video_id,
             'manifest_url': stream_data['manifest_url'],
             'vtt_url': stream_data['vtt_url'],
@@ -200,7 +212,156 @@ class LecturePlaybackView(APIView):
             'completed': completed,
             'completion_percent': completion_pct,
             'is_free_preview': video.is_free_preview,
+            'likes_count': video.likes.count(),
+            'user_liked': video.likes.filter(user=user).exists(),
         }, status=status.HTTP_200_OK)
+
+
+class VideoCommentThrottle(UserRateThrottle):
+    rate = '30/hour'
+
+
+class VideoCommentPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 50
+
+
+def _resolve_video_and_lecture(pk):
+    video = Video.objects.filter(id=pk).first()
+    lecture = None
+    if video:
+        lecture = Lecture.objects.select_related(
+            'course', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+        ).filter(video=video).first()
+    else:
+        lecture = Lecture.objects.select_related(
+            'course', 'video', 'chapter__subject__academic_class', 'chapter__category__subject__academic_class'
+        ).filter(id=pk).first()
+        if lecture:
+            video = lecture.effective_video
+    return video, lecture
+
+
+def _serialize_comment(comment: VideoComment, request_user) -> dict:
+    is_admin = bool(request_user and request_user.is_authenticated and (request_user.is_staff or getattr(request_user, 'role', '') == 'ADMIN'))
+    author_name = (comment.user.full_name or comment.user.username or 'Student').strip()
+    return {
+        'id': str(comment.id),
+        'video_id': str(comment.video_id),
+        'parent_id': str(comment.parent_id) if comment.parent_id else None,
+        'author_name': author_name,
+        'author_role': comment.user.role,
+        'body': '[Comment removed by moderator]' if comment.is_moderated else comment.body,
+        'is_moderated': comment.is_moderated,
+        'can_delete': bool(request_user and (comment.user_id == request_user.id or is_admin)),
+        'can_moderate': is_admin,
+        'created_at': comment.created_at.isoformat(),
+        'replies': [
+            _serialize_comment(r, request_user)
+            for r in comment.replies.filter(is_deleted=False).select_related('user').order_by('created_at')
+        ] if comment.parent_id is None else [],
+    }
+
+
+class VideoLikeToggleView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        video, lecture = _resolve_video_and_lecture(pk)
+        if not video:
+            return Response({'error': 'Video not found.'}, status=status.HTTP_404_NOT_FOUND)
+        allowed, err_resp = _user_can_access_lecture(request.user, lecture, video)
+        if not allowed:
+            return err_resp
+
+        existing = VideoLike.objects.filter(user=request.user, video=video).first()
+        if existing:
+            existing.delete()
+            liked = False
+        else:
+            VideoLike.objects.create(user=request.user, video=video)
+            liked = True
+        return Response({'liked': liked, 'likes_count': video.likes.count()}, status=status.HTTP_200_OK)
+
+
+class VideoCommentListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_throttles(self):
+        if self.request.method == 'POST':
+            return [VideoCommentThrottle()]
+        return []
+
+    def get(self, request, pk):
+        video, lecture = _resolve_video_and_lecture(pk)
+        if not video:
+            return Response({'error': 'Video not found.'}, status=status.HTTP_404_NOT_FOUND)
+        allowed, err_resp = _user_can_access_lecture(request.user, lecture, video)
+        if not allowed:
+            return err_resp
+
+        qs = VideoComment.objects.filter(
+            video=video, parent__isnull=True, is_deleted=False
+        ).select_related('user').prefetch_related('replies__user').order_by('-created_at')
+
+        paginator = VideoCommentPagination()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        data = [_serialize_comment(c, request.user) for c in page]
+        return paginator.get_paginated_response(data)
+
+    def post(self, request, pk):
+        video, lecture = _resolve_video_and_lecture(pk)
+        if not video:
+            return Response({'error': 'Video not found.'}, status=status.HTTP_404_NOT_FOUND)
+        allowed, err_resp = _user_can_access_lecture(request.user, lecture, video)
+        if not allowed:
+            return err_resp
+
+        raw_body = request.data.get('body') or ''
+        clean_body = strip_tags(str(raw_body)).strip()
+        if not clean_body:
+            return Response({'error': 'Comment cannot be empty.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(clean_body) > 2000:
+            return Response({'error': 'Comment cannot exceed 2000 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        parent = None
+        parent_id = request.data.get('parent_id')
+        if parent_id:
+            parent = VideoComment.objects.filter(id=parent_id, video=video, is_deleted=False, parent__isnull=True).first()
+            if not parent:
+                return Response({'error': 'Parent comment not found.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        comment = VideoComment.objects.create(
+            video=video,
+            lecture=lecture,
+            user=request.user,
+            parent=parent,
+            body=clean_body,
+        )
+        return Response(_serialize_comment(comment, request.user), status=status.HTTP_201_CREATED)
+
+
+class VideoCommentDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        comment = get_object_or_404(VideoComment, id=pk, is_deleted=False)
+        is_admin = bool(request.user.is_staff or getattr(request.user, 'role', '') == 'ADMIN')
+        if comment.user_id != request.user.id and not is_admin:
+            return Response({'error': 'You can only delete your own comments.'}, status=status.HTTP_403_FORBIDDEN)
+        comment.is_deleted = True
+        comment.save(update_fields=['is_deleted', 'updated_at'])
+        return Response({'deleted': True}, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        comment = get_object_or_404(VideoComment, id=pk, is_deleted=False)
+        is_admin = bool(request.user.is_staff or getattr(request.user, 'role', '') == 'ADMIN')
+        if not is_admin:
+            return Response({'error': 'Only admins can moderate comments.'}, status=status.HTTP_403_FORBIDDEN)
+        comment.is_moderated = bool(request.data.get('is_moderated', True))
+        comment.save(update_fields=['is_moderated', 'updated_at'])
+        return Response(_serialize_comment(comment, request.user), status=status.HTTP_200_OK)
 
 
 class VideoMultipartInitiateInputSerializer(serializers.Serializer):

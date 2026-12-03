@@ -1602,6 +1602,45 @@ class CourseUploadCSRFTests(APITestCase):
             self.assertEqual(res_ok.data.get('image_url'), 'https://pub-r2.test/images/courses/csrf-ok.webp')
             self.assertTrue(mock_upload.called)
 
+    def test_admin_course_serializer_validates_price_discount_dates_and_active_enrolled_count(self):
+        from datetime import date, timedelta
+        from decimal import Decimal
+        from apps.academics.models import AcademicClass, Course, Enrollment
+        from apps.adminpanel.serializers import AdminCourseSerializer
+
+        cls11, _ = AcademicClass.objects.get_or_create(name='Class 11', defaults={'slug': 'class-11', 'code': '11'})
+        bad_price = AdminCourseSerializer(data={'title': 'Neg Price', 'price': '-10.00', 'classes': [cls11.id]})
+        self.assertFalse(bad_price.is_valid())
+        self.assertIn('price', bad_price.errors)
+
+        bad_orig = AdminCourseSerializer(data={
+            'title': 'Bad Discount',
+            'price': '500.00',
+            'original_price': '400.00',
+            'classes': [cls11.id],
+        })
+        self.assertFalse(bad_orig.is_valid())
+        self.assertIn('original_price', bad_orig.errors)
+
+        bad_dates = AdminCourseSerializer(data={
+            'title': 'Bad Dates',
+            'price': '500.00',
+            'start_date': date.today().isoformat(),
+            'end_date': (date.today() - timedelta(days=1)).isoformat(),
+            'classes': [cls11.id],
+        })
+        self.assertFalse(bad_dates.is_valid())
+        self.assertIn('end_date', bad_dates.errors)
+
+        course = Course.objects.create(title='Count Check Course', slug='count-check-course', price=Decimal('100.00'))
+        course.classes.add(cls11)
+        u1 = User.objects.create_user(email='active_e@example.com', username='active_e', password='Pass123!')
+        u2 = User.objects.create_user(email='inactive_e@example.com', username='inactive_e', password='Pass123!')
+        Enrollment.objects.create(user=u1, course=course, status='ACTIVE')
+        Enrollment.objects.create(user=u2, course=course, status='INACTIVE')
+        ser = AdminCourseSerializer(course)
+        self.assertEqual(ser.data['enrolled_count'], 1)
+
 
 
 

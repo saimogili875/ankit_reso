@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { SignIn } from '@clerk/nextjs';
+import { SignIn, useClerk, useUser } from '@clerk/nextjs';
 import { ShieldCheck, GraduationCap, User, Lock, ArrowRight, BookOpen, AlertCircle, Loader2 } from 'lucide-react';
 import { apiClient, setAuthCookies } from '@/lib/api-client';
 import { isClerkSignInPath } from '@/lib/auth-tab';
@@ -14,6 +14,8 @@ export default function SignInPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { setUser, refresh } = useAuth();
+  const { signOut } = useClerk();
+  const { user: clerkUser, isLoaded: clerkLoaded } = useUser();
 
   const isClerkFlow = isClerkSignInPath(pathname);
   const [activeTab, setActiveTab] = useState<'credentials' | 'google'>(
@@ -30,6 +32,12 @@ export default function SignInPage() {
       setActiveTab('google');
     }
   }, [isClerkFlow]);
+
+  useEffect(() => {
+    if (activeTab === 'google' && clerkLoaded && clerkUser) {
+      router.replace('/auth/redirect');
+    }
+  }, [activeTab, clerkLoaded, clerkUser, router]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -51,6 +59,15 @@ export default function SignInPage() {
 
     setBusy(true);
     try {
+      // Ensure any existing Clerk session is signed out before Django password login
+      if (clerkUser) {
+        try {
+          await signOut({ redirectUrl: undefined });
+        } catch {
+          // Proceed even if Clerk client signOut fails; backend revokes active_clerk_session_id
+        }
+      }
+
       const res = await apiClient.post<{ message: string; user: AuthUser }>('/auth/login/', {
         identifier: identifier.trim(),
         email: identifier.trim(),

@@ -19,13 +19,13 @@ signer = TimestampSigner(salt='coursecontent-secure-viewer-v1')
 def generate_page_token(user_id: str, item_id: str, page_number: int, is_solution: bool = False) -> str:
     """
     Generates a secure timestamped token tied to user, item, page, and solution mode.
-    Expires in 300 seconds (5 minutes).
+    Expires in 120 seconds.
     """
     payload = f"{user_id}:{item_id}:{page_number}:{int(is_solution)}"
     return signer.sign(payload)
 
 
-def verify_page_token(token: str, user_id: str, item_id: str, page_number: int, is_solution: bool = False, max_age_seconds: int = 300) -> bool:
+def verify_page_token(token: str, user_id: str, item_id: str, page_number: int, is_solution: bool = False, max_age_seconds: int = 120) -> bool:
     """
     Verifies that the token is valid, matches the user/item/page, and has not expired.
     """

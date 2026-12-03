@@ -187,8 +187,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
       if (classes.length > 0) {
         const firstCls = classes[0];
         setSelectedClassId((prev) => prev || firstCls.id);
-        const targetCls = classes.find((c) => c.id === selectedClassId) || firstCls;
-        const firstSubj = targetCls.subjects[0] || null;
+        const firstSubj = firstCls.subjects[0] || null;
         if (firstSubj) {
           setSelectedSubjectId((prev) => prev || firstSubj.id);
           const firstChap = firstSubj.chapters[0];
@@ -202,7 +201,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     } finally {
       setIsLoading(false);
     }
-  }, [slug, selectedClassId]);
+  }, [slug]);
 
   useEffect(() => {
     loadCourse();
@@ -216,7 +215,14 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     }
     const course = data.course;
     const isFree = Number(course.price) <= 0;
-    if (isFree && course.allow_self_enrollment) {
+    if (isFree) {
+      if (!course.allow_self_enrollment) {
+        setFeedback({
+          type: 'error',
+          message: 'Direct self-enrollment is disabled for this course. Please contact administration to enroll manually.',
+        });
+        return;
+      }
       setIsEnrollingFree(true);
       try {
         const res = await enroll(course.id);
@@ -230,6 +236,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
       } finally {
         setIsEnrollingFree(false);
       }
+      return;
     }
     setIsEnrollModalOpen(true);
   };

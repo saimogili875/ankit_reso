@@ -64,7 +64,7 @@ class TestListView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Test.objects.filter(is_published=True).select_related('exam', 'course').prefetch_related('test_questions')
+        queryset = Test.objects.filter(is_published=True, is_deleted=False).select_related('exam', 'course').prefetch_related('test_questions')
         queryset = _filter_tests_for_user_audience(queryset, user)
         now = timezone.now()
 
@@ -104,7 +104,7 @@ class TestStartView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        test = Test.objects.filter(id=pk, is_published=True).first()
+        test = Test.objects.filter(id=pk, is_published=True, is_deleted=False).first()
         if not test:
             return Response({'error': 'Test not found or not published.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -116,6 +116,8 @@ class TestStartView(APIView):
         now = timezone.now()
         if not is_admin and test.start_time and now < test.start_time:
             return Response({'error': 'This exam has not started yet.'}, status=status.HTTP_403_FORBIDDEN)
+        if not is_admin and test.end_time and now > test.end_time:
+            return Response({'error': 'This exam has expired.'}, status=status.HTTP_403_FORBIDDEN)
 
         # Check existing in-progress attempt
         attempt = TestAttempt.objects.filter(
@@ -378,16 +380,23 @@ class TestSubmitView(APIView):
 
             for tq in test_questions:
                 q = tq.question
-                ans_val = final_answers.get(str(q.id), '') or final_answers.get(q.id, '')
+                key_str = str(q.id)
+                if key_str in final_answers and final_answers[key_str] is not None:
+                    ans_val = final_answers[key_str]
+                elif q.id in final_answers and final_answers[q.id] is not None:
+                    ans_val = final_answers[q.id]
+                else:
+                    ans_val = ''
                 sel_opts = []
                 if isinstance(ans_val, dict):
                     sel_opts = ans_val.get('selected_options', [])
-                    user_ans = str(sel_opts[0]) if sel_opts else str(ans_val.get('text_answer', '')).strip()
+                    raw_text = ans_val.get('text_answer')
+                    user_ans = str(sel_opts[0]) if sel_opts else ('' if raw_text is None else str(raw_text).strip())
                 elif isinstance(ans_val, list):
                     sel_opts = ans_val
                     user_ans = str(sel_opts[0]) if sel_opts else ''
                 else:
-                    user_ans = str(ans_val).strip()
+                    user_ans = '' if ans_val is None else str(ans_val).strip()
 
                 log, _ = QuestionAttemptLog.objects.get_or_create(
                     attempt=attempt,
@@ -406,7 +415,7 @@ class TestSubmitView(APIView):
                     if 'status' in ans_val and ans_val['status']:
                         log.status = ans_val['status']
 
-                if not user_ans and not sel_opts:
+                if user_ans == '' and not sel_opts:
                     log.is_correct = False
                     log.marks_awarded = Decimal('0.0')
                     log.status = QuestionAttemptLog.Status.SKIPPED
@@ -461,7 +470,7 @@ class TestSubmitView(APIView):
 
             attempt.status = TestAttempt.Status.AUTO_SUBMITTED if is_auto else TestAttempt.Status.SUBMITTED
             attempt.is_completed = True
-            attempt.score = Decimal(str(max(0, score)))
+            attempt.score = Decimal(str(score))
             attempt.time_taken_seconds = time_taken
             attempt.correct_count = correct_count
             attempt.incorrect_count = incorrect_count
@@ -1069,7 +1078,7 @@ class ExamsListView(APIView):
         now = timezone.now()
 
         # 1. Fetch published tests visible to this student's audience
-        tests_qs = Test.objects.filter(is_published=True).select_related('exam', 'course', 'test_series')
+        tests_qs = Test.objects.filter(is_published=True, is_deleted=False).select_related('exam', 'course', 'test_series')
         tests_qs = _filter_tests_for_user_audience(tests_qs, request.user)
         if course_id:
             tests_qs = tests_qs.filter(Q(course_id=course_id) | Q(audience_courses=course_id)).distinct()
@@ -1164,7 +1173,7 @@ class TestRankBoardView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        test = Test.objects.filter(id=pk, is_published=True).first()
+        test = Test.objects.filter(id=pk, is_published=True, is_deleted=False).first()
         if not test:
             return Response({'error': 'Test not found or not published.'}, status=status.HTTP_404_NOT_FOUND)
 

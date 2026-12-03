@@ -2058,7 +2058,7 @@ class TestViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminTestSerializer
     pagination_class = AdminPagination
-    queryset = Test.objects.select_related('exam', 'course', 'test_series').prefetch_related('test_questions__question').all().order_by('-created_at')
+    queryset = Test.objects.filter(is_deleted=False).select_related('exam', 'course', 'test_series').prefetch_related('test_questions__question').order_by('-created_at')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'description']
 
@@ -2159,16 +2159,17 @@ class TestViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        serializer = self.get_serializer(instance)
-        used_in = serializer.data.get('used_in', [])
-        if used_in:
-            return Response(
-                {
-                    'detail': f"Cannot delete test '{instance.title}'. It is currently used in {len(used_in)} course item(s) or test series.",
-                    'used_in': used_in,
-                },
-                status=status.HTTP_409_CONFLICT
-            )
+        has_attempts = instance.attempts.exists()
+        if has_attempts:
+            instance.is_deleted = True
+            instance.is_published = False
+            instance.deleted_at = timezone.now()
+            instance.save(update_fields=['is_deleted', 'is_published', 'deleted_at', 'updated_at'])
+            return Response({
+                'deleted': True,
+                'soft_deleted': True,
+                'message': f"Exam '{instance.title}' archived; existing student results and analytics are preserved.",
+            }, status=status.HTTP_200_OK)
         return super().destroy(request, *args, **kwargs)
 
 

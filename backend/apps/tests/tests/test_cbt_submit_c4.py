@@ -214,3 +214,55 @@ class CBTTestSubmitC4Tests(TestCase):
         self.assertIsNotNone(review_target_q)
         self.assertEqual(review_target_q['solution_image_url'], 'https://pub-cdn.adepteduverse.com/assets/images/quad_sol.webp')
         self.assertIn(r'$$\implies (x-2)(x+2) = 0 \implies x = \pm 2$$', review_target_q['solution_text'])
+
+    def test_numeric_zero_answer_is_graded_and_negative_score_not_clamped(self):
+        q_zero = Question.objects.create(
+            chapter=self.chapter,
+            question_text='Find value of sin(0)',
+            question_type=Question.QuestionType.NUMERICAL,
+            numerical_lower_bound=Decimal('0'),
+            numerical_upper_bound=Decimal('0'),
+        )
+        TestQuestion.objects.create(
+            test=self.test,
+            section=self.section,
+            question=q_zero,
+            order=5,
+            positive_marks=4,
+            negative_marks=1,
+        )
+        # Wrong answer on single choice (-1), integer 0 on q_zero (+4) -> +3
+        res_zero = self.client.post(
+            f'/api/tests/attempts/{self.attempt.id}/submit/',
+            {
+                'answers': {
+                    str(q_zero.id): 0,
+                },
+                'time_taken_seconds': 60,
+            },
+            format='json',
+        )
+        self.assertIn(res_zero.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(res_zero.data['correct_count'], 1)
+        self.assertEqual(res_zero.data['score'], 4.0)
+
+        # New attempt with only wrong answers -> net negative score preserved
+        neg_attempt = TestAttempt.objects.create(
+            user=self.user,
+            test=self.test,
+            status=TestAttempt.Status.IN_PROGRESS,
+        )
+        wrong_opt = self.q_single.options.filter(is_correct=False).first()
+        res_neg = self.client.post(
+            f'/api/tests/attempts/{neg_attempt.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_single.id): str(wrong_opt.id),
+                },
+                'time_taken_seconds': 30,
+            },
+            format='json',
+        )
+        self.assertIn(res_neg.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(res_neg.data['incorrect_count'], 1)
+        self.assertLess(res_neg.data['score'], 0)

@@ -165,12 +165,20 @@ class ClerkJWTAuthentication(BaseAuthentication):
         # Ensure student profile & student_code exist on first login
         StudentProfile.objects.get_or_create(user=user)
 
-        # Single active session per student across Clerk sessions
+        # Single active session per student across Clerk AND Django sessions
         sid = payload.get('sid')
         if sid:
             if cache.get(f"kicked_clerk_sid_{sid}"):
                 raise exceptions.AuthenticationFailed('You were logged out because you signed in elsewhere.')
             iat = int(payload.get('iat') or 0)
+            update_fields = []
+            if user.active_session_key:
+                from django.contrib.sessions.models import Session
+                Session.objects.filter(session_key=user.active_session_key).delete()
+                cache.set(f"kicked_session_{user.active_session_key}", True, timeout=86400)
+                user.active_session_key = ''
+                update_fields.append('active_session_key')
+
             if user.active_clerk_session_id and user.active_clerk_session_id != sid:
                 if iat >= (user.active_clerk_session_iat or 0):
                     old_sid = user.active_clerk_session_id
@@ -178,14 +186,25 @@ class ClerkJWTAuthentication(BaseAuthentication):
                     revoke_clerk_session(old_sid)
                     user.active_clerk_session_id = sid
                     user.active_clerk_session_iat = iat
-                    user.save(update_fields=['active_clerk_session_id', 'active_clerk_session_iat'])
+                    update_fields.extend(['active_clerk_session_id', 'active_clerk_session_iat'])
                 else:
                     cache.set(f"kicked_clerk_sid_{sid}", True, timeout=86400)
+                    if update_fields:
+                        user.save(update_fields=update_fields)
                     raise exceptions.AuthenticationFailed('You were logged out because you signed in elsewhere.')
             elif not user.active_clerk_session_id:
                 user.active_clerk_session_id = sid
                 user.active_clerk_session_iat = iat
-                user.save(update_fields=['active_clerk_session_id', 'active_clerk_session_iat'])
+                update_fields.extend(['active_clerk_session_id', 'active_clerk_session_iat'])
+
+            if update_fields:
+                user.save(update_fields=update_fields)
+        elif user.active_session_key:
+            from django.contrib.sessions.models import Session
+            Session.objects.filter(session_key=user.active_session_key).delete()
+            cache.set(f"kicked_session_{user.active_session_key}", True, timeout=86400)
+            user.active_session_key = ''
+            user.save(update_fields=['active_session_key'])
 
         return (user, payload)
 

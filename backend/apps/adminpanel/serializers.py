@@ -1199,10 +1199,22 @@ class AdminCourseSerializer(serializers.ModelSerializer):
                         raise serializers.ValidationError({
                             "subjects": f"Subject '{subj.name}' ({subj.academic_class.name}) does not belong to any selected class for this course."
                         })
+        price = data.get('price', self.instance.price if self.instance else 0)
+        original_price = data.get('original_price', self.instance.original_price if self.instance else None)
+        if price is not None and price < 0:
+            raise serializers.ValidationError({"price": "Course price cannot be negative."})
+        if original_price is not None and price is not None and original_price < price:
+            raise serializers.ValidationError({"original_price": "Original price cannot be less than the selling price."})
+
+        start_date = data.get('start_date', self.instance.start_date if self.instance else None)
+        end_date = data.get('end_date', self.instance.end_date if self.instance else None)
+        if start_date and end_date and end_date < start_date:
+            raise serializers.ValidationError({"end_date": "Course end date cannot be earlier than start date."})
+
         return data
 
     def get_enrolled_count(self, obj):
-        return obj.enrollments.count()
+        return obj.enrollments.filter(status='ACTIVE').count()
 
     def get_classes_names(self, obj):
         return [c.name for c in obj.classes.all()]

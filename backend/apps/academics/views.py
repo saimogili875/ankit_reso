@@ -185,20 +185,24 @@ class SubjectChaptersView(APIView):
 
         course = None
         if course_param:
-            course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
-            if course:
-                user = request.user
-                if not user or not user.is_authenticated:
-                    from rest_framework.exceptions import NotAuthenticated
-                    raise NotAuthenticated()
-                is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
-                if not is_admin:
-                    is_enrolled = Enrollment.objects.filter(
-                        user=user, course=course, status='ACTIVE'
-                    ).exists()
-                    if not is_enrolled:
-                        from rest_framework.exceptions import PermissionDenied
-                        raise PermissionDenied("You are not actively enrolled in this course.")
+            try:
+                course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
+            except (ValidationError, ValueError):
+                course = Course.objects.filter(slug=course_param).first()
+            if not course:
+                return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+            user = request.user
+            if not user or not user.is_authenticated:
+                from rest_framework.exceptions import NotAuthenticated
+                raise NotAuthenticated()
+            is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
+            if not is_admin:
+                is_enrolled = Enrollment.objects.filter(
+                    user=user, course=course, status='ACTIVE'
+                ).exists()
+                if not is_enrolled:
+                    from rest_framework.exceptions import PermissionDenied
+                    raise PermissionDenied("You are not actively enrolled in this course.")
 
         subject = None
         # 1. Primary lookup by exact ID (UUID or numeric)
@@ -258,17 +262,22 @@ class ChapterLecturesView(generics.ListAPIView):
         qs = Lecture.objects.filter(chapter_id=chapter_id, is_published=True)
         course_id = self.request.query_params.get('course')
         if course_id:
-            course = Course.objects.filter(models.Q(id=course_id) | models.Q(slug=course_id)).first()
-            if course:
-                user = self.request.user
-                if not user or not user.is_authenticated:
-                    from rest_framework.exceptions import NotAuthenticated
-                    raise NotAuthenticated()
-                is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
-                if not is_admin and not Enrollment.objects.filter(user=user, course=course, status='ACTIVE').exists():
-                    from rest_framework.exceptions import PermissionDenied
-                    raise PermissionDenied("You are not actively enrolled in this course.")
-                qs = qs.filter(models.Q(course=course) | models.Q(course__isnull=True))
+            try:
+                course = Course.objects.filter(models.Q(id=course_id) | models.Q(slug=course_id)).first()
+            except (ValidationError, ValueError):
+                course = Course.objects.filter(slug=course_id).first()
+            if not course:
+                from rest_framework.exceptions import NotFound
+                raise NotFound("Course not found.")
+            user = self.request.user
+            if not user or not user.is_authenticated:
+                from rest_framework.exceptions import NotAuthenticated
+                raise NotAuthenticated()
+            is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
+            if not is_admin and not Enrollment.objects.filter(user=user, course=course, status='ACTIVE').exists():
+                from rest_framework.exceptions import PermissionDenied
+                raise PermissionDenied("You are not actively enrolled in this course.")
+            qs = qs.filter(models.Q(course=course) | models.Q(course__isnull=True))
         return qs.order_by('order', 'lecture_number')
 
 class EnrollView(APIView):

@@ -51,20 +51,33 @@ def build_playback_urls(video: Video, user: User) -> Dict[str, Any]:
     """
     Constructs secure HLS playback URLs, thumbnail WebVTT preview URLs,
     and poster URLs routed through the Cloudflare Worker streaming domain.
+    For YouTube videos, manifest_url is explicitly None so clients use youtube_video_id.
     """
+    if video.video_source_type == Video.VideoSourceType.YOUTUBE or (
+        video.youtube_video_id and not (video.hls_manifest_key or video.r2_object_key or video.original_key)
+    ):
+        return {
+            'token': '',
+            'manifest_url': None,
+            'vtt_url': None,
+            'poster_url': None,
+            'expires_in_seconds': 0,
+        }
+
     token = generate_playback_token(str(video.id), str(user.id))
     streaming_domain = getattr(settings, 'VIDEO_STREAMING_DOMAIN', '').strip()
 
-    if streaming_domain:
+    if streaming_domain and video.hls_manifest_key:
         domain = streaming_domain.replace('https://', '').replace('http://', '').strip('/')
         base_prefix = f"https://{domain}/{token}/videos/{video.id}"
         manifest_url = f"{base_prefix}/master.m3u8"
         vtt_url = f"{base_prefix}/thumbnails.vtt" if video.vtt_key else None
         poster_url = f"{base_prefix}/poster.jpg" if video.poster_key else None
     else:
-        # Fallback for dev / direct presigned when streaming domain is not yet configured
+        # Fallback for dev / direct presigned when streaming domain or HLS manifest is not yet ready
         from storage.service import storage_service
-        manifest_url = storage_service.get_secure_video_url(video.hls_manifest_key or video.r2_object_key or '')
+        media_key = video.hls_manifest_key or video.r2_object_key or video.original_key or ''
+        manifest_url = storage_service.get_secure_video_url(media_key) if media_key else None
         vtt_url = storage_service.get_secure_video_url(video.vtt_key) if video.vtt_key else None
         poster_url = storage_service.get_secure_video_url(video.poster_key) if video.poster_key else None
 

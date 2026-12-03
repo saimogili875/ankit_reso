@@ -21,10 +21,14 @@ import {
   RotateCcw,
   Loader2,
   BookOpen,
+  Bookmark,
+  Eraser,
+  Check,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { MathText } from '@/components/ui/math-text';
 import { ContentWatermarkOverlay } from '@/components/ui/ContentWatermarkOverlay';
 
 interface ApiSubject {
@@ -57,15 +61,22 @@ interface ApiDPP {
 interface ApiQuestionOption {
   id: string;
   text: string;
+  image_url?: string;
   is_correct?: boolean;
 }
 
 interface ApiQuestion {
   id: string;
   questionText: string;
+  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  question_image_url?: string;
+  ideal_time_seconds?: number;
   options: ApiQuestionOption[];
   correctAnswerId?: string;
   explanation?: string;
+  solution_image_url?: string;
+  correctNumericalLower?: string | null;
+  correctNumericalUpper?: string | null;
   positive_marks: number;
   negative_marks: number;
 }
@@ -76,6 +87,13 @@ interface ApiDPPDetail {
   duration_minutes: number;
   watermark_text?: string;
   questions: ApiQuestion[];
+  in_progress_attempt?: {
+    attempt_id: string;
+    answers: Record<string, string>;
+    marked_for_review: string[];
+    time_spent_by_question: Record<string, number>;
+    remaining_seconds: number;
+  } | null;
 }
 
 interface SubmitResult {
@@ -85,7 +103,17 @@ interface SubmitResult {
   incorrect: number;
   unattempted: number;
   accuracy: number;
-  solutions?: Record<string, { correctAnswerId: string; correctOptions: string[]; explanation: string }>;
+  timed_out?: boolean;
+  per_question?: Array<{ question_id: string; status: string; time_spent_seconds: number }>;
+  solutions?: Record<string, {
+    question_type?: string;
+    correctAnswerId: string;
+    correctOptions: string[];
+    correctNumericalLower?: string | null;
+    correctNumericalUpper?: string | null;
+    explanation: string;
+    solution_image_url?: string;
+  }>;
 }
 
 export default function PracticePage() {
@@ -128,6 +156,10 @@ export default function PracticePage() {
   // Active DPP Quiz Execution States
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
+  const [markedForReview, setMarkedForReview] = useState<string[]>([]);
+  const [timeSpentByQ, setTimeSpentByQ] = useState<Record<string, number>>({});
+  const [timeRemaining, setTimeRemaining] = useState<number | null>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isSubmittingQuiz, setIsSubmittingQuiz] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [submitResult, setSubmitResult] = useState<SubmitResult | null>(null);
@@ -229,14 +261,19 @@ export default function PracticePage() {
     };
   }, [selectedChapter]);
 
-  // 4. Select and Load DPP questions
+  // 4. Select and Load DPP questions (starts/resumes server-side IN_PROGRESS attempt)
   const handleSelectDPP = (dppItem: ApiDPP) => {
     setIsLoadingQuestions(true);
-    apiClient.get<ApiDPPDetail>(`/questions/dpps/${dppItem.id}/questions/`)
+    apiClient.get<ApiDPPDetail>(`/questions/dpps/${dppItem.id}/questions/?start=1`)
       .then((detail) => {
         setActiveDPP(detail);
         setCurrentQuestionIdx(0);
-        setUserAnswers({});
+        const draft = detail.in_progress_attempt;
+        setUserAnswers(draft?.answers || {});
+        setMarkedForReview(draft?.marked_for_review || []);
+        setTimeSpentByQ(draft?.time_spent_by_question || {});
+        setTimeRemaining(draft ? draft.remaining_seconds : (detail.duration_minutes || 20) * 60);
+        setAutosaveStatus('idle');
         setIsSubmitted(false);
         setSubmitResult(null);
       })
@@ -248,18 +285,66 @@ export default function PracticePage() {
       });
   };
 
-  const handleSelectOption = (questionId: string, optionId: string) => {
+  const persistAutosave = async (
+    nextAnswers: Record<string, string>,
+    nextMarked: string[],
+    nextTimeSpent: Record<string, number>
+  ) => {
+    if (!activeDPP || isSubmitted) return;
+    setAutosaveStatus('saving');
+    try {
+      await apiClient.post(`/questions/dpps/${activeDPP.id}/autosave/`, {
+        answers: nextAnswers,
+        marked_for_review: nextMarked,
+        time_spent_by_question: nextTimeSpent,
+      });
+      setAutosaveStatus('saved');
+    } catch {
+      setAutosaveStatus('idle');
+    }
+  };
+
+  const handleSelectOption = (questionId: string, optionId: string, qType?: string) => {
     if (isSubmitted) return;
-    setUserAnswers((prev) => ({ ...prev, [questionId]: optionId }));
+    setUserAnswers((prev) => {
+      let nextVal = optionId;
+      if (qType === 'MULTIPLE') {
+        const cur = (prev[questionId] || '').split(',').filter(Boolean);
+        nextVal = cur.includes(optionId)
+          ? cur.filter((id) => id !== optionId).join(',')
+          : [...cur, optionId].join(',');
+      }
+      const next = { ...prev, [questionId]: nextVal };
+      return next;
+    });
+  };
+
+  const handleClearResponse = (questionId: string) => {
+    if (isSubmitted) return;
+    const next = { ...userAnswers };
+    delete next[questionId];
+    setUserAnswers(next);
+    persistAutosave(next, markedForReview, timeSpentByQ);
+  };
+
+  const handleToggleMarkReview = (questionId: string) => {
+    if (isSubmitted) return;
+    const next = markedForReview.includes(questionId)
+      ? markedForReview.filter((id) => id !== questionId)
+      : [...markedForReview, questionId];
+    setMarkedForReview(next);
+    persistAutosave(userAnswers, next, timeSpentByQ);
   };
 
   const handleSubmitQuiz = async () => {
-    if (!activeDPP) return;
+    if (!activeDPP || isSubmittingQuiz) return;
     setIsSubmittingQuiz(true);
 
     try {
       const res = await apiClient.post<SubmitResult>(`/questions/dpps/${activeDPP.id}/submit/`, {
         answers: userAnswers,
+        marked_for_review: markedForReview,
+        time_spent_by_question: timeSpentByQ,
       });
       setSubmitResult(res);
       if (res.solutions) {
@@ -274,6 +359,9 @@ export default function PracticePage() {
                 ...q,
                 correctAnswerId: sol.correctAnswerId,
                 explanation: sol.explanation,
+                solution_image_url: sol.solution_image_url,
+                correctNumericalLower: sol.correctNumericalLower,
+                correctNumericalUpper: sol.correctNumericalUpper,
                 options: q.options.map((opt) => ({
                   ...opt,
                   is_correct: sol.correctOptions?.includes(opt.id) || opt.id === sol.correctAnswerId,
@@ -285,33 +373,29 @@ export default function PracticePage() {
       }
       setIsSubmitted(true);
     } catch {
-      // Local calculation fallback
-      let correct = 0;
-      let incorrect = 0;
-      activeDPP.questions.forEach((q) => {
-        const ans = userAnswers[q.id];
-        if (ans === q.correctAnswerId) {
-          correct += 1;
-        } else if (ans) {
-          incorrect += 1;
-        }
-      });
-      const unattempted = activeDPP.questions.length - (correct + incorrect);
-      const accuracy = correct + incorrect > 0 ? Math.round((correct / (correct + incorrect)) * 100) : 0;
-      const score = correct * 4 - incorrect * 1;
-      setSubmitResult({
-        total: activeDPP.questions.length,
-        correct,
-        incorrect,
-        unattempted,
-        accuracy,
-        score,
-      });
       setIsSubmitted(true);
     } finally {
       setIsSubmittingQuiz(false);
     }
   };
+
+  // Countdown timer + per-question time tracker (auto-submits on 0)
+  useEffect(() => {
+    if (!activeDPP || isSubmitted || timeRemaining === null) return;
+    if (timeRemaining <= 0) {
+      handleSubmitQuiz();
+      return;
+    }
+    const timer = setInterval(() => {
+      setTimeRemaining((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
+      const q = activeDPP.questions[currentQuestionIdx];
+      if (q) {
+        setTimeSpentByQ((prev) => ({ ...prev, [q.id]: (prev[q.id] || 0) + 1 }));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDPP, isSubmitted, timeRemaining, currentQuestionIdx]);
 
   const getSubjectIcon = (name: string) => {
     const lower = name.toLowerCase();
@@ -470,10 +554,26 @@ export default function PracticePage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 flex items-center gap-1 font-mono">
-                <Clock className="w-3.5 h-3.5 text-slate-500" />
-                {activeDPP.duration_minutes || 30} Mins
+            <div className="flex flex-wrap items-center gap-2">
+              {autosaveStatus === 'saving' && (
+                <span className="text-[11px] text-slate-400">Saving...</span>
+              )}
+              {autosaveStatus === 'saved' && (
+                <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                  <Check className="w-3 h-3" /> Saved
+                </span>
+              )}
+              <span
+                className={`text-xs flex items-center gap-1 font-mono px-2.5 py-1 rounded-lg border ${
+                  timeRemaining !== null && timeRemaining < 120 && !isSubmitted
+                    ? 'text-rose-300 bg-rose-950/60 border-rose-800 animate-pulse'
+                    : 'text-slate-200 bg-slate-950 border-slate-800'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                {timeRemaining !== null
+                  ? `${String(Math.floor(timeRemaining / 60)).padStart(2, '0')}:${String(timeRemaining % 60).padStart(2, '0')}`
+                  : `${activeDPP.duration_minutes || 30}:00`}
               </span>
               {!isSubmitted ? (
                 <Button
@@ -536,108 +636,231 @@ export default function PracticePage() {
             </Card>
           )}
 
-          {/* Question Display Card */}
+          {/* Question Display Card + Palette */}
           <Card className="p-6 sm:p-8 space-y-6 bg-slate-900 border-slate-800">
             <div className="space-y-3">
-              <span className="text-xs font-mono font-bold text-blue-400 bg-blue-950/80 px-2.5 py-1 rounded-md border border-blue-900">
-                Question {currentQuestionIdx + 1}
-              </span>
-              <p className="text-base sm:text-lg text-slate-100 font-medium leading-relaxed">
-                {currentQ.questionText}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono font-bold text-blue-400 bg-blue-950/80 px-2.5 py-1 rounded-md border border-blue-900">
+                    Question {currentQuestionIdx + 1} of {activeDPP.questions.length}
+                  </span>
+                  <Badge variant="outline" className="text-[10px] border-slate-700 text-slate-300">
+                    {currentQ.question_type === 'NUMERICAL'
+                      ? 'Numerical'
+                      : currentQ.question_type === 'MULTIPLE'
+                      ? 'Multiple Correct'
+                      : 'Single Choice'}
+                  </Badge>
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  +{currentQ.positive_marks} / -{currentQ.negative_marks} marks
+                </span>
+              </div>
+              <div className="text-base sm:text-lg text-slate-100 font-medium leading-relaxed">
+                <MathText content={currentQ.questionText} imageUrl={currentQ.question_image_url} />
+              </div>
             </div>
 
-            {/* Dynamic Options List */}
-            <div className="space-y-3">
-              {currentQ.options.map((opt, oIdx) => {
-                const optLetter = String.fromCharCode(65 + oIdx);
-                const isSelected = userAnswers[currentQ.id] === opt.id || userAnswers[currentQ.id] === optLetter;
-                const isCorrect = isSubmitted && (opt.is_correct || opt.id === currentQ.correctAnswerId);
-                const isWrongSelection = isSubmitted && isSelected && !isCorrect;
+            {/* Dynamic Answer Input: Numerical Keypad OR 4 Options */}
+            {currentQ.question_type === 'NUMERICAL' ? (
+              <div className="space-y-3 max-w-sm">
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Enter Numerical Answer
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  disabled={isSubmitted}
+                  value={userAnswers[currentQ.id] || ''}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9.-]/g, '');
+                    setUserAnswers((prev) => ({ ...prev, [currentQ.id]: val }));
+                  }}
+                  placeholder="e.g. 42 or 3.14"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-base font-mono text-white focus:outline-none focus:border-blue-500"
+                />
+                {!isSubmitted && (
+                  <div className="grid grid-cols-4 gap-2 pt-1">
+                    {['7', '8', '9', '⌫', '4', '5', '6', '-', '1', '2', '3', '.', '0', 'C'].map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          const cur = userAnswers[currentQ.id] || '';
+                          let next = cur;
+                          if (key === '⌫') next = cur.slice(0, -1);
+                          else if (key === 'C') next = '';
+                          else if (key === '-' && cur.length === 0) next = '-';
+                          else if (key === '.' && !cur.includes('.')) next = cur + '.';
+                          else if (/^[0-9]$/.test(key)) next = cur + key;
+                          setUserAnswers((prev) => ({ ...prev, [currentQ.id]: next }));
+                        }}
+                        className="py-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:bg-slate-800 text-sm font-mono font-bold text-slate-200"
+                      >
+                        {key}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {isSubmitted && currentQ.correctNumericalLower !== undefined && (
+                  <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50 text-xs text-emerald-300 font-mono">
+                    Correct Answer:{' '}
+                    {currentQ.correctNumericalUpper && currentQ.correctNumericalUpper !== currentQ.correctNumericalLower
+                      ? `${currentQ.correctNumericalLower} to ${currentQ.correctNumericalUpper}`
+                      : currentQ.correctNumericalLower}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {currentQ.options.map((opt, oIdx) => {
+                  const optLetter = String.fromCharCode(65 + oIdx);
+                  const rawSelected = userAnswers[currentQ.id] || '';
+                  const isSelected =
+                    currentQ.question_type === 'MULTIPLE'
+                      ? rawSelected.split(',').includes(opt.id)
+                      : rawSelected === opt.id || rawSelected === optLetter;
+                  const isCorrect = isSubmitted && (opt.is_correct || opt.id === currentQ.correctAnswerId);
+                  const isWrongSelection = isSubmitted && isSelected && !isCorrect;
 
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={isSubmitted}
-                    onClick={() => handleSelectOption(currentQ.id, opt.id)}
-                    className={`w-full text-left p-4 rounded-xl border transition-all duration-150 flex items-start gap-3.5 ${
-                      isCorrect
-                        ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200 font-semibold'
-                        : isWrongSelection
-                        ? 'border-rose-500 bg-rose-950/40 text-rose-200'
-                        : isSelected
-                        ? 'border-blue-500 bg-blue-950/30 text-white'
-                        : 'border-slate-800 bg-slate-950/50 hover:bg-slate-800/60 text-slate-300'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isSubmitted}
+                      onClick={() => handleSelectOption(currentQ.id, opt.id, currentQ.question_type)}
+                      className={`w-full text-left p-4 rounded-xl border transition-all duration-150 flex items-start gap-3.5 ${
                         isCorrect
-                          ? 'bg-emerald-500 text-slate-950'
+                          ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200 font-semibold'
                           : isWrongSelection
-                          ? 'bg-rose-500 text-white'
+                          ? 'border-rose-500 bg-rose-950/40 text-rose-200'
                           : isSelected
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-800 text-slate-400'
+                          ? 'border-blue-500 bg-blue-950/30 text-white'
+                          : 'border-slate-800 bg-slate-950/50 hover:bg-slate-800/60 text-slate-300'
                       }`}
                     >
-                      {optLetter}
-                    </span>
-                    <span className="text-sm pt-0.5">{opt.text}</span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                          isCorrect
+                            ? 'bg-emerald-500 text-slate-950'
+                            : isWrongSelection
+                            ? 'bg-rose-500 text-white'
+                            : isSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {optLetter}
+                      </span>
+                      <div className="text-sm pt-0.5 flex-1">
+                        <MathText content={opt.text} imageUrl={opt.image_url} inline />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Explanation on Submission */}
             {isSubmitted && currentQ.explanation && (
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
                 <span className="font-bold text-emerald-400 uppercase tracking-wider block">Solution Breakdown</span>
-                <p className="text-slate-300 leading-relaxed">{currentQ.explanation}</p>
+                <div className="text-slate-300 leading-relaxed">
+                  <MathText content={currentQ.explanation} imageUrl={currentQ.solution_image_url} />
+                </div>
               </div>
             )}
 
-            {/* Navigation buttons */}
-            <div className="flex items-center justify-between pt-4 border-t border-slate-800">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentQuestionIdx((p) => Math.max(0, p - 1))}
-                disabled={currentQuestionIdx === 0}
-                className="text-xs border-slate-800 text-slate-300"
-              >
-                ← Previous
-              </Button>
-
-              <div className="flex items-center gap-1.5">
-                {activeDPP.questions.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setCurrentQuestionIdx(idx)}
-                    className={`w-7 h-7 rounded-lg text-xs font-bold transition-all ${
-                      idx === currentQuestionIdx
-                        ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-                        : userAnswers[activeDPP.questions[idx].id]
-                        ? 'bg-slate-800 text-blue-400 border border-blue-900/60'
-                        : 'bg-slate-900 text-slate-500 border border-slate-800 hover:bg-slate-800'
-                    }`}
-                  >
-                    {idx + 1}
-                  </button>
-                ))}
+            {/* Action & Navigation Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-slate-800">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCurrentQuestionIdx((p) => Math.max(0, p - 1))}
+                  disabled={currentQuestionIdx === 0}
+                  className="text-xs border-slate-800 text-slate-300"
+                >
+                  ← Previous
+                </Button>
+                {!isSubmitted && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleClearResponse(currentQ.id)}
+                      className="gap-1 text-xs border-slate-800 text-slate-300"
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleToggleMarkReview(currentQ.id)}
+                      className={`gap-1 text-xs ${
+                        markedForReview.includes(currentQ.id)
+                          ? 'border-amber-500/60 bg-amber-950/40 text-amber-300'
+                          : 'border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>{markedForReview.includes(currentQ.id) ? 'Marked' : 'Review'}</span>
+                    </Button>
+                  </>
+                )}
               </div>
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentQuestionIdx((p) => Math.min(activeDPP.questions.length - 1, p + 1))}
-                disabled={currentQuestionIdx === activeDPP.questions.length - 1}
-                className="text-xs border-slate-800 text-slate-300"
-              >
-                Next →
-              </Button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {activeDPP.questions.map((qItem, idx) => {
+                  const isCurrent = idx === currentQuestionIdx;
+                  const isMarked = markedForReview.includes(qItem.id);
+                  const isAnswered = Boolean(userAnswers[qItem.id]);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setCurrentQuestionIdx(idx)}
+                      className={`w-7 h-7 rounded-lg text-xs font-bold transition-all ${
+                        isCurrent
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                          : isMarked
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                          : isAnswered
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-slate-900 text-slate-500 border border-slate-800 hover:bg-slate-800'
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!isSubmitted ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    persistAutosave(userAnswers, markedForReview, timeSpentByQ);
+                    if (currentQuestionIdx < activeDPP.questions.length - 1) {
+                      setCurrentQuestionIdx((p) => p + 1);
+                    }
+                  }}
+                  className="text-xs bg-blue-600 hover:bg-blue-500 text-white"
+                >
+                  {currentQuestionIdx === activeDPP.questions.length - 1 ? 'Save' : 'Save & Next →'}
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCurrentQuestionIdx((p) => Math.min(activeDPP.questions.length - 1, p + 1))}
+                  disabled={currentQuestionIdx === activeDPP.questions.length - 1}
+                  className="text-xs border-slate-800 text-slate-300"
+                >
+                  Next →
+                </Button>
+              )}
             </div>
           </Card>
         </div>

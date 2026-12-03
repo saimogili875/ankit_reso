@@ -284,7 +284,15 @@ class LoginSerializer(serializers.Serializer):
         if not user:
             user = User.objects.select_related('student_profile').filter(username__iexact=identifier).first()
 
-        if not user or not user.check_password(password):
+        if not user:
+            raise serializers.ValidationError(GENERIC_ERROR)
+
+        if portal == 'student' and user.clerk_id and not user.has_usable_password():
+            raise serializers.ValidationError(
+                "This account uses Google sign-in. Use the Google tab or set a password via Forgot password."
+            )
+
+        if not user.check_password(password):
             raise serializers.ValidationError(GENERIC_ERROR)
 
         if not user.is_active:
