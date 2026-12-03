@@ -1463,6 +1463,13 @@ class AdminDoubtSerializer(serializers.ModelSerializer):
 
 
 class AdminStudentSerializer(serializers.ModelSerializer):
+    student_code = serializers.CharField(source='student_profile.student_code', read_only=True, default='')
+    academic_class = serializers.CharField(source='student_profile.academic_class', read_only=True, default='')
+    full_name = serializers.SerializerMethodField()
+    email = serializers.SerializerMethodField()
+    email_masked = serializers.SerializerMethodField()
+    phone_number = serializers.SerializerMethodField()
+    phone_masked = serializers.SerializerMethodField()
     enrolled_courses = serializers.SerializerMethodField()
     test_attempts_count = serializers.SerializerMethodField()
     dpp_attempts_count = serializers.SerializerMethodField()
@@ -1474,12 +1481,31 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            'id', 'email', 'username', 'first_name', 'last_name',
-            'phone_number', 'is_active', 'is_verified', 'last_login',
-            'date_joined', 'target_exam', 'target_year',
+            'id', 'student_code', 'email', 'email_masked', 'username', 'full_name',
+            'first_name', 'last_name', 'phone_number', 'phone_masked', 'academic_class',
+            'is_active', 'is_verified', 'last_login', 'date_joined', 'target_exam', 'target_year',
             'enrolled_courses', 'test_attempts_count', 'dpp_attempts_count',
             'completed_videos_count', 'overall_accuracy'
         ]
+
+    def get_full_name(self, obj):
+        return obj.full_name or f"{obj.first_name} {obj.last_name}".strip() or obj.username
+
+    def get_email(self, obj):
+        from .student_services import mask_email
+        return mask_email(obj.email)
+
+    def get_email_masked(self, obj):
+        from .student_services import mask_email
+        return mask_email(obj.email)
+
+    def get_phone_number(self, obj):
+        from .student_services import mask_phone
+        return mask_phone(obj.phone_number or obj.phone or '')
+
+    def get_phone_masked(self, obj):
+        from .student_services import mask_phone
+        return mask_phone(obj.phone_number or obj.phone or '')
 
     def get_enrolled_courses(self, obj):
         prefetched = getattr(obj, 'prefetched_active_enrollments', None)

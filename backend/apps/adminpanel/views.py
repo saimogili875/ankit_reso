@@ -28,6 +28,12 @@ from storage.service import storage_service
 from apps.accounts.models import User
 from apps.accounts.permissions import IsAdminRole
 from apps.coursecontent.models import Asset, ContentItem, CourseSection
+from .student_services import (
+    build_student_courses,
+    build_student_overview,
+    get_students_queryset,
+    perform_student_action,
+)
 from apps.academics.models import (
     Exam, AcademicClass, Subject, Category, Chapter, Topic, Lecture, Course, CourseChapter, Enrollment,
     CourseCategory, CourseFeature, CourseAddon,
@@ -2217,88 +2223,41 @@ class DoubtViewSet(viewsets.ModelViewSet):
         return Response(AdminDoubtSerializer(doubt).data, status=status.HTTP_200_OK)
 
 
+class StudentPagination(PageNumberPagination):
+    page_size = 25
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
 class StudentViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminStudentSerializer
-    pagination_class = AdminPagination
-    filter_backends = [filters.SearchFilter]
-    search_fields = ['email', 'username', 'first_name', 'last_name', 'phone_number']
+    pagination_class = StudentPagination
 
     def get_queryset(self):
-        return (
-            User.objects.filter(role=User.Role.STUDENT)
-            .select_related('student_profile')
-            .prefetch_related(
-                Prefetch(
-                    'enrollments',
-                    queryset=Enrollment.objects.filter(status='ACTIVE').select_related('course'),
-                    to_attr='prefetched_active_enrollments',
-                )
-            )
-            .annotate(
-                ann_test_attempts_count=Coalesce(
-                    Subquery(
-                        TestAttempt.objects.filter(user_id=OuterRef('pk'))
-                        .values('user_id')
-                        .annotate(c=Count('id'))
-                        .values('c')[:1],
-                        output_field=IntegerField(),
-                    ),
-                    Value(0),
-                ),
-                ann_dpp_attempts_count=Coalesce(
-                    Subquery(
-                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
-                        .values('user_id')
-                        .annotate(c=Count('id'))
-                        .values('c')[:1],
-                        output_field=IntegerField(),
-                    ),
-                    Value(0),
-                ),
-                ann_completed_videos_count=Coalesce(
-                    Subquery(
-                        VideoProgress.objects.filter(user_id=OuterRef('pk'), completed=True)
-                        .values('user_id')
-                        .annotate(c=Count('id'))
-                        .values('c')[:1],
-                        output_field=IntegerField(),
-                    ),
-                    Value(0),
-                ),
-                ann_dpp_correct=Coalesce(
-                    Subquery(
-                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
-                        .values('user_id')
-                        .annotate(s=Sum('correct_count'))
-                        .values('s')[:1],
-                        output_field=IntegerField(),
-                    ),
-                    Value(0),
-                ),
-                ann_dpp_incorrect=Coalesce(
-                    Subquery(
-                        DPPAttempt.objects.filter(user_id=OuterRef('pk'))
-                        .values('user_id')
-                        .annotate(s=Sum('incorrect_count'))
-                        .values('s')[:1],
-                        output_field=IntegerField(),
-                    ),
-                    Value(0),
-                ),
-            )
-            .order_by('-date_joined')
-        )
+        return get_students_queryset(self.request.query_params)
+
+    def retrieve(self, request, pk=None):
+        student = self.get_object()
+        return Response(build_student_overview(student), status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='toggle-block')
+    def toggle_block(self, request, pk=None):
+        student = self.get_object()
+        reason = str(request.data.get('reason', '') or '')[:255]
+        res = perform_student_action(request.user, student, 'toggle_block', reason=reason)
+        return Response(res, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='toggle-status')
     def toggle_status(self, request, pk=None):
+        return self.toggle_block(request, pk=pk)
+
+    @action(detail=True, methods=['post'], url_path='force-logout')
+    def force_logout(self, request, pk=None):
         student = self.get_object()
-        student.is_active = not student.is_active
-        student.save()
-        return Response({
-            'message': f"Student account {'activated' if student.is_active else 'deactivated'} successfully.",
-            'is_active': student.is_active,
-        }, status=status.HTTP_200_OK)
+        reason = str(request.data.get('reason', '') or '')[:255]
+        res = perform_student_action(request.user, student, 'force_logout', reason=reason)
+        return Response(res, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='reset-password')
     def reset_password(self, request, pk=None):
@@ -2309,72 +2268,72 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
 
         student.set_password(new_password)
         student.save()
-        return Response({'message': f"Password reset successfully for {student.email}."}, status=status.HTTP_200_OK)
+        return Response({'message': 'Password reset successfully.'}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='enroll')
     def enroll_course(self, request, pk=None):
         student = self.get_object()
         course_id = request.data.get('course_id')
         try:
-            course = Course.objects.get(id=course_id)
-        except (Course.DoesNotExist, ValueError):
+            res = perform_student_action(request.user, student, 'enroll', course_id=course_id)
+        except (Course.DoesNotExist, ValueError, TypeError):
             return Response({'error': 'Valid course_id is required.'}, status=status.HTTP_404_NOT_FOUND)
-
-        enrollment, created = Enrollment.objects.get_or_create(user=student, course=course, defaults={'status': 'ACTIVE'})
-        if not created and enrollment.status != 'ACTIVE':
-            enrollment.status = 'ACTIVE'
-            enrollment.save(update_fields=['status'])
-        return Response({'message': f"Student enrolled into {course.title} successfully."}, status=status.HTTP_200_OK)
+        return Response(res, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='unenroll')
     def unenroll_course(self, request, pk=None):
         student = self.get_object()
         course_id = request.data.get('course_id')
-        Enrollment.objects.filter(user=student, course_id=course_id).update(status='INACTIVE')
-        return Response({'message': "Course un-enrolled successfully."}, status=status.HTTP_200_OK)
+        res = perform_student_action(request.user, student, 'unenroll', course_id=course_id)
+        return Response(res, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='courses')
+    def student_courses(self, request, pk=None):
+        student = self.get_object()
+        return Response(build_student_courses(student), status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'], url_path='progress')
     def student_progress(self, request, pk=None):
         student = self.get_object()
-
-        test_attempts = TestAttempt.objects.filter(user=student).select_related('test').order_by('-created_at')
-        dpp_attempts = DPPAttempt.objects.filter(user=student).select_related('dpp').order_by('-created_at')
-        video_progress = VideoProgress.objects.filter(user=student).select_related('video', 'lecture').order_by('-updated_at')
-
         return Response({
+            'tab': 'progress',
             'student_id': str(student.id),
-            'email': student.email,
-            'name': f"{student.first_name} {student.last_name}".strip() or student.username,
-            'test_attempts': [
-                {
-                    'id': str(a.id),
-                    'test_title': a.test.title,
-                    'score': float(a.score),
-                    'total_marks': a.test.total_marks,
-                    'accuracy': float(a.accuracy_percentage),
-                    'completed_at': a.completed_at,
-                }
-                for a in test_attempts
-            ],
-            'dpp_attempts': [
-                {
-                    'id': str(a.id),
-                    'dpp_title': a.dpp.title,
-                    'score': a.score,
-                    'accuracy': float(a.accuracy_percentage),
-                    'completed_at': a.completed_at,
-                }
-                for a in dpp_attempts
-            ],
-            'video_progress': [
-                {
-                    'id': str(v.id),
-                    'video_title': v.video.title,
-                    'watched_seconds': v.watched_seconds,
-                    'completed': v.completed,
-                }
-                for v in video_progress
-            ],
+            'status': 'coming_soon',
+            'message': 'Detailed student progress analytics coming soon.',
+            'items': [],
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='exams')
+    def student_exams(self, request, pk=None):
+        student = self.get_object()
+        return Response({
+            'tab': 'exams',
+            'student_id': str(student.id),
+            'status': 'coming_soon',
+            'message': 'Student exam history & rank breakdown coming soon.',
+            'items': [],
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='payments')
+    def student_payments(self, request, pk=None):
+        student = self.get_object()
+        return Response({
+            'tab': 'payments',
+            'student_id': str(student.id),
+            'status': 'coming_soon',
+            'message': 'Student payment & invoice ledger coming soon.',
+            'items': [],
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='activity')
+    def student_activity(self, request, pk=None):
+        student = self.get_object()
+        return Response({
+            'tab': 'activity',
+            'student_id': str(student.id),
+            'status': 'coming_soon',
+            'message': 'Live student activity timeline coming soon.',
+            'items': [],
         }, status=status.HTTP_200_OK)
 
 

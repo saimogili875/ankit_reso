@@ -86,6 +86,11 @@ class User(AbstractUser):
 
         super().save(*args, **kwargs)
 
+    class Meta(AbstractUser.Meta):
+        indexes = [
+            models.Index(fields=['role', 'is_active', '-date_joined'], name='user_role_active_joined_idx'),
+        ]
+
 
 class StudentCodeCounter(models.Model):
     """
@@ -290,4 +295,37 @@ class ProfileAuditLog(TimeStampedModel):
 
     class Meta:
         db_table = 'profile_audit_logs'
+
+
+class AdminAuditLog(TimeStampedModel):
+    """
+    Immutable audit trail for admin actions taken on student accounts
+    (block/unblock, manual enroll/unenroll, force logout).
+    """
+    admin = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='admin_actions_performed',
+    )
+    target_student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='admin_audit_logs',
+    )
+    target_student_code = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    action = models.CharField(max_length=64, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = 'admin_audit_logs'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['target_student', '-created_at'], name='admin_audit_target_idx'),
+            models.Index(fields=['admin', '-created_at'], name='admin_audit_actor_idx'),
+        ]
+
+    def __str__(self):
+        return f"[{self.action}] -> {self.target_student_code or self.target_student_id}"
 
