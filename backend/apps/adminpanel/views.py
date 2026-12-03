@@ -1208,9 +1208,17 @@ class AcademicClassViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'], url_path='get-or-create')
     def get_or_create_class(self, request):
-        name = (request.data.get('name') or '').strip()
-        if not name:
+        import re
+        raw_name = " ".join((request.data.get('name') or '').split()).strip()
+        if not raw_name:
             return Response({'error': 'Class name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        match = re.match(r'^class\s+(6|7|8|9|10|11|12)$', raw_name, flags=re.IGNORECASE)
+        if not match:
+            return Response(
+                {'name': ['Class name must be one of Class 6, Class 7, Class 8, Class 9, Class 10, Class 11, or Class 12.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        name = f"Class {match.group(1)}"
         cls, created = get_or_create_academic_class(
             name=name,
             code=request.data.get('code') or None,

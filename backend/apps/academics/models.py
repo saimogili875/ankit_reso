@@ -1,3 +1,4 @@
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models.functions import Lower
 from django.utils.text import slugify
@@ -22,12 +23,32 @@ class Exam(TimeStampedModel):
         return self.name
 
 
+VALID_ACADEMIC_CLASS_NAMES = (
+    'Class 6',
+    'Class 7',
+    'Class 8',
+    'Class 9',
+    'Class 10',
+    'Class 11',
+    'Class 12',
+)
+ACADEMIC_CLASS_CHOICES = [(c, c) for c in VALID_ACADEMIC_CLASS_NAMES]
+ACADEMIC_CLASS_NAME_VALIDATOR = RegexValidator(
+    regex=r'^Class (6|7|8|9|10|11|12)$',
+    message='Class name must be one of Class 6 through Class 12.',
+)
+
+
 class AcademicClass(TimeStampedModel):
     """
     Standalone Academic Class (e.g. Class 6 ... Class 12).
     Created once and reused across Courses.
     """
-    name = models.CharField(max_length=50)  # e.g. "Class 11", "Class 12"
+    name = models.CharField(
+        max_length=50,
+        choices=ACADEMIC_CLASS_CHOICES,
+        validators=[ACADEMIC_CLASS_NAME_VALIDATOR],
+    )  # e.g. "Class 11", "Class 12"
     slug = models.SlugField(max_length=50)  # e.g. "class-11", "class-12"
     code = models.CharField(max_length=20)  # e.g. "class11", "class12"
     order = models.IntegerField(default=0)
