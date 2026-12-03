@@ -2,13 +2,16 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { BookOpen, Truck, Download, ShieldCheck, CheckCircle2, ArrowRight } from 'lucide-react';
 import { BookItem, BookPurchaseModal } from './BookPurchaseModal';
 import { buildApiUrl } from '@/lib/api-client';
+import { getBookCoverImage, getLocalBookCoverFallback } from '@/lib/book-covers';
 
 const BOOKS: BookItem[] = [
   {
     id: 'adv-qb-10',
+    slug: 'cbse-10-advanced-question-bank',
     title: 'Advanced Question Bank — Class 10th',
     subtitle: 'Comprehensive Chapterwise Problem Solving, High-Yield Mastery & Foundation Extensions',
     badge: 'CBSE 10th & JEE Foundation',
@@ -16,6 +19,7 @@ const BOOKS: BookItem[] = [
     digitalPrice: 299,
     hardcopyPrice: 399,
     coverColor: 'from-indigo-600 to-blue-700',
+    cover_image: '/images/books/cbse-10-advanced-question-bank.jpg',
     highlights: [
       '1,500+ Curated high-yield objective & subjective problems',
       'Step-by-step rigorous solutions with first-principles theory',
@@ -25,6 +29,7 @@ const BOOKS: BookItem[] = [
   },
   {
     id: 'pyq-cbse-10',
+    slug: 'cbse-10-pyq-mathematics',
     title: 'PYQ CBSE Class 10th — Previous Years Solved',
     subtitle: '10 Years Complete Chapterwise Solved Papers, Marking Schemes & Examiner Insights',
     badge: '10 Years Board Papers',
@@ -32,6 +37,7 @@ const BOOKS: BookItem[] = [
     digitalPrice: 299,
     hardcopyPrice: 399,
     coverColor: 'from-amber-600 to-orange-700',
+    cover_image: '/images/books/cbse-10-pyq-mathematics.jpg',
     highlights: [
       'Complete 10-year authentic CBSE Board solved question archive',
       'Official CBSE marking scheme breakdowns and point distribution',
@@ -45,6 +51,8 @@ export const BookCatalogSection: React.FC = () => {
   const [booksList, setBooksList] = useState<BookItem[]>(BOOKS);
   const [selectedBook, setSelectedBook] = useState<BookItem | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<'digital' | 'hardcopy'>('digital');
+  // Tracks fallback/broken cover states keyed by book id/slug: string path or null (gradient only)
+  const [coverOverrides, setCoverOverrides] = useState<Record<string, string | null>>({});
 
   React.useEffect(() => {
     fetch(buildApiUrl('/api/books/'))
@@ -64,7 +72,7 @@ export const BookCatalogSection: React.FC = () => {
             highlights: Array.isArray(b.highlights) && b.highlights.length > 0
               ? b.highlights
               : (BOOKS[idx % BOOKS.length]?.highlights || []),
-            coverColor: idx === 0 ? 'from-indigo-600 to-blue-700' : 'from-amber-600 to-orange-700',
+            coverColor: idx % 2 === 0 ? 'from-indigo-600 to-blue-700' : 'from-amber-600 to-orange-700',
             cover_image: b.cover_image,
           }));
           setBooksList(mapped);
@@ -76,6 +84,19 @@ export const BookCatalogSection: React.FC = () => {
   const handleOpenPurchase = (book: BookItem, format: 'digital' | 'hardcopy') => {
     setSelectedBook(book);
     setSelectedFormat(format);
+  };
+
+  const resolveBookKey = (book: BookItem, idx: number) =>
+    String(book.id || book.slug || idx);
+
+  const handleCoverError = (book: BookItem, key: string, currentSrc: string) => {
+    const localFallback = getLocalBookCoverFallback(book);
+    setCoverOverrides((prev) => {
+      if (currentSrc !== localFallback) {
+        return { ...prev, [key]: localFallback };
+      }
+      return { ...prev, [key]: null };
+    });
   };
 
   return (
@@ -104,101 +125,122 @@ export const BookCatalogSection: React.FC = () => {
 
       {/* Book Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
-        {booksList.map((book) => (
-          <div
-            key={book.id}
-            className="bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col justify-between"
-          >
-            <div>
-              {/* Header Visual Banner */}
-              <div className={`p-6 bg-gradient-to-r ${book.coverColor} text-white relative overflow-hidden`}>
-                <div className="absolute -right-6 -bottom-6 w-32 h-32 bg-white/10 rounded-full blur-xl pointer-events-none" />
-                <div className="inline-block px-3 py-1 rounded-full bg-black/25 text-[11px] font-bold tracking-wide uppercase mb-3 backdrop-blur-sm border border-white/10">
-                  {book.badge}
+        {booksList.map((book, idx) => {
+          const bookKey = resolveBookKey(book, idx);
+          const resolvedCover =
+            bookKey in coverOverrides ? coverOverrides[bookKey] : getBookCoverImage(book);
+
+          return (
+            <div
+              key={bookKey}
+              className="bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col justify-between"
+            >
+              <div>
+                {/* Header Visual Banner with Cover Image + Gradient Fallback */}
+                <div
+                  className={`relative h-56 sm:h-64 bg-gradient-to-r ${book.coverColor || 'from-indigo-600 to-blue-700'} text-white overflow-hidden flex flex-col justify-end p-6`}
+                >
+                  {resolvedCover && (
+                    <Image
+                      src={resolvedCover}
+                      alt={book.title}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 50vw"
+                      loading="lazy"
+                      className="object-cover"
+                      onError={() => handleCoverError(book, bookKey, resolvedCover)}
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/15 pointer-events-none" />
+                  <div className="relative z-10">
+                    <div className="inline-block px-3 py-1 rounded-full bg-black/40 text-[11px] font-bold tracking-wide uppercase mb-2.5 backdrop-blur-sm border border-white/15">
+                      {book.badge}
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-extrabold leading-snug drop-shadow-sm line-clamp-2">
+                      {book.title}
+                    </h3>
+                    <p className="text-xs text-white/90 mt-1 line-clamp-2 leading-relaxed">
+                      {book.subtitle}
+                    </p>
+                  </div>
                 </div>
-                <h3 className="text-lg sm:text-xl font-extrabold leading-snug drop-shadow-sm">
-                  {book.title}
-                </h3>
-                <p className="text-xs text-white/90 mt-1.5 line-clamp-2 leading-relaxed">
-                  {book.subtitle}
-                </p>
+
+                {/* Highlights & Features */}
+                <div className="p-6 space-y-4">
+                  <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                    {(book.highlights || []).map((item, hIdx) => (
+                      <li key={hIdx} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {/* Price Matrix */}
+                  <div className="grid grid-cols-2 gap-3 pt-2">
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-center">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        Digital PDF Edition
+                      </span>
+                      <div className="flex items-baseline justify-center gap-1 mt-0.5">
+                        <span className="text-xl font-extrabold text-[#2B2FB8] dark:text-indigo-400">
+                          ₹{book.digitalPrice}
+                        </span>
+                        <span className="text-[10px] text-slate-500">+ GST</span>
+                      </div>
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 inline-flex items-center gap-1">
+                        <Download className="w-3 h-3" /> Instant Download
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-center">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        Physical Hard Copy
+                      </span>
+                      <div className="flex items-baseline justify-center gap-1 mt-0.5">
+                        <span className="text-xl font-extrabold text-slate-900 dark:text-white">
+                          ₹{book.hardcopyPrice}
+                        </span>
+                        <span className="text-[10px] text-slate-500">+ GST</span>
+                      </div>
+                      <span className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold mt-1 inline-flex items-center gap-1">
+                        <Truck className="w-3 h-3" /> Doorstep Courier
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Highlights & Features */}
-              <div className="p-6 space-y-4">
-                <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                  {(book.highlights || []).map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+              {/* Action Buttons */}
+              <div className="p-6 pt-0 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPurchase(book, 'digital')}
+                    className="w-full h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-[#2B2FB8] dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Buy Digital (₹{book.digitalPrice} + GST)</span>
+                  </button>
 
-                {/* Price Matrix */}
-                <div className="grid grid-cols-2 gap-3 pt-2">
-                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-center">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                      Digital PDF Edition
-                    </span>
-                    <div className="flex items-baseline justify-center gap-1 mt-0.5">
-                      <span className="text-xl font-extrabold text-[#2B2FB8] dark:text-indigo-400">
-                        ₹{book.digitalPrice}
-                      </span>
-                      <span className="text-[10px] text-slate-500">+ GST</span>
-                    </div>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1 inline-flex items-center gap-1">
-                      <Download className="w-3 h-3" /> Instant Download
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPurchase(book, 'hardcopy')}
+                    className="w-full h-11 rounded-xl bg-[#2B2FB8] hover:bg-[#202494] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>Order Hard Copy (₹{book.hardcopyPrice} + GST)</span>
+                  </button>
+                </div>
 
-                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-center">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                      Physical Hard Copy
-                    </span>
-                    <div className="flex items-baseline justify-center gap-1 mt-0.5">
-                      <span className="text-xl font-extrabold text-slate-900 dark:text-white">
-                        ₹{book.hardcopyPrice}
-                      </span>
-                      <span className="text-[10px] text-slate-500">+ GST</span>
-                    </div>
-                    <span className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold mt-1 inline-flex items-center gap-1">
-                      <Truck className="w-3 h-3" /> Doorstep Courier
-                    </span>
-                  </div>
+                <div className="flex items-center justify-center gap-1 text-[11px] text-slate-400">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Instant Razorpay checkout with UPI, Cards & Netbanking</span>
                 </div>
               </div>
             </div>
-
-            {/* Action Buttons */}
-            <div className="p-6 pt-0 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleOpenPurchase(book, 'digital')}
-                  className="w-full h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-[#2B2FB8] dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Buy Digital (₹299 + GST)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenPurchase(book, 'hardcopy')}
-                  className="w-full h-11 rounded-xl bg-[#2B2FB8] hover:bg-[#202494] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Truck className="w-3.5 h-3.5" />
-                  <span>Order Hard Copy (₹399 + GST)</span>
-                </button>
-              </div>
-
-              <div className="flex items-center justify-center gap-1 text-[11px] text-slate-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Instant Razorpay checkout with UPI, Cards & Netbanking</span>
-              </div>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Purchase Modal */}
