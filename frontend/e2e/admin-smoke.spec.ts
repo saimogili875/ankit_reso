@@ -4,19 +4,11 @@ import { test, expect } from '@playwright/test';
 const ADMIN_SIDEBAR_ROUTES = [
   { path: '/admin', title: 'Dashboard' },
   { path: '/admin/courses', title: 'Courses' },
-  { path: '/admin/modules', title: 'Curriculum' },
-  { path: '/admin/schedule', title: 'Schedule' },
-  { path: '/admin/videos', title: 'Videos' },
   { path: '/admin/questions', title: 'Question' },
-  { path: '/admin/materials', title: 'Study Materials' },
-  { path: '/admin/tests', title: 'Mock Tests' },
+  { path: '/admin/tests', title: 'Exams' },
+  { path: '/admin/schedule', title: 'Schedule' },
   { path: '/admin/students', title: 'Students' },
-  { path: '/admin/payments', title: 'Payments' },
-  { path: '/admin/doubts', title: 'Doubt' },
-  { path: '/admin/test-analytics', title: 'Test Analytics' },
-  { path: '/admin/home', title: 'Home' },
-  { path: '/admin/banners', title: 'Banners' },
-  { path: '/admin/announcements', title: 'Announcements' },
+  { path: '/admin/home', title: 'Website' },
 ];
 
 test.describe('Admin Console Smoke Tests', () => {

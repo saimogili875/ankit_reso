@@ -252,8 +252,8 @@ class OptionsView(APIView):
 
         courses = Course.objects.all().order_by('-created_at').values('id', 'title', 'slug')
         lectures = Lecture.objects.select_related('chapter').all().order_by('chapter__name', 'lecture_number')
-        tests = Test.objects.filter(is_published=True).values('id', 'title', 'test_type')
-        dpps = DPP.objects.filter(is_published=True).values('id', 'title', 'chapter_id')
+        tests = Test.objects.all().order_by('-created_at').values('id', 'title', 'test_type', 'course_id', 'is_published')
+        dpps = DPP.objects.all().order_by('chapter__name', 'dpp_number').values('id', 'title', 'chapter_id', 'course_id', 'dpp_number', 'is_published')
 
         exams_data = [
             {'id': str(e.id), 'name': e.name, 'slug': e.slug, 'order': e.order, 'is_active': e.is_active}
@@ -329,6 +329,7 @@ class OptionsView(APIView):
                 'id': str(l.id),
                 'title': l.title,
                 'lecture_number': l.lecture_number,
+                'course_id': str(l.course_id) if l.course_id else None,
                 'chapter_id': str(l.chapter.id),
                 'chapter_name': l.chapter.name,
             }
@@ -1342,6 +1343,58 @@ class QuestionViewSet(viewsets.ModelViewSet):
             'created_ids': created_ids,
         }, status=status.HTTP_200_OK if dry_run else status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=['post'], url_path='add-to-dpp')
+    def add_to_dpp(self, request, pk=None):
+        question = self.get_object()
+        dpp_id = request.data.get('dpp_id')
+        if not dpp_id:
+            return Response({'error': 'dpp_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        dpp = DPP.objects.filter(id=dpp_id).first()
+        if not dpp:
+            return Response({'error': 'DPP not found.'}, status=status.HTTP_404_NOT_FOUND)
+        pos = request.data.get('positive_marks', 4.0)
+        neg = request.data.get('negative_marks', 1.0)
+        next_order = (dpp.dpp_questions.aggregate(Max('order'))['order__max'] or 0) + 1
+        dq, created = DPPQuestion.objects.get_or_create(
+            dpp=dpp,
+            question=question,
+            defaults={'order': next_order, 'positive_marks': pos, 'negative_marks': neg}
+        )
+        return Response({
+            'status': 'added' if created else 'already_present',
+            'created': created,
+            'dpp_id': str(dpp.id),
+            'dpp_title': dpp.title,
+            'question_count': dpp.dpp_questions.count(),
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='add-to-exam')
+    def add_to_exam(self, request, pk=None):
+        question = self.get_object()
+        test_id = request.data.get('test_id')
+        if not test_id:
+            return Response({'error': 'test_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        test = Test.objects.filter(id=test_id).first()
+        if not test:
+            return Response({'error': 'Exam/Test not found.'}, status=status.HTTP_404_NOT_FOUND)
+        section_id = request.data.get('section_id')
+        section = TestSection.objects.filter(id=section_id, test=test).first() if section_id else None
+        pos = request.data.get('positive_marks', 4.0)
+        neg = request.data.get('negative_marks', 1.0)
+        next_order = (test.test_questions.aggregate(Max('order'))['order__max'] or 0) + 1
+        tq, created = TestQuestion.objects.get_or_create(
+            test=test,
+            question=question,
+            defaults={'section': section, 'order': next_order, 'positive_marks': pos, 'negative_marks': neg}
+        )
+        return Response({
+            'status': 'added' if created else 'already_present',
+            'created': created,
+            'test_id': str(test.id),
+            'test_title': test.title,
+            'question_count': test.test_questions.count(),
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
 
 class ChapterViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
@@ -1881,6 +1934,45 @@ class TestViewSet(viewsets.ModelViewSet):
             'message': 'Test cloned successfully.',
             'test': serializer.data,
         }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='add-questions')
+    def add_questions(self, request, pk=None):
+        test = self.get_object()
+        q_ids = request.data.get('question_ids', [])
+        if not isinstance(q_ids, list) or not q_ids:
+            return Response({'error': 'question_ids list is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        pos = request.data.get('positive_marks', 4.0)
+        neg = request.data.get('negative_marks', 1.0)
+        next_order = (test.test_questions.aggregate(Max('order'))['order__max'] or 0) + 1
+        added = 0
+        for q_id in q_ids:
+            q_obj = Question.objects.filter(id=q_id).first()
+            if not q_obj:
+                continue
+            _, created = TestQuestion.objects.get_or_create(
+                test=test,
+                question=q_obj,
+                defaults={'order': next_order, 'positive_marks': pos, 'negative_marks': neg}
+            )
+            if created:
+                added += 1
+                next_order += 1
+        return Response({
+            'added': added,
+            'question_count': test.test_questions.count(),
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='remove-question')
+    def remove_question(self, request, pk=None):
+        test = self.get_object()
+        question_id = request.data.get('question_id')
+        if not question_id:
+            return Response({'error': 'question_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        deleted, _ = TestQuestion.objects.filter(test=test, question_id=question_id).delete()
+        return Response({
+            'removed': deleted,
+            'question_count': test.test_questions.count(),
+        }, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()

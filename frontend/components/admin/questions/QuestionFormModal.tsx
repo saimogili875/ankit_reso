@@ -16,7 +16,8 @@ import {
   Edit3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { AcademicPicker } from '@/components/admin';
+import { AcademicPicker } from '@/components/admin/AcademicPicker';
+import { LocationPickerModal } from '@/components/admin/LocationPickerModal';
 import { MathText } from '@/components/ui/math-text';
 import { apiClient } from '@/lib/api-client';
 import { QuestionItem, QuestionOptionData, TreeSelection } from './types';
@@ -27,6 +28,7 @@ interface QuestionFormModalProps {
   onSave: (payload: Partial<QuestionItem>) => Promise<void>;
   editingQuestion: QuestionItem | null;
   treeSelection: TreeSelection;
+  initialLocation?: { subjectId?: string; chapterId?: string; label?: string } | null;
   defaultType: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
   exams: Array<{ id: string; name: string }>;
   isSaving: boolean;
@@ -38,6 +40,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   onSave,
   editingQuestion,
   treeSelection,
+  initialLocation,
   defaultType,
   exams,
   isSaving,
@@ -45,6 +48,8 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   // Form fields
   const [subjectId, setSubjectId] = useState<string | undefined>(undefined);
   const [chapterId, setChapterId] = useState<string | undefined>(undefined);
+  const [pickedLabel, setPickedLabel] = useState<string>('');
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [questionType, setQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('SINGLE');
   const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('MEDIUM');
   const [questionText, setQuestionText] = useState('');
@@ -176,9 +181,10 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
         setPyqShift('');
       }
     } else {
-      // Pre-fill from tree selection and defaultType
-      setSubjectId(treeSelection.subjectId);
-      setChapterId(treeSelection.chapterId);
+      // Pre-fill from LocationPickerModal, tree selection, and defaultType
+      setSubjectId(initialLocation?.subjectId ?? treeSelection.subjectId);
+      setChapterId(initialLocation?.chapterId ?? treeSelection.chapterId);
+      setPickedLabel(initialLocation?.label || '');
       setQuestionType(defaultType);
       setDifficulty('MEDIUM');
       setQuestionText('');
@@ -203,7 +209,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       setPyqShift('');
     }
     setFormError('');
-  }, [editingQuestion, treeSelection, defaultType, exams]);
+  }, [editingQuestion, treeSelection, initialLocation, defaultType, exams]);
 
   const handleOptionChange = (index: number, text: string) => {
     setOptions((prev) => {
@@ -492,10 +498,24 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
             /* Form Edit Tab */
             <>
               {/* Academic Scope Picker */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Syllabus Location (Subject & Chapter) *
-                </label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Syllabus Location (Subject & Chapter) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsLocationModalOpen(true)}
+                    className="text-xs text-brand-400 hover:underline font-semibold"
+                  >
+                    Browse Course Tree Picker
+                  </button>
+                </div>
+                {pickedLabel && (
+                  <p className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-lg">
+                    Selected: {pickedLabel}
+                  </p>
+                )}
                 <AcademicPicker
                   size="sm"
                   subjectId={subjectId}
@@ -970,6 +990,19 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
           </div>
         </form>
       </div>
+      <LocationPickerModal
+        isOpen={isLocationModalOpen}
+        onClose={() => setIsLocationModalOpen(false)}
+        title="Pick Syllabus Location (Course > Class > Subject > Chapter)"
+        onSelect={(loc) => {
+          setSubjectId(String(loc.subjectId));
+          setChapterId(loc.chapterId);
+          setPickedLabel(
+            `${loc.courseTitle ? `${loc.courseTitle} > ` : ''}${loc.className} > ${loc.subjectName} > ${loc.chapterName}`
+          );
+          setIsLocationModalOpen(false);
+        }}
+      />
     </div>
   );
 };

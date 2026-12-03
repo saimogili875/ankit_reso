@@ -2,6 +2,7 @@ from rest_framework import serializers
 from django.db.models import Q
 from django.utils import timezone
 import uuid
+from apps.academics.models import CourseChapter
 from apps.content.models import Video
 from apps.tests.models import Test
 from .models import CourseSection, ContentItem, Asset, resolve_pdf_key
@@ -14,6 +15,10 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
     Supports a single video input string: either a YouTube URL/ID or an existing Video ID/R2 key.
     """
     video_input = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    section_type = serializers.ChoiceField(
+        choices=CourseSection.SectionType.choices, write_only=True, required=False
+    )
+    resolved_section_type = serializers.ReadOnlyField(source='section.section_type')
     video_title = serializers.ReadOnlyField(source='video.title')
     video_source_type = serializers.ReadOnlyField(source='video.video_source_type')
     youtube_video_id = serializers.ReadOnlyField(source='video.youtube_video_id')
@@ -34,6 +39,8 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
             'id',
             'course',
             'section',
+            'section_type',
+            'resolved_section_type',
             'title',
             'description',
             'order',
@@ -88,13 +95,42 @@ class ContentItemAdminSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         video_input = validated_data.pop('video_input', None)
+        section_type = validated_data.pop('section_type', None)
+        course = validated_data.get('course')
+        if not validated_data.get('section') and course and section_type:
+            title_map = {
+                'MODULES': 'Study Modules',
+                'SHORT_NOTES': 'Short Notes',
+                'PRACTICE': 'Practice & PYQs',
+                'TEST_SERIES': 'Test Series',
+            }
+            section, _ = CourseSection.objects.get_or_create(
+                course=course,
+                section_type=section_type,
+                defaults={
+                    'title': title_map.get(section_type, section_type.replace('_', ' ').title()),
+                    'order': 1 if section_type == 'MODULES' else 2,
+                    'is_published': True,
+                }
+            )
+            validated_data['section'] = section
+        if not validated_data.get('course') and validated_data.get('section'):
+            validated_data['course'] = validated_data['section'].course
+        validated_data['viewer_mode'] = 'STRONG'
         item = super().create(validated_data)
+        if item.course_id and item.chapter_id:
+            CourseChapter.objects.get_or_create(course_id=item.course_id, chapter_id=item.chapter_id)
         self._handle_video_input(item, video_input)
         return item
 
     def update(self, instance, validated_data):
         video_input = validated_data.pop('video_input', None)
+        validated_data.pop('section_type', None)
+        if 'viewer_mode' in validated_data:
+            validated_data['viewer_mode'] = 'STRONG'
         item = super().update(instance, validated_data)
+        if item.course_id and item.chapter_id:
+            CourseChapter.objects.get_or_create(course_id=item.course_id, chapter_id=item.chapter_id)
         if video_input is not None:
             self._handle_video_input(item, video_input)
         return item

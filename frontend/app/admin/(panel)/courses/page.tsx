@@ -1,1229 +1,2150 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+  GraduationCap,
+  Plus,
+  Search,
+  Edit2,
+  Trash2,
+  ArrowLeft,
+  ChevronRight,
+  ChevronDown,
+  Layers,
+  BookOpen,
+  FileText,
+  Video,
+  HelpCircle,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  Eye,
+  Lock,
+  Unlock,
+  MapPin,
+  Save,
+  X,
+  Upload,
+} from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { CourseImageUploader } from '@/components/admin/CourseImageUploader';
+import { FileUploader, AssetDetails } from '@/components/admin/FileUploader';
 import {
-  GraduationCap,
-  Plus,
-  Edit2,
-  Trash2,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-  Users,
-  Calendar,
-  Lock,
-  Unlock,
-  UserPlus,
-  UserMinus,
-} from 'lucide-react';
+  LocationPickerModal,
+  LocationPickerResult,
+  CourseTreeClass,
+  CourseTreeResponse,
+} from '@/components/admin/LocationPickerModal';
+import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
+import { useVideoUpload } from '@/hooks/use-video-upload';
 
 interface CourseItem {
   id: string;
   title: string;
   slug: string;
-  subtitle: string;
-  description: string;
-  thumbnail_url: string;
-  image?: string;
-  exam_type: 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH';
+  subtitle?: string;
+  description?: string;
+  thumbnail_url?: string;
   price: string | number;
-  original_price: string | number;
-  discount_badge: string;
-  is_free: boolean;
-  features: string[];
-  start_date?: string | null;
-  end_date?: string | null;
+  original_price?: string | number | null;
+  exam?: string | null;
+  exam_name?: string;
+  category?: string | null;
+  category_name?: string;
   is_published: boolean;
   allow_self_enrollment: boolean;
-  classes?: string[];
-  subjects?: string[];
+  classes: string[];
   classes_names?: string[];
-  subjects_names?: string[];
   enrolled_count: number;
-  created_at: string;
 }
 
-interface OptionItem {
+interface AcademicClassOption {
   id: string;
   name: string;
-  slug: string;
+  code: string;
 }
 
-interface OptionItem {
+interface ExamOption {
   id: string;
   name: string;
-  code?: string;
-  exam_id?: string;
-  exam_name?: string;
-  academic_class_id?: string;
-  class_name?: string;
 }
 
-interface EnrolledStudent {
+interface CategoryOption {
   id: string;
-  email: string;
   name: string;
-  phone_number?: string;
-  enrolled_at: string;
 }
 
-interface AdminTestSeriesItem {
+interface ModuleOrNoteItem {
   id: string;
   title: string;
   description?: string;
   order: number;
   is_published: boolean;
-  price?: number | string | null;
-  tests_count: number;
+  is_free_preview: boolean;
+  resolved_section_type?: 'MODULES' | 'SHORT_NOTES' | string;
+  pdf_asset?: string | null;
+  pdf_asset_details?: AssetDetails | null;
+  chapter?: string | null;
+  subject?: number | null;
 }
 
-export default function AdminCoursesPage() {
-  const [courses, setCourses] = useState<CourseItem[]>([]);
-  const [classesList, setClassesList] = useState<OptionItem[]>([]);
-  const [subjectsList, setSubjectsList] = useState<OptionItem[]>([]);
-  const [allStudentsList, setAllStudentsList] = useState<Array<{ id: string; email: string; name: string }>>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+interface LectureItem {
+  id: string;
+  course?: string | null;
+  chapter: string;
+  chapter_name?: string;
+  lecture_number: number;
+  title: string;
+  description?: string;
+  is_published: boolean;
+  video?: {
+    id: string;
+    title: string;
+    video_source_type: string;
+    youtube_video_id?: string;
+    status?: string;
+    used_in_courses_label?: string;
+  } | null;
+}
 
-  // Form Modal
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [formData, setFormData] = useState({
+interface DPPItem {
+  id: string;
+  course?: string | null;
+  chapter: string;
+  chapter_name?: string;
+  dpp_number: number;
+  title: string;
+  description?: string;
+  duration_minutes: number;
+  is_published: boolean;
+  questions_count: number;
+  dpp_questions?: Array<{ question: string }>;
+}
+
+interface QuestionSummary {
+  id: string;
+  question_text: string;
+  question_type: string;
+  difficulty: string;
+  chapter?: string | null;
+  chapter_name?: string;
+}
+
+type ChapterTab = 'MODULES' | 'LECTURES' | 'DPP' | 'SHORT_NOTES';
+
+function extractYoutubeId(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+function AdminCoursesWorkspace() {
+  const searchParams = useSearchParams();
+  const initialCourseId = searchParams.get('course') || '';
+
+  // Course List State
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoadingCourses, setIsLoadingCourses] = useState(true);
+  const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content'>('overview');
+
+  // Shared Options
+  const [classOptions, setClassOptions] = useState<AcademicClassOption[]>([]);
+  const [examOptions, setExamOptions] = useState<ExamOption[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<CategoryOption[]>([]);
+  const [allQuestions, setAllQuestions] = useState<QuestionSummary[]>([]);
+
+  // Overview Form State
+  const [overviewForm, setOverviewForm] = useState({
     title: '',
     subtitle: '',
     description: '',
-    thumbnail_url: '/images/hero/slide-1.jpg',
-    exam_type: 'BOTH' as 'JEE_MAIN' | 'JEE_ADVANCED' | 'BOTH',
     price: '0',
-    original_price: '7999',
-    discount_badge: '100% OFF (FREE)',
-    is_free: true,
-    features: ['HD Video Lectures', 'Daily Practice Problems (DPP)', 'Chapter Formula Maps', 'All-India CBT Mock Tests'],
-    newFeatureInput: '',
-    start_date: '',
-    end_date: '',
-    is_published: true,
+    original_price: '',
+    exam: '',
+    category: '',
+    thumbnail_url: '',
+    is_published: false,
     allow_self_enrollment: true,
     classes: [] as string[],
-    subjects: [] as string[],
   });
+  const [isNewCourseModalOpen, setIsNewCourseModalOpen] = useState(false);
+  const [newCourseForm, setNewCourseForm] = useState({
+    title: '',
+    price: '0',
+    classes: [] as string[],
+    is_published: false,
+  });
+  const [isSavingOverview, setIsSavingOverview] = useState(false);
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
 
-  // Enrolled Students Modal
-  const [selectedCourseForStudents, setSelectedCourseForStudents] = useState<CourseItem | null>(null);
-  const [enrolledStudents, setEnrolledStudents] = useState<EnrolledStudent[]>([]);
-  const [isLoadingStudents, setIsLoadingStudents] = useState(false);
-  const [selectedStudentToEnroll, setSelectedStudentToEnroll] = useState('');
-  const [isEnrollingStudent, setIsEnrollingStudent] = useState(false);
-  const [studentSearchQuery, setStudentSearchQuery] = useState('');
-  const [isSearchingStudents, setIsSearchingStudents] = useState(false);
+  // Content Tree & Selected Chapter State
+  const [courseTree, setCourseTree] = useState<CourseTreeClass[]>([]);
+  const [isLoadingTree, setIsLoadingTree] = useState(false);
+  const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
+  const [expandedSubjects, setExpandedSubjects] = useState<Record<number, boolean>>({});
+  const [selectedLoc, setSelectedLoc] = useState<LocationPickerResult | null>(null);
+  const [activeChapterTab, setActiveChapterTab] = useState<ChapterTab>('MODULES');
 
-  // Test Series Modal Tab
-  const [modalTab, setModalTab] = useState<'details' | 'test-series'>('details');
-  const [testSeriesList, setTestSeriesList] = useState<AdminTestSeriesItem[]>([]);
-  const [isLoadingSeries, setIsLoadingSeries] = useState(false);
-  const [isSavingSeries, setIsSavingSeries] = useState(false);
-  const [seriesFormData, setSeriesFormData] = useState({
+  // Inline "+" in Content Tree
+  const [addingSubjForClass, setAddingSubjForClass] = useState<string | null>(null);
+  const [inlineSubjName, setInlineSubjName] = useState('');
+  const [addingChapForSubj, setAddingChapForSubj] = useState<number | null>(null);
+  const [inlineChapName, setInlineChapName] = useState('');
+
+  // Chapter Items State
+  const [modulesList, setModulesList] = useState<ModuleOrNoteItem[]>([]);
+  const [notesList, setNotesList] = useState<ModuleOrNoteItem[]>([]);
+  const [lecturesList, setLecturesList] = useState<LectureItem[]>([]);
+  const [dppsList, setDppsList] = useState<DPPItem[]>([]);
+  const [isLoadingChapterItems, setIsLoadingChapterItems] = useState(false);
+
+  // Add/Edit Modals + Reusable LocationPickerModal
+  const [pickerOpenFor, setPickerOpenFor] = useState<ChapterTab | null>(null);
+  const [changingFormLoc, setChangingFormLoc] = useState(false);
+  const [pendingLoc, setPendingLoc] = useState<LocationPickerResult | null>(null);
+
+  // PDF Item Form Modal (Modules & Short Notes)
+  const [pdfModalKind, setPdfModalKind] = useState<'MODULES' | 'SHORT_NOTES' | null>(null);
+  const [editingPdfItem, setEditingPdfItem] = useState<ModuleOrNoteItem | null>(null);
+  const [pdfForm, setPdfForm] = useState({
     title: '',
     description: '',
-    order: 0,
+    order: 1,
+    is_free_preview: false,
     is_published: true,
-    price: '',
+    pdf_asset: null as string | null,
+    pdf_asset_details: null as AssetDetails | null,
   });
-  const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
 
-  const loadTestSeries = async (courseId: string) => {
-    setIsLoadingSeries(true);
-    try {
-      const res = await apiClient.get<AdminTestSeriesItem[]>(`/admin-panel/test-series/?course=${courseId}`);
-      setTestSeriesList(asList<AdminTestSeriesItem>(res));
-    } catch (err) {
-      console.error('Failed to load test series', err);
-    } finally {
-      setIsLoadingSeries(false);
-    }
+  // Lecture Form Modal
+  const [isLectureModalOpen, setIsLectureModalOpen] = useState(false);
+  const [editingLecture, setEditingLecture] = useState<LectureItem | null>(null);
+  const [lectureForm, setLectureForm] = useState({
+    title: '',
+    lecture_number: 1,
+    description: '',
+    is_published: true,
+    videoMode: 'YOUTUBE' as 'YOUTUBE' | 'UPLOAD',
+    youtubeUrl: '',
+  });
+  const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
+  const { uploadState: videoUploadState, startUpload: startVideoUpload, resetUpload } = useVideoUpload();
+
+  // DPP Form Modal
+  const [isDppModalOpen, setIsDppModalOpen] = useState(false);
+  const [editingDpp, setEditingDpp] = useState<DPPItem | null>(null);
+  const [dppForm, setDppForm] = useState({
+    title: '',
+    dpp_number: 1,
+    duration_minutes: 30,
+    description: '',
+    is_published: true,
+    question_ids: [] as string[],
+  });
+
+  // Secure Document Preview Modal
+  const [previewDocItem, setPreviewDocItem] = useState<ModuleOrNoteItem | null>(null);
+
+  // Delete Confirmation
+  const [deleteCourseTarget, setDeleteCourseTarget] = useState<CourseItem | null>(null);
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
+  const [isSavingItem, setIsSavingItem] = useState(false);
+
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const showFeedback = (type: 'success' | 'error', message: string) => {
+    setFeedback({ type, message });
+    setTimeout(() => setFeedback(null), 5000);
   };
 
-  const handleSaveSeries = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingId || !seriesFormData.title.trim()) return;
-    setIsSavingSeries(true);
+  const fetchCoursesAndOptions = useCallback(async () => {
+    setIsLoadingCourses(true);
     try {
-      const payload = {
-        title: seriesFormData.title.trim(),
-        description: seriesFormData.description.trim(),
-        order: Number(seriesFormData.order) || 0,
-        is_published: seriesFormData.is_published,
-        price: seriesFormData.price !== '' ? Number(seriesFormData.price) : null,
-        course: editingId,
-      };
-      if (editingSeriesId) {
-        await apiClient.patch(`/admin-panel/test-series/${editingSeriesId}/`, payload);
-        setFeedback({ type: 'success', message: 'Test series updated.' });
-      } else {
-        await apiClient.post('/admin-panel/test-series/', payload);
-        setFeedback({ type: 'success', message: 'Test series created.' });
-      }
-      setEditingSeriesId(null);
-      setSeriesFormData({ title: '', description: '', order: 0, is_published: true, price: '' });
-      loadTestSeries(editingId);
-    } catch (err: unknown) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to save test series.';
-      setFeedback({ type: 'error', message: msg });
-    } finally {
-      setIsSavingSeries(false);
-    }
-  };
-
-  const handleDeleteSeries = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this test series?')) return;
-    try {
-      await apiClient.delete(`/admin-panel/test-series/${id}/`);
-      setFeedback({ type: 'success', message: 'Test series deleted.' });
-      if (editingId) loadTestSeries(editingId);
-    } catch (err: unknown) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to delete test series.';
-      setFeedback({ type: 'error', message: msg });
-    }
-  };
-
-  const fetchData = async () => {
-    setIsLoading(true);
-    try {
-      const [courseRes, optRes] = await Promise.all([
-        apiClient.get<CourseItem[]>('/admin-panel/courses/'),
-        apiClient.get<{ classes: OptionItem[]; subjects: OptionItem[] }>('/admin-panel/options/'),
+      const [cRes, optRes] = await Promise.all([
+        apiClient.get<CourseItem[]>('/admin-panel/courses/?page_size=100'),
+        apiClient.get<{
+          classes?: AcademicClassOption[];
+          exams?: ExamOption[];
+        }>('/admin-panel/options/'),
       ]);
-      setCourses(asList<CourseItem>(courseRes));
-      setClassesList(optRes?.classes || []);
-      setSubjectsList(optRes?.subjects || []);
-    } catch (err: unknown) {
-      console.error('[Admin Courses fetchData error]', err);
-      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to load courses.';
-      setFeedback({ type: 'error', message: msg });
+      const courseList = asList<CourseItem>(cRes);
+      setCourses(courseList);
+      setClassOptions(optRes.classes || []);
+      setExamOptions(optRes.exams || []);
+
+      try {
+        const catRes = await apiClient.get<CategoryOption[]>('/admin-panel/course-categories/');
+        setCategoryOptions(asList<CategoryOption>(catRes));
+      } catch {
+        setCategoryOptions([]);
+      }
+
+      if (initialCourseId) {
+        const matched = courseList.find((c) => c.id === initialCourseId);
+        if (matched) {
+          setSelectedCourse(matched);
+        }
+      }
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load courses.');
     } finally {
-      setIsLoading(false);
+      setIsLoadingCourses(false);
     }
-  };
+  }, [initialCourseId]);
 
   useEffect(() => {
-    fetchData();
+    fetchCoursesAndOptions();
+  }, [fetchCoursesAndOptions]);
+
+  // Sync overview form when course changes
+  useEffect(() => {
+    if (!selectedCourse) return;
+    setOverviewForm({
+      title: selectedCourse.title || '',
+      subtitle: selectedCourse.subtitle || '',
+      description: selectedCourse.description || '',
+      price: String(selectedCourse.price ?? '0'),
+      original_price: selectedCourse.original_price ? String(selectedCourse.original_price) : '',
+      exam: selectedCourse.exam || '',
+      category: selectedCourse.category || '',
+      thumbnail_url: selectedCourse.thumbnail_url || '',
+      is_published: !!selectedCourse.is_published,
+      allow_self_enrollment: selectedCourse.allow_self_enrollment ?? true,
+      classes: selectedCourse.classes || [],
+    });
+  }, [selectedCourse]);
+
+  const loadCourseTree = useCallback(async (cId: string) => {
+    setIsLoadingTree(true);
+    try {
+      const res = await apiClient.get<CourseTreeResponse>(`/admin-panel/courses/${cId}/tree/`);
+      const classes = res.classes || [];
+      setCourseTree(classes);
+      setExpandedClasses((prev) => {
+        const next = { ...prev };
+        classes.forEach((cls) => {
+          if (next[cls.id] === undefined) next[cls.id] = true;
+        });
+        return next;
+      });
+      setExpandedSubjects((prev) => {
+        const next = { ...prev };
+        classes.forEach((cls) =>
+          cls.subjects.forEach((subj) => {
+            if (next[subj.id] === undefined) next[subj.id] = true;
+          })
+        );
+        return next;
+      });
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load course tree.');
+    } finally {
+      setIsLoadingTree(false);
+    }
   }, []);
 
-  const openCreateModal = () => {
-    setEditingId(null);
-    setModalTab('details');
-    setTestSeriesList([]);
-    setFieldErrors({});
-    setFormData({
-      title: '',
-      subtitle: '',
-      description: '',
-      thumbnail_url: '/images/hero/slide-1.jpg',
-      exam_type: 'BOTH',
-      price: '0',
-      original_price: '7999',
-      discount_badge: '100% OFF (FREE)',
-      is_free: true,
-      features: ['HD Video Lectures', 'Daily Practice Problems (DPP)', 'Chapter Formula Maps', 'All-India CBT Mock Tests'],
-      newFeatureInput: '',
-      start_date: new Date().toISOString().split('T')[0],
-      end_date: '',
-      is_published: true,
-      allow_self_enrollment: true,
-      classes: classesList.map((c) => String(c.id)),
-      subjects: subjectsList.map((s) => String(s.id)),
-    });
-    setIsModalOpen(true);
-  };
+  useEffect(() => {
+    if (selectedCourse && workspaceTab === 'content') {
+      loadCourseTree(selectedCourse.id);
+    }
+  }, [selectedCourse, workspaceTab, loadCourseTree]);
 
-  const openEditModal = (course: CourseItem) => {
-    setEditingId(course.id);
-    setModalTab('details');
-    loadTestSeries(course.id);
-    setFieldErrors({});
-    setFormData({
-      title: course.title,
-      subtitle: course.subtitle || '',
-      description: course.description || '',
-      thumbnail_url: course.thumbnail_url || '/images/hero/slide-1.jpg',
-      exam_type: course.exam_type || 'BOTH',
-      price: String(course.price ?? 0),
-      original_price: String(course.original_price ?? 7999),
-      discount_badge: course.discount_badge || '',
-      is_free: course.is_free,
-      features: course.features || [],
-      newFeatureInput: '',
-      start_date: course.start_date || '',
-      end_date: course.end_date || '',
-      is_published: Boolean(course.is_published),
-      allow_self_enrollment: course.allow_self_enrollment ?? true,
-      classes: (course.classes || []).map(String),
-      subjects: (course.subjects || []).map(String),
-    });
-    setIsModalOpen(true);
-  };
+  const loadChapterContent = useCallback(async (courseId: string, chapterId: string) => {
+    setIsLoadingChapterItems(true);
+    try {
+      const [modRes, notesRes, lecRes, dppRes] = await Promise.all([
+        apiClient.get<ModuleOrNoteItem[]>(
+          `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=MODULES`
+        ),
+        apiClient.get<ModuleOrNoteItem[]>(
+          `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=SHORT_NOTES`
+        ),
+        apiClient.get<LectureItem[]>(`/admin-panel/lectures/?course=${courseId}&chapter=${chapterId}`),
+        apiClient.get<DPPItem[]>(`/admin-panel/dpps/?course=${courseId}&chapter=${chapterId}`),
+      ]);
+      setModulesList(asList<ModuleOrNoteItem>(modRes));
+      setNotesList(asList<ModuleOrNoteItem>(notesRes));
+      setLecturesList(asList<LectureItem>(lecRes));
+      setDppsList(asList<DPPItem>(dppRes));
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load chapter content.');
+    } finally {
+      setIsLoadingChapterItems(false);
+    }
+  }, []);
 
-  const handleAddFeature = () => {
-    if (!formData.newFeatureInput.trim()) return;
-    setFormData({
-      ...formData,
-      features: [...formData.features, formData.newFeatureInput.trim()],
-      newFeatureInput: '',
-    });
-  };
+  useEffect(() => {
+    if (selectedCourse && selectedLoc?.chapterId) {
+      loadChapterContent(selectedCourse.id, selectedLoc.chapterId);
+    }
+  }, [selectedCourse, selectedLoc?.chapterId, loadChapterContent]);
 
-  const handleRemoveFeature = (idx: number) => {
-    setFormData({
-      ...formData,
-      features: formData.features.filter((_, i) => i !== idx),
-    });
-  };
+  const loadQuestionsForDpp = useCallback(async (chapterId: string) => {
+    try {
+      const [chapQ, allQ] = await Promise.all([
+        apiClient.get<QuestionSummary[]>(`/admin-panel/questions/?chapter=${chapterId}&page_size=50`),
+        apiClient.get<QuestionSummary[]>(`/admin-panel/questions/?page_size=50`),
+      ]);
+      const combined = [...asList<QuestionSummary>(chapQ), ...asList<QuestionSummary>(allQ)];
+      const unique = Array.from(new Map(combined.map((q) => [q.id, q])).values());
+      setAllQuestions(unique);
+    } catch {
+      setAllQuestions([]);
+    }
+  }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
+  // Save Overview
+  const handleSaveOverview = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFieldErrors({});
-
-    if (!formData.title.trim()) {
-      setFeedback({ type: 'error', message: 'Course title is required' });
-      setFieldErrors({ title: 'Course title cannot be empty.' });
-      return;
+    if (!selectedCourse) return;
+    setIsSavingOverview(true);
+    try {
+      const updated = await apiClient.patch<CourseItem>(`/admin-panel/courses/${selectedCourse.id}/`, {
+        title: overviewForm.title.trim(),
+        subtitle: overviewForm.subtitle.trim(),
+        description: overviewForm.description.trim(),
+        price: Number(overviewForm.price || 0),
+        original_price: overviewForm.original_price ? Number(overviewForm.original_price) : null,
+        exam: overviewForm.exam || null,
+        category: overviewForm.category || null,
+        thumbnail_url: overviewForm.thumbnail_url || '',
+        is_published: overviewForm.is_published,
+        allow_self_enrollment: overviewForm.allow_self_enrollment,
+        classes: overviewForm.classes,
+      });
+      setSelectedCourse(updated);
+      setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      showFeedback('success', 'Course overview and eligible classes saved.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save course.');
+    } finally {
+      setIsSavingOverview(false);
     }
+  };
 
-    const numPrice = Number(formData.price) || 0;
-    const numOriginalPrice = Number(formData.original_price) || 0;
-    if (numPrice > numOriginalPrice && numOriginalPrice > 0) {
-      setFeedback({ type: 'error', message: 'Offer Price cannot exceed Original Price.' });
-      return;
+  const handleTogglePublishCourse = async (c: CourseItem) => {
+    try {
+      const updated = await apiClient.patch<CourseItem>(`/admin-panel/courses/${c.id}/`, {
+        is_published: !c.is_published,
+      });
+      setCourses((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+      if (selectedCourse?.id === updated.id) setSelectedCourse(updated);
+      showFeedback('success', `Course ${updated.is_published ? 'published' : 'moved to draft'}.`);
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Could not toggle publish status.');
     }
+  };
 
-    setIsSaving(true);
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourseForm.title.trim()) return;
+    setIsSavingOverview(true);
+    try {
+      const created = await apiClient.post<CourseItem>('/admin-panel/courses/', {
+        title: newCourseForm.title.trim(),
+        price: Number(newCourseForm.price || 0),
+        classes: newCourseForm.classes,
+        is_published: newCourseForm.is_published,
+        allow_self_enrollment: true,
+      });
+      setCourses((prev) => [created, ...prev]);
+      setIsNewCourseModalOpen(false);
+      setNewCourseForm({ title: '', price: '0', classes: [], is_published: false });
+      setSelectedCourse(created);
+      setWorkspaceTab('overview');
+      showFeedback('success', `Created course "${created.title}".`);
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to create course.');
+    } finally {
+      setIsSavingOverview(false);
+    }
+  };
+
+  const handleDeleteCourse = async () => {
+    if (!deleteCourseTarget) return;
+    setIsDeletingCourse(true);
+    try {
+      await apiClient.delete(`/admin-panel/courses/${deleteCourseTarget.id}/`);
+      setCourses((prev) => prev.filter((c) => c.id !== deleteCourseTarget.id));
+      if (selectedCourse?.id === deleteCourseTarget.id) setSelectedCourse(null);
+      setDeleteCourseTarget(null);
+      showFeedback('success', 'Course deleted.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete course.');
+    } finally {
+      setIsDeletingCourse(false);
+    }
+  };
+
+  // Inline + Subject / Chapter inside Content Tree
+  const handleInlineAddSubject = async (classId: string) => {
+    if (!selectedCourse || !inlineSubjName.trim()) return;
+    try {
+      await apiClient.post(`/admin-panel/courses/${selectedCourse.id}/add-subject/`, {
+        academic_class: classId,
+        name: inlineSubjName.trim(),
+      });
+      setAddingSubjForClass(null);
+      setInlineSubjName('');
+      await loadCourseTree(selectedCourse.id);
+      showFeedback('success', 'Subject added to course.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to add subject.');
+    }
+  };
+
+  const handleInlineAddChapter = async (cls: CourseTreeClass, subjId: number, subjName: string) => {
+    if (!selectedCourse || !inlineChapName.trim()) return;
+    try {
+      const ch = await apiClient.post<{ id: string; name: string }>(
+        `/admin-panel/courses/${selectedCourse.id}/add-chapter/`,
+        { subject: subjId, name: inlineChapName.trim() }
+      );
+      setAddingChapForSubj(null);
+      setInlineChapName('');
+      await loadCourseTree(selectedCourse.id);
+      if (ch?.id) {
+        setSelectedLoc({
+          courseId: selectedCourse.id,
+          courseTitle: selectedCourse.title,
+          classId: cls.id,
+          className: cls.name,
+          subjectId: subjId,
+          subjectName: subjName,
+          chapterId: ch.id,
+          chapterName: ch.name,
+        });
+      }
+      showFeedback('success', 'Chapter added to course.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to add chapter.');
+    }
+  };
+
+  // Open LocationPickerModal before opening Add Form
+  const handleTriggerAdd = (kind: ChapterTab) => {
+    setPickerOpenFor(kind);
+    setChangingFormLoc(false);
+  };
+
+  const openFormWithLocation = (kind: ChapterTab, loc: LocationPickerResult) => {
+    setSelectedLoc(loc);
+    setPendingLoc(loc);
+    setActiveChapterTab(kind);
+
+    if (kind === 'MODULES' || kind === 'SHORT_NOTES') {
+      setEditingPdfItem(null);
+      setPdfForm({
+        title: '',
+        description: '',
+        order: (kind === 'MODULES' ? modulesList.length : notesList.length) + 1,
+        is_free_preview: false,
+        is_published: true,
+        pdf_asset: null,
+        pdf_asset_details: null,
+      });
+      setPdfModalKind(kind);
+    } else if (kind === 'LECTURES') {
+      setEditingLecture(null);
+      resetUpload();
+      setPendingVideoFile(null);
+      setLectureForm({
+        title: '',
+        lecture_number: lecturesList.length + 1,
+        description: '',
+        is_published: true,
+        videoMode: 'YOUTUBE',
+        youtubeUrl: '',
+      });
+      setIsLectureModalOpen(true);
+    } else if (kind === 'DPP') {
+      setEditingDpp(null);
+      setDppForm({
+        title: `${loc.chapterName} DPP ${dppsList.length + 1}`,
+        dpp_number: dppsList.length + 1,
+        duration_minutes: 30,
+        description: '',
+        is_published: true,
+        question_ids: [],
+      });
+      loadQuestionsForDpp(loc.chapterId);
+      setIsDppModalOpen(true);
+    }
+  };
+
+  // Save Module / Short Note
+  const handleSavePdfItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourse || !pendingLoc || !pdfModalKind) return;
+    setIsSavingItem(true);
     try {
       const payload = {
-        title: formData.title.trim(),
-        subtitle: formData.subtitle.trim(),
-        description: formData.description.trim(),
-        thumbnail_url: formData.thumbnail_url.trim() || '/images/hero/slide-1.jpg',
-        exam_type: formData.exam_type,
-        price: numPrice,
-        original_price: numOriginalPrice,
-        discount_badge: formData.discount_badge.trim(),
-        is_free: numPrice === 0,
-        features: formData.features,
-        start_date: formData.start_date || null,
-        end_date: formData.end_date || null,
-        is_published: formData.is_published,
-        allow_self_enrollment: formData.allow_self_enrollment,
-        classes: formData.classes,
-        subjects: formData.subjects,
+        course: selectedCourse.id,
+        section_type: pdfModalKind,
+        subject: pendingLoc.subjectId,
+        chapter: pendingLoc.chapterId,
+        title: pdfForm.title.trim(),
+        description: pdfForm.description.trim(),
+        order: Number(pdfForm.order || 1),
+        is_free_preview: pdfForm.is_free_preview,
+        is_published: pdfForm.is_published,
+        pdf_asset: pdfForm.pdf_asset,
+        viewer_mode: 'STRONG',
+      };
+      if (editingPdfItem) {
+        await apiClient.patch(`/course-content/admin/items/${editingPdfItem.id}/`, payload);
+      } else {
+        await apiClient.post('/course-content/admin/items/', payload);
+      }
+      setPdfModalKind(null);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, pendingLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', `${pdfModalKind === 'MODULES' ? 'Module' : 'Short Note'} saved.`);
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save PDF item.');
+    } finally {
+      setIsSavingItem(false);
+    }
+  };
+
+  const handleDeletePdfItem = async (itemId: string) => {
+    if (!selectedCourse || !selectedLoc) return;
+    try {
+      await apiClient.delete(`/course-content/admin/items/${itemId}/`);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, selectedLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', 'Item deleted.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete item.');
+    }
+  };
+
+  // Save Lecture
+  const handleSaveLecture = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourse || !pendingLoc) return;
+    setIsSavingItem(true);
+    try {
+      let videoId: string | null = editingLecture?.video?.id || null;
+      if (lectureForm.videoMode === 'YOUTUBE' && lectureForm.youtubeUrl.trim()) {
+        const ytId = extractYoutubeId(lectureForm.youtubeUrl);
+        if (!ytId) {
+          showFeedback('error', 'Invalid YouTube URL or 11-character video ID.');
+          setIsSavingItem(false);
+          return;
+        }
+        const createdVid = await apiClient.post<{ id: string }>('/admin-panel/videos/', {
+          title: lectureForm.title.trim(),
+          video_source_type: 'YOUTUBE',
+          youtube_video_id: ytId,
+          status: 'READY',
+          is_published: true,
+        });
+        videoId = createdVid.id;
+      }
+
+      const lecturePayload = {
+        course: selectedCourse.id,
+        chapter: pendingLoc.chapterId,
+        lecture_number: Number(lectureForm.lecture_number || 1),
+        title: lectureForm.title.trim(),
+        description: lectureForm.description.trim(),
+        is_published: lectureForm.is_published,
+        ...(videoId ? { video_id: videoId } : {}),
       };
 
-      if (editingId) {
-        await apiClient.patch(`/admin-panel/courses/${editingId}/`, payload);
-        setFeedback({ type: 'success', message: 'Course updated successfully.' });
-      } else {
-        await apiClient.post('/admin-panel/courses/', payload);
-        setFeedback({ type: 'success', message: 'Course created successfully.' });
+      const savedLecture = editingLecture
+        ? await apiClient.patch<LectureItem>(`/admin-panel/lectures/${editingLecture.id}/`, lecturePayload)
+        : await apiClient.post<LectureItem>('/admin-panel/lectures/', lecturePayload);
+
+      if (lectureForm.videoMode === 'UPLOAD' && pendingVideoFile && savedLecture?.id) {
+        await startVideoUpload(pendingVideoFile, lectureForm.title.trim(), savedLecture.id);
       }
-      setIsModalOpen(false);
-      fetchData();
-    } catch (err: unknown) {
-      let message = 'Failed to save course.';
-      const errorsMap: Record<string, string> = {};
-      if (err instanceof ApiError) {
-        if (err.data && typeof err.data === 'object') {
-          const fieldEntries = Object.entries(err.data as Record<string, unknown>).filter(
-            ([k]) => !['status_code', 'detail'].includes(k)
-          );
-          if (fieldEntries.length > 0) {
-            message = fieldEntries
-              .map(([k, v]) => {
-                const label = k.charAt(0).toUpperCase() + k.slice(1);
-                let text = Array.isArray(v) ? v.join(' ') : String(v);
-                if (k === 'classes' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
-                  text = 'Please select valid academic classes.';
-                } else if (k === 'subjects' && (text.includes('Invalid pk') || text.includes('does not exist'))) {
-                  text = 'Please select valid subjects.';
-                }
-                return `${label}: ${text}`;
-              })
-              .join(' | ');
-          } else {
-            message = err.message || `API Error (${err.status})`;
-          }
-        } else {
-          message = err.message || `API Error (${err.status})`;
-        }
-      } else if (err instanceof Error) {
-        message = err.message;
-      }
-      setFieldErrors(errorsMap);
-      setFeedback({ type: 'error', message });
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this course? Enrolled students will lose access.')) return;
-    try {
-      await apiClient.delete(`/admin-panel/courses/${id}/`);
-      setFeedback({ type: 'success', message: 'Course deleted successfully.' });
-      fetchData();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to delete course.';
-      setFeedback({ type: 'error', message });
-    }
-  };
-
-  const handleToggleStatus = async (course: CourseItem) => {
-    const nextPublished = !course.is_published;
-    try {
-      await apiClient.patch(`/admin-panel/courses/${course.id}/`, {
-        is_published: nextPublished,
-      });
-      fetchData();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to update course status.';
-      setFeedback({ type: 'error', message });
-    }
-  };
-
-  const loadStudentsForEnroll = async (query = '') => {
-    setIsSearchingStudents(true);
-    try {
-      const endpoint = query.trim()
-        ? `/admin-panel/students/?search=${encodeURIComponent(query.trim())}`
-        : '/admin-panel/students/';
-      const res = await apiClient.get<Array<{ id: string; email: string; first_name: string; last_name: string; username: string }>>(endpoint);
-      const list = asList<{ id: string; email: string; first_name: string; last_name: string; username: string }>(res);
-      setAllStudentsList(
-        list.map((s) => ({
-          id: s.id,
-          email: s.email,
-          name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || s.username || s.email,
-        }))
-      );
+      setIsLectureModalOpen(false);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, pendingLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', 'Lecture saved.');
     } catch (err) {
-      console.error('[loadStudentsForEnroll error]', err);
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save lecture.');
     } finally {
-      setIsSearchingStudents(false);
+      setIsSavingItem(false);
     }
   };
 
-  const openStudentsModal = async (course: CourseItem) => {
-    setSelectedCourseForStudents(course);
-    setIsLoadingStudents(true);
-    setSelectedStudentToEnroll('');
-    setStudentSearchQuery('');
-    loadStudentsForEnroll('');
+  const handleDeleteLecture = async (lectureId: string) => {
+    if (!selectedCourse || !selectedLoc) return;
     try {
-      const data = await apiClient.get<EnrolledStudent[]>(`/admin-panel/courses/${course.id}/students/`);
-      setEnrolledStudents(asList<EnrolledStudent>(data));
-    } catch (err: unknown) {
-      console.error('[openStudentsModal error]', err);
-      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to load enrolled students.';
-      setFeedback({ type: 'error', message: msg });
-    } finally {
-      setIsLoadingStudents(false);
+      await apiClient.delete(`/admin-panel/lectures/${lectureId}/`);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, selectedLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', 'Lecture deleted.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete lecture.');
     }
   };
 
-  const handleEnrollStudent = async (e: React.FormEvent) => {
+  // Save DPP (Interactive Question-by-Question, NO PDF)
+  const handleSaveDpp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourseForStudents || !selectedStudentToEnroll) return;
-    setIsEnrollingStudent(true);
+    if (!selectedCourse || !pendingLoc) return;
+    setIsSavingItem(true);
     try {
-      await apiClient.post(`/admin-panel/courses/${selectedCourseForStudents.id}/enroll-student/`, {
-        user_id: selectedStudentToEnroll,
-      });
-      setFeedback({ type: 'success', message: 'Student enrolled in course successfully.' });
-      setSelectedStudentToEnroll('');
-      openStudentsModal(selectedCourseForStudents);
-      fetchData();
-    } catch (err: unknown) {
-      console.error('[handleEnrollStudent error]', err);
-      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to enroll student.';
-      setFeedback({ type: 'error', message: msg });
+      const payload = {
+        course: selectedCourse.id,
+        chapter: pendingLoc.chapterId,
+        dpp_number: Number(dppForm.dpp_number || 1),
+        title: dppForm.title.trim(),
+        description: dppForm.description.trim(),
+        duration_minutes: Number(dppForm.duration_minutes || 30),
+        is_published: dppForm.is_published,
+        question_ids: dppForm.question_ids,
+      };
+      if (editingDpp) {
+        await apiClient.patch(`/admin-panel/dpps/${editingDpp.id}/`, payload);
+      } else {
+        await apiClient.post('/admin-panel/dpps/', payload);
+      }
+      setIsDppModalOpen(false);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, pendingLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', 'Interactive DPP saved.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save DPP.');
     } finally {
-      setIsEnrollingStudent(false);
+      setIsSavingItem(false);
     }
   };
 
-  const handleUnenrollStudent = async (studentId: string) => {
-    if (!selectedCourseForStudents) return;
-    if (!confirm('Are you sure you want to un-enroll this student?')) return;
+  const handleDeleteDpp = async (dppId: string) => {
+    if (!selectedCourse || !selectedLoc) return;
     try {
-      await apiClient.post(`/admin-panel/courses/${selectedCourseForStudents.id}/unenroll-student/`, {
-        user_id: studentId,
-      });
-      setFeedback({ type: 'success', message: 'Student un-enrolled from course.' });
-      openStudentsModal(selectedCourseForStudents);
-      fetchData();
-    } catch (err: unknown) {
-      console.error('[handleUnenrollStudent error]', err);
-      const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to un-enroll student.';
-      setFeedback({ type: 'error', message: msg });
+      await apiClient.delete(`/admin-panel/dpps/${dppId}/`);
+      await Promise.all([
+        loadChapterContent(selectedCourse.id, selectedLoc.chapterId),
+        loadCourseTree(selectedCourse.id),
+      ]);
+      showFeedback('success', 'DPP deleted.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete DPP.');
     }
   };
 
+  const filteredCourses = courses.filter((c) =>
+    c.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+  );
+
+  // =========================================================================
+  // RENDER: COURSE WORKSPACE VIEW [Overview | Content]
+  // =========================================================================
+  if (selectedCourse) {
+    return (
+      <div className="space-y-5 max-w-7xl mx-auto pb-16">
+        {feedback && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.message}</span>
+          </div>
+        )}
+
+        {/* Workspace Top Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+          <div className="flex items-center gap-3">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSelectedCourse(null);
+                setSelectedLoc(null);
+              }}
+              className="border-slate-700 text-slate-300 gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Courses
+            </Button>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-slate-100">{selectedCourse.title}</h1>
+                <Badge
+                  className={
+                    selectedCourse.is_published
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  }
+                >
+                  {selectedCourse.is_published ? 'Published' : 'Draft'}
+                </Badge>
+              </div>
+              <p className="text-xs text-slate-400">
+                ₹{selectedCourse.price} · {selectedCourse.enrolled_count || 0} enrolled · Classes:{' '}
+                {(selectedCourse.classes_names || []).join(', ') || 'None selected'}
+              </p>
+            </div>
+          </div>
+
+          {/* Overview | Content Tabs */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('overview')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                workspaceTab === 'overview'
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('content')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                workspaceTab === 'content'
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Content
+            </button>
+          </div>
+        </div>
+
+        {/* OVERVIEW TAB */}
+        {workspaceTab === 'overview' && (
+          <form onSubmit={handleSaveOverview} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <Card className="lg:col-span-2 p-6 bg-slate-900 border-slate-800 space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Course Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={overviewForm.title}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, title: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Price (INR ₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={overviewForm.price}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, price: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Original MRP (optional)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={overviewForm.original_price}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, original_price: e.target.value })}
+                    placeholder="e.g. 9999"
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Exam Tag</label>
+                  <select
+                    value={overviewForm.exam}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, exam: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">All / General</option>
+                    {examOptions.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Category</label>
+                  <select
+                    value={overviewForm.category}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, category: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">Uncategorized</option>
+                    {categoryOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Subtitle</label>
+                  <input
+                    type="text"
+                    value={overviewForm.subtitle}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, subtitle: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Description</label>
+                  <textarea
+                    rows={3}
+                    value={overviewForm.description}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, description: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+              </div>
+
+              {/* Eligible Classes Checkboxes */}
+              <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Eligible Classes (tick one or more)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {classOptions.map((cls) => {
+                    const checked = overviewForm.classes.includes(cls.id);
+                    return (
+                      <label
+                        key={cls.id}
+                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer flex items-center gap-2 transition-all ${
+                          checked
+                            ? 'bg-brand-500/15 border-brand-500/50 text-white'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setOverviewForm((prev) => ({
+                              ...prev,
+                              classes: e.target.checked
+                                ? [...prev.classes, cls.id]
+                                : prev.classes.filter((id) => id !== cls.id),
+                            }));
+                          }}
+                          className="rounded border-slate-700 bg-slate-900 text-brand-500"
+                        />
+                        <span>{cls.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end">
+                <Button
+                  type="submit"
+                  disabled={isSavingOverview || isUploadingCover}
+                  className="bg-brand-600 hover:bg-brand-500 text-white gap-2"
+                >
+                  {isSavingOverview ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  Save Overview
+                </Button>
+              </div>
+            </Card>
+
+            {/* Right Sidebar Settings & Cover */}
+            <div className="space-y-4">
+              <Card className="p-5 bg-slate-900 border-slate-800 space-y-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Visibility & Enrollment</h3>
+                <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-100">Publish Course</p>
+                    <p className="text-[11px] text-slate-400">Visible to students in catalog</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={overviewForm.is_published}
+                    onChange={(e) => setOverviewForm({ ...overviewForm, is_published: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-brand-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-100">Allow Self Enrollment</p>
+                    <p className="text-[11px] text-slate-400">Free courses allow 1-tap join</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={overviewForm.allow_self_enrollment}
+                    onChange={(e) =>
+                      setOverviewForm({ ...overviewForm, allow_self_enrollment: e.target.checked })
+                    }
+                    className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-brand-500"
+                  />
+                </label>
+              </Card>
+
+              <Card className="p-5 bg-slate-900 border-slate-800">
+                <CourseImageUploader
+                  value={overviewForm.thumbnail_url}
+                  onChange={(url) => setOverviewForm((prev) => ({ ...prev, thumbnail_url: url }))}
+                  onUploadingChange={setIsUploadingCover}
+                />
+              </Card>
+            </div>
+          </form>
+        )}
+
+        {/* CONTENT TAB */}
+        {workspaceTab === 'content' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: ONLY THIS COURSE's Class > Subject > Chapter Tree */}
+            <Card className="lg:col-span-4 p-4 bg-slate-900 border-slate-800 space-y-3 h-fit">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Course Syllabus Tree</h2>
+                  <p className="text-[11px] text-slate-500">Only classes, subjects &amp; chapters in this course</p>
+                </div>
+              </div>
+
+              {isLoadingTree ? (
+                <div className="py-10 flex justify-center text-slate-400">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                </div>
+              ) : courseTree.length === 0 ? (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center space-y-2">
+                  <p className="text-xs text-slate-300">No eligible classes ticked on this course.</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setWorkspaceTab('overview')}
+                    className="border-slate-700 text-xs"
+                  >
+                    Go to Overview &amp; Tick Classes
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {courseTree.map((cls) => {
+                    const clsOpen = !!expandedClasses[cls.id];
+                    return (
+                      <div key={cls.id} className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                        <div className="px-3 py-2 flex items-center justify-between gap-2 bg-slate-950">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedClasses((p) => ({ ...p, [cls.id]: !p[cls.id] }))}
+                            className="flex items-center gap-1.5 text-xs font-bold text-slate-100 flex-1 text-left"
+                          >
+                            {clsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                            <Layers className="w-3.5 h-3.5 text-brand-400" />
+                            <span>{cls.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandedClasses((p) => ({ ...p, [cls.id]: true }));
+                              setAddingSubjForClass(addingSubjForClass === cls.id ? null : cls.id);
+                              setInlineSubjName('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-brand-500/15 text-brand-300 hover:bg-brand-500/25 border border-brand-500/30"
+                          >
+                            <Plus className="w-3 h-3" /> Subject
+                          </button>
+                        </div>
+
+                        {clsOpen && (
+                          <div className="p-2 space-y-2">
+                            {addingSubjForClass === cls.id && (
+                              <div className="flex items-center gap-1.5 p-1.5 rounded-lg bg-slate-900 border border-brand-500/30">
+                                <input
+                                  type="text"
+                                  value={inlineSubjName}
+                                  onChange={(e) => setInlineSubjName(e.target.value)}
+                                  placeholder="Subject name (e.g. Physics)"
+                                  className="flex-1 bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white focus:outline-none"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleInlineAddSubject(cls.id);
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleInlineAddSubject(cls.id)}
+                                  className="h-6 px-2 text-[11px] bg-brand-600"
+                                >
+                                  Add
+                                </Button>
+                              </div>
+                            )}
+
+                            {cls.subjects.map((subj) => {
+                              const subjOpen = !!expandedSubjects[subj.id];
+                              return (
+                                <div
+                                  key={subj.id}
+                                  className="rounded-lg border border-slate-800/80 bg-slate-900/40 overflow-hidden"
+                                >
+                                  <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedSubjects((p) => ({ ...p, [subj.id]: !p[subj.id] }))
+                                      }
+                                      className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 flex-1 text-left"
+                                    >
+                                      {subjOpen ? (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5" />
+                                      )}
+                                      <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+                                      <span>{subj.name}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setExpandedSubjects((p) => ({ ...p, [subj.id]: true }));
+                                        setAddingChapForSubj(addingChapForSubj === subj.id ? null : subj.id);
+                                        setInlineChapName('');
+                                      }}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                                    >
+                                      <Plus className="w-3 h-3" /> Chapter
+                                    </button>
+                                  </div>
+
+                                  {subjOpen && (
+                                    <div className="px-2 pb-2 space-y-1">
+                                      {addingChapForSubj === subj.id && (
+                                        <div className="flex items-center gap-1.5 p-1.5 rounded bg-slate-950 border border-emerald-500/30">
+                                          <input
+                                            type="text"
+                                            value={inlineChapName}
+                                            onChange={(e) => setInlineChapName(e.target.value)}
+                                            placeholder="Chapter name"
+                                            className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-xs text-white focus:outline-none"
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleInlineAddChapter(cls, subj.id, subj.name);
+                                              }
+                                            }}
+                                          />
+                                          <Button
+                                            size="sm"
+                                            onClick={() => handleInlineAddChapter(cls, subj.id, subj.name)}
+                                            className="h-6 px-2 text-[11px] bg-emerald-600"
+                                          >
+                                            Add
+                                          </Button>
+                                        </div>
+                                      )}
+
+                                      {subj.chapters.map((ch) => {
+                                        const isActive = selectedLoc?.chapterId === ch.id;
+                                        return (
+                                          <button
+                                            key={ch.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setSelectedLoc({
+                                                courseId: selectedCourse.id,
+                                                courseTitle: selectedCourse.title,
+                                                classId: cls.id,
+                                                className: cls.name,
+                                                subjectId: subj.id,
+                                                subjectName: subj.name,
+                                                chapterId: ch.id,
+                                                chapterName: ch.name,
+                                              })
+                                            }
+                                            className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-all ${
+                                              isActive
+                                                ? 'bg-brand-500/20 border border-brand-500/50 text-white font-semibold'
+                                                : 'bg-slate-950/60 border border-slate-800/60 text-slate-300 hover:text-white'
+                                            }`}
+                                          >
+                                            <span className="truncate">{ch.name}</span>
+                                            {ch.counts && (
+                                              <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                                                {ch.counts.modules +
+                                                  ch.counts.lectures +
+                                                  ch.counts.dpps +
+                                                  ch.counts.short_notes}
+                                              </span>
+                                            )}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+
+            {/* Right: 4 Chapter Content Tabs (Modules | Lectures | DPP | Short Notes) */}
+            <Card className="lg:col-span-8 p-5 bg-slate-900 border-slate-800 space-y-4">
+              {!selectedLoc ? (
+                <div className="py-16 text-center space-y-3">
+                  <BookOpen className="w-10 h-10 text-slate-600 mx-auto" />
+                  <h3 className="text-sm font-bold text-slate-200">Select a Chapter or Add Content</h3>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    Pick any chapter on the left tree, or launch an Add button below using the Location Picker modal.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2 pt-2">
+                    <Button size="sm" onClick={() => handleTriggerAdd('MODULES')} className="bg-brand-600 gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> Module
+                    </Button>
+                    <Button size="sm" onClick={() => handleTriggerAdd('LECTURES')} className="bg-indigo-600 gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> Lecture
+                    </Button>
+                    <Button size="sm" onClick={() => handleTriggerAdd('DPP')} className="bg-emerald-600 gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> DPP
+                    </Button>
+                    <Button size="sm" onClick={() => handleTriggerAdd('SHORT_NOTES')} className="bg-amber-600 gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> Short Note
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Chapter Breadcrumb & Tabs */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                    <div>
+                      <p className="text-[11px] text-brand-400 font-semibold">
+                        {selectedLoc.className} &gt; {selectedLoc.subjectName}
+                      </p>
+                      <h2 className="text-lg font-bold text-white">{selectedLoc.chapterName}</h2>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      onClick={() => handleTriggerAdd(activeChapterTab)}
+                      className="bg-brand-600 hover:bg-brand-500 text-white gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {activeChapterTab === 'MODULES'
+                        ? 'Add Module (PDF)'
+                        : activeChapterTab === 'LECTURES'
+                          ? 'Add Lecture'
+                          : activeChapterTab === 'DPP'
+                            ? 'Add DPP'
+                            : 'Add Short Note (PDF)'}
+                    </Button>
+                  </div>
+
+                  {/* Four Content Tabs */}
+                  <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
+                    {(
+                      [
+                        { id: 'MODULES', label: `Modules (${modulesList.length})`, icon: FileText },
+                        { id: 'LECTURES', label: `Lectures (${lecturesList.length})`, icon: Video },
+                        { id: 'DPP', label: `DPP (${dppsList.length})`, icon: HelpCircle },
+                        { id: 'SHORT_NOTES', label: `Short Notes (${notesList.length})`, icon: BookOpen },
+                      ] as const
+                    ).map((tab) => {
+                      const Icon = tab.icon;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveChapterTab(tab.id)}
+                          className={`flex-1 min-w-[120px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                            activeChapterTab === tab.id
+                              ? 'bg-brand-600 text-white shadow'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {isLoadingChapterItems ? (
+                    <div className="py-12 flex justify-center text-slate-400">
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {/* MODULES / SHORT NOTES LIST */}
+                      {(activeChapterTab === 'MODULES' || activeChapterTab === 'SHORT_NOTES') &&
+                        (() => {
+                          const list = activeChapterTab === 'MODULES' ? modulesList : notesList;
+                          if (list.length === 0) {
+                            return (
+                              <p className="text-xs text-slate-400 py-8 text-center">
+                                No {activeChapterTab === 'MODULES' ? 'Modules' : 'Short Notes'} added yet.
+                              </p>
+                            );
+                          }
+                          return list.map((item) => (
+                            <div
+                              key={item.id}
+                              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <FileText className="w-4 h-4 text-brand-400 shrink-0" />
+                                  <span className="text-sm font-semibold text-slate-100 truncate">{item.title}</span>
+                                  {item.is_free_preview && (
+                                    <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]">
+                                      Free Preview
+                                    </Badge>
+                                  )}
+                                  {!item.is_published && (
+                                    <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px]">
+                                      Draft
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  {item.pdf_asset_details
+                                    ? `Protected PDF: ${item.pdf_asset_details.original_filename}`
+                                    : 'No PDF attached'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {item.pdf_asset_details && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setPreviewDocItem(item)}
+                                    className="h-8 text-xs border-slate-700 text-slate-200 gap-1"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" /> View
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setPendingLoc(selectedLoc);
+                                    setEditingPdfItem(item);
+                                    setPdfForm({
+                                      title: item.title,
+                                      description: item.description || '',
+                                      order: item.order || 1,
+                                      is_free_preview: item.is_free_preview,
+                                      is_published: item.is_published,
+                                      pdf_asset: item.pdf_asset || null,
+                                      pdf_asset_details: item.pdf_asset_details || null,
+                                    });
+                                    setPdfModalKind(activeChapterTab);
+                                  }}
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-white"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleDeletePdfItem(item.id)}
+                                  className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                          ));
+                        })()}
+
+                      {/* LECTURES LIST */}
+                      {activeChapterTab === 'LECTURES' &&
+                        (lecturesList.length === 0 ? (
+                          <p className="text-xs text-slate-400 py-8 text-center">No lectures added yet.</p>
+                        ) : (
+                          lecturesList.map((lec) => (
+                            <div
+                              key={lec.id}
+                              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <Video className="w-4 h-4 text-indigo-400 shrink-0" />
+                                  <span className="text-sm font-semibold text-slate-100 truncate">
+                                    #{lec.lecture_number} · {lec.title}
+                                  </span>
+                                  {lec.video?.used_in_courses_label && (
+                                    <Badge variant="outline" className="text-[10px] border-slate-700 text-slate-300">
+                                      {lec.video.used_in_courses_label}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  {lec.video
+                                    ? `${lec.video.video_source_type}: ${lec.video.title}`
+                                    : 'No video linked yet'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setPendingLoc(selectedLoc);
+                                    setEditingLecture(lec);
+                                    setPendingVideoFile(null);
+                                    resetUpload();
+                                    setLectureForm({
+                                      title: lec.title,
+                                      lecture_number: lec.lecture_number,
+                                      description: lec.description || '',
+                                      is_published: lec.is_published,
+                                      videoMode:
+                                        lec.video?.video_source_type === 'R2_VIDEO' ? 'UPLOAD' : 'YOUTUBE',
+                                      youtubeUrl: lec.video?.youtube_video_id || '',
+                                    });
+                                    setIsLectureModalOpen(true);
+                                  }}
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-white"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleDeleteLecture(lec.id)}
+                                  className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                          ))
+                        ))}
+
+                      {/* DPP LIST (Question by question, never PDF) */}
+                      {activeChapterTab === 'DPP' &&
+                        (dppsList.length === 0 ? (
+                          <p className="text-xs text-slate-400 py-8 text-center">
+                            No interactive DPPs added yet.
+                          </p>
+                        ) : (
+                          dppsList.map((dpp) => (
+                            <div
+                              key={dpp.id}
+                              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <HelpCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                                  <span className="text-sm font-semibold text-slate-100 truncate">
+                                    DPP #{dpp.dpp_number} · {dpp.title}
+                                  </span>
+                                  <Badge className="bg-emerald-500/10 text-emerald-300 border-emerald-500/30 text-[10px]">
+                                    {dpp.questions_count} Qs · Interactive
+                                  </Badge>
+                                </div>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                  {dpp.duration_minutes} mins · {dpp.is_published ? 'Published' : 'Draft'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setPendingLoc(selectedLoc);
+                                    setEditingDpp(dpp);
+                                    loadQuestionsForDpp(selectedLoc.chapterId);
+                                    setDppForm({
+                                      title: dpp.title,
+                                      dpp_number: dpp.dpp_number,
+                                      duration_minutes: dpp.duration_minutes,
+                                      description: dpp.description || '',
+                                      is_published: dpp.is_published,
+                                      question_ids: (dpp.dpp_questions || []).map((dq) => dq.question),
+                                    });
+                                    setIsDppModalOpen(true);
+                                  }}
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-white"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleDeleteDpp(dpp.id)}
+                                  className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                          ))
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </Card>
+          </div>
+        )}
+
+        {/* REUSABLE LOCATION PICKER MODAL */}
+        <LocationPickerModal
+          isOpen={!!pickerOpenFor || changingFormLoc}
+          onClose={() => {
+            setPickerOpenFor(null);
+            setChangingFormLoc(false);
+          }}
+          courseId={selectedCourse.id}
+          courseTitle={selectedCourse.title}
+          initialClassId={selectedLoc?.classId}
+          initialSubjectId={selectedLoc?.subjectId}
+          initialChapterId={selectedLoc?.chapterId}
+          title={
+            changingFormLoc
+              ? 'Change Target Location'
+              : `Select Location for ${
+                  pickerOpenFor === 'MODULES'
+                    ? 'Module'
+                    : pickerOpenFor === 'LECTURES'
+                      ? 'Lecture'
+                      : pickerOpenFor === 'DPP'
+                        ? 'Interactive DPP'
+                        : 'Short Note'
+                }`
+          }
+          onSelect={(loc) => {
+            if (changingFormLoc) {
+              setPendingLoc(loc);
+              setChangingFormLoc(false);
+            } else if (pickerOpenFor) {
+              openFormWithLocation(pickerOpenFor, loc);
+              setPickerOpenFor(null);
+            }
+          }}
+        />
+
+        {/* MODULE / SHORT NOTE ADD/EDIT MODAL */}
+        {pdfModalKind && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <Card className="w-full max-w-lg bg-slate-900 border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">
+                  {editingPdfItem ? 'Edit' : 'Add'} {pdfModalKind === 'MODULES' ? 'Module' : 'Short Note'} (View-Only PDF)
+                </h3>
+                <button type="button" onClick={() => setPdfModalKind(null)} className="text-slate-400 hover:text-white">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {pendingLoc && (
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-300 truncate flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-brand-400 shrink-0" />
+                    {pendingLoc.className} &gt; {pendingLoc.subjectName} &gt; {pendingLoc.chapterName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChangingFormLoc(true)}
+                    className="text-brand-400 hover:underline font-semibold shrink-0"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSavePdfItem} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={pdfForm.title}
+                    onChange={(e) => setPdfForm({ ...pdfForm, title: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  />
+                </div>
+
+                <FileUploader
+                  kind="PDF"
+                  label="Protected PDF File (Watermarked, View-Only)"
+                  currentAsset={pdfForm.pdf_asset_details}
+                  onSuccess={(asset) =>
+                    setPdfForm((prev) => ({ ...prev, pdf_asset: asset.id, pdf_asset_details: asset }))
+                  }
+                  onClear={() => setPdfForm((prev) => ({ ...prev, pdf_asset: null, pdf_asset_details: null }))}
+                />
+
+                <div className="flex items-center gap-6">
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pdfForm.is_free_preview}
+                      onChange={(e) => setPdfForm({ ...pdfForm, is_free_preview: e.target.checked })}
+                    />
+                    Free Preview
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pdfForm.is_published}
+                      onChange={(e) => setPdfForm({ ...pdfForm, is_published: e.target.checked })}
+                    />
+                    Published
+                  </label>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setPdfModalKind(null)} className="border-slate-700">
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isSavingItem} className="bg-brand-600 hover:bg-brand-500 text-white">
+                    {isSavingItem ? 'Saving...' : 'Save'}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          </div>
+        )}
+
+        {/* LECTURE ADD/EDIT MODAL */}
+        {isLectureModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <Card className="w-full max-w-lg bg-slate-900 border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">{editingLecture ? 'Edit Lecture' : 'Add Lecture'}</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsLectureModalOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {pendingLoc && (
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-300 truncate flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-brand-400 shrink-0" />
+                    {pendingLoc.className} &gt; {pendingLoc.subjectName} &gt; {pendingLoc.chapterName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChangingFormLoc(true)}
+                    className="text-brand-400 hover:underline font-semibold shrink-0"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveLecture} className="space-y-3.5">
+                <div className="grid grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">#</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={lectureForm.lecture_number}
+                      onChange={(e) => setLectureForm({ ...lectureForm, lecture_number: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Lecture Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={lectureForm.title}
+                      onChange={(e) => setLectureForm({ ...lectureForm, title: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLectureForm({ ...lectureForm, videoMode: 'YOUTUBE' })}
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${
+                      lectureForm.videoMode === 'YOUTUBE'
+                        ? 'bg-brand-500/20 border-brand-500 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    YouTube URL / ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLectureForm({ ...lectureForm, videoMode: 'UPLOAD' })}
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${
+                      lectureForm.videoMode === 'UPLOAD'
+                        ? 'bg-brand-500/20 border-brand-500 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    Upload Video to R2
+                  </button>
+                </div>
+
+                {lectureForm.videoMode === 'YOUTUBE' ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">YouTube Video URL or ID</label>
+                    <input
+                      type="text"
+                      value={lectureForm.youtubeUrl}
+                      onChange={(e) => setLectureForm({ ...lectureForm, youtubeUrl: e.target.value })}
+                      placeholder="https://www.youtube.com/watch?v=... or 11-char ID"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-300">Select Video File (MP4/WebM)</label>
+                    <input
+                      type="file"
+                      accept="video/*"
+                      onChange={(e) => setPendingVideoFile(e.target.files?.[0] || null)}
+                      className="text-xs text-slate-300 w-full"
+                    />
+                    {videoUploadState.isUploading && (
+                      <div className="text-xs text-brand-300 flex items-center gap-2">
+                        <Upload className="w-3.5 h-3.5 animate-pulse" />
+                        <span>Uploading... {videoUploadState.progressPercent}%</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setIsLectureModalOpen(false)}
+                    className="border-slate-700"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isSavingItem || videoUploadState.isUploading}
+                    className="bg-brand-600 hover:bg-brand-500 text-white"
+                  >
+                    {isSavingItem ? 'Saving...' : 'Save Lecture'}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          </div>
+        )}
+
+        {/* INTERACTIVE DPP ADD/EDIT MODAL */}
+        {isDppModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <Card className="w-full max-w-2xl bg-slate-900 border-slate-800 p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">
+                  {editingDpp ? 'Edit Interactive DPP' : 'Create Interactive DPP (Question-by-Question)'}
+                </h3>
+                <button type="button" onClick={() => setIsDppModalOpen(false)} className="text-slate-400 hover:text-white">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {pendingLoc && (
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-300 truncate flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-brand-400 shrink-0" />
+                    {pendingLoc.className} &gt; {pendingLoc.subjectName} &gt; {pendingLoc.chapterName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChangingFormLoc(true)}
+                    className="text-brand-400 hover:underline font-semibold shrink-0"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveDpp} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">DPP Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={dppForm.title}
+                      onChange={(e) => setDppForm({ ...dppForm, title: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Duration (mins)</label>
+                    <input
+                      type="number"
+                      min={5}
+                      value={dppForm.duration_minutes}
+                      onChange={(e) => setDppForm({ ...dppForm, duration_minutes: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Attach Questions ({dppForm.question_ids.length} selected · interactive only, no PDF)
+                  </label>
+                  <div className="max-h-56 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-800/70">
+                    {allQuestions.map((q) => {
+                      const checked = dppForm.question_ids.includes(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className="flex items-start gap-2.5 p-2.5 text-xs hover:bg-slate-900/60 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setDppForm((prev) => ({
+                                ...prev,
+                                question_ids: e.target.checked
+                                  ? [...prev.question_ids, q.id]
+                                  : prev.question_ids.filter((id) => id !== q.id),
+                              }));
+                            }}
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-slate-200 line-clamp-2">{q.question_text}</p>
+                            <p className="text-[10px] text-slate-500 mt-0.5">
+                              {q.question_type} · {q.difficulty} {q.chapter_name ? `· ${q.chapter_name}` : ''}
+                            </p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setIsDppModalOpen(false)} className="border-slate-700">
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isSavingItem} className="bg-emerald-600 hover:bg-emerald-500 text-white">
+                    {isSavingItem ? 'Saving...' : 'Save DPP'}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+          </div>
+        )}
+
+        {/* SECURE PDF PREVIEW MODAL */}
+        {previewDocItem && (
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-5xl">
+              <SecureDocumentViewer itemId={previewDocItem.id} onClose={() => setPreviewDocItem(null)} />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER: COURSE LIST VIEW
+  // =========================================================================
   return (
-    <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6 max-w-7xl mx-auto pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-            <GraduationCap className="w-6 h-6 text-brand-400" />
-            Course Management
+          <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2.5">
+            <GraduationCap className="w-6 h-6 text-brand-400" /> Courses
           </h1>
-          <p className="text-sm text-slate-400">
-            Create academic courses, set pricing and admissions rules, and manage student enrollments.
+          <p className="text-xs text-slate-400 mt-1">
+            Open any course to manage Overview (eligible classes, pricing, publish) and Content (Modules, Lectures, DPP, Short Notes).
           </p>
         </div>
-        <Button onClick={openCreateModal} className="bg-brand-500 hover:bg-brand-600 text-white shrink-0">
-          <Plus className="w-4 h-4 mr-2" />
-          Create New Course
+
+        <Button
+          onClick={() => setIsNewCourseModalOpen(true)}
+          className="bg-brand-600 hover:bg-brand-500 text-white gap-1.5"
+        >
+          <Plus className="w-4 h-4" /> Create Course
         </Button>
       </div>
 
       {feedback && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm border ${feedback.type === 'success'
-            ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-            : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-            }`}
+          className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
+            feedback.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+          }`}
         >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? <CheckCircle className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
-            {feedback.message}
-          </div>
-          <button onClick={() => setFeedback(null)} className="text-xs opacity-70 hover:opacity-100 uppercase">
-            Dismiss
-          </button>
+          <span>{feedback.message}</span>
         </div>
       )}
 
-      {/* Courses List */}
-      <Card className="bg-slate-900/50 border-slate-800 overflow-hidden">
-        {isLoading ? (
-          <div className="p-12 flex flex-col items-center justify-center text-slate-400 gap-3">
-            <Loader2 className="w-8 h-8 animate-spin text-brand-400" />
-            <p className="text-sm">Loading course programs...</p>
-          </div>
-        ) : courses.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
-            <GraduationCap className="w-12 h-12 mx-auto mb-3 opacity-30 text-slate-400" />
-            <p className="text-base font-medium text-slate-300">No courses created yet</p>
-            <p className="text-sm text-slate-500 mt-1">Create your first comprehensive course above.</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-800">
-            {courses.map((course) => (
-              <div
-                key={course.id}
-                className="p-5 hover:bg-slate-800/20 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-              >
-                <div className="flex items-start gap-4 flex-1 min-w-0">
-                  <div className="w-24 sm:w-32 aspect-video rounded-lg overflow-hidden border border-slate-800 bg-slate-950 shrink-0 hidden sm:block">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={course.thumbnail_url || course.image || '/images/hero/slide-1.jpg'}
-                      alt={course.title}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="space-y-2 flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant="outline" className="border-brand-500/30 text-brand-400 bg-brand-500/10 text-xs">
-                        {course.exam_type.replace('_', ' ')}
-                      </Badge>
-                      <button
-                        onClick={() => handleToggleStatus(course)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors ${
-                          course.is_published
-                            ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                            : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
-                        }`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full ${course.is_published ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                        {course.is_published ? 'PUBLISHED' : 'DRAFT'}
-                      </button>
-                      {course.allow_self_enrollment ? (
-                        <span className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-800/40">
-                          <Unlock className="w-3 h-3" /> Open Enrollment
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-amber-400 flex items-center gap-1 font-medium bg-amber-950/40 px-2 py-0.5 rounded border border-amber-800/40">
-                          <Lock className="w-3 h-3" /> Admin Enrolled Only
-                        </span>
-                      )}
-                    </div>
+      <div className="relative max-w-md">
+        <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search courses..."
+          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white focus:outline-none focus:border-brand-500"
+        />
+      </div>
 
-                    <h3 className="text-base font-bold text-slate-100">{course.title}</h3>
-                    {course.subtitle && <p className="text-xs text-slate-400">{course.subtitle}</p>}
-
-                    <div className="flex items-center gap-4 text-xs text-slate-400 pt-1 flex-wrap">
-                      <span className="text-slate-200 font-semibold">
-                        Price: {Number(course.price) === 0 ? 'FREE' : `₹${course.price}`}
-                        {Number(course.original_price) > 0 && (
-                          <span className="text-slate-500 line-through ml-1.5">₹{course.original_price}</span>
-                        )}
-                      </span>
-                      <span className="text-brand-400 flex items-center gap-1 font-semibold">
-                        <Users className="w-3.5 h-3.5" /> {course.enrolled_count} Enrolled Student{course.enrolled_count !== 1 ? 's' : ''}
-                      </span>
-                      {course.start_date && (
-                        <span className="text-slate-500 flex items-center gap-1 font-mono">
-                          <Calendar className="w-3.5 h-3.5" /> Starts {course.start_date}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+      {isLoadingCourses ? (
+        <div className="py-16 flex justify-center text-slate-400">
+          <Loader2 className="w-6 h-6 animate-spin" />
+        </div>
+      ) : filteredCourses.length === 0 ? (
+        <Card className="p-12 text-center bg-slate-900 border-slate-800 text-slate-400 text-sm">
+          No courses yet. Click &quot;Create Course&quot; to get started.
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredCourses.map((course) => (
+            <Card
+              key={course.id}
+              className="p-5 bg-slate-900 border-slate-800 hover:border-brand-500/40 transition-all flex flex-col justify-between gap-4"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCourse(course);
+                      setWorkspaceTab('overview');
+                    }}
+                    className="text-left text-base font-bold text-white hover:text-brand-400 transition-colors"
+                  >
+                    {course.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePublishCourse(course)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 flex items-center gap-1 ${
+                      course.is_published
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    }`}
+                  >
+                    {course.is_published ? <Unlock className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
+                    {course.is_published ? 'Published' : 'Draft'}
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-400">
+                  <span className="font-semibold text-slate-200">₹{course.price}</span>
+                  <span>·</span>
+                  <span>{course.enrolled_count || 0} students</span>
+                  {course.exam_name && (
+                    <>
+                      <span>·</span>
+                      <span>{course.exam_name}</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {(course.classes_names || []).map((cn) => (
+                    <Badge key={cn} variant="outline" className="text-[10px] border-slate-700 text-slate-300">
+                      {cn}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex gap-2">
                   <Button
+                    size="sm"
+                    onClick={() => {
+                      setSelectedCourse(course);
+                      setWorkspaceTab('overview');
+                    }}
                     variant="outline"
-                    size="sm"
-                    onClick={() => openStudentsModal(course)}
-                    className="border-slate-800 text-xs text-brand-400 hover:bg-brand-500/10"
+                    className="h-8 text-xs border-slate-700 text-slate-200"
                   >
-                    <UserPlus className="w-3.5 h-3.5 mr-1.5" />
-                    Enrol student manually ({course.enrolled_count})
+                    Overview
                   </Button>
                   <Button
-                    variant="ghost"
                     size="sm"
-                    onClick={() => openEditModal(course)}
-                    className="h-8 w-8 p-0 text-slate-400 hover:text-slate-100"
+                    onClick={() => {
+                      setSelectedCourse(course);
+                      setWorkspaceTab('content');
+                    }}
+                    className="h-8 text-xs bg-brand-600 hover:bg-brand-500 text-white"
                   >
-                    <Edit2 className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleDelete(course.id)}
-                    className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
-                  >
-                    <Trash2 className="w-4 h-4" />
+                    Content
                   </Button>
                 </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDeleteCourseTarget(course)}
+                  className="h-8 w-8 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
+            </Card>
+          ))}
+        </div>
+      )}
 
-      {/* Course Edit/Create Modal */}
-      {isModalOpen && (
+      {/* CREATE COURSE MODAL */}
+      {isNewCourseModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
-            <div className="p-6 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                <GraduationCap className="w-5 h-5 text-brand-400" />
-                {editingId ? 'Edit Course Details' : 'Create New Course'}
-              </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-200">✕</button>
+          <Card className="w-full max-w-md bg-slate-900 border-slate-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Create Course</h3>
+              <button
+                type="button"
+                onClick={() => setIsNewCourseModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-
-            {/* Tabs when editing an existing course */}
-            {editingId && (
-              <div className="flex border-b border-slate-800 px-6 bg-slate-950/40">
-                <button
-                  type="button"
-                  onClick={() => setModalTab('details')}
-                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors ${modalTab === 'details'
-                    ? 'border-brand-500 text-brand-400'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                    }`}
-                >
-                  Course Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalTab('test-series');
-                    loadTestSeries(editingId);
-                  }}
-                  className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 ${modalTab === 'test-series'
-                    ? 'border-brand-500 text-brand-400'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                    }`}
-                >
-                  <span>Test Series</span>
-                  {testSeriesList.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-brand-500/20 text-brand-400 font-bold">
-                      {testSeriesList.length}
-                    </span>
-                  )}
-                </button>
+            <form onSubmit={handleCreateCourse} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Course Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={newCourseForm.title}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, title: e.target.value })}
+                  placeholder="e.g. JEE Main & Advanced 2027 Batch"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                />
               </div>
-            )}
-
-            {modalTab === 'details' ? (
-              <form onSubmit={handleSave} className="p-6 overflow-y-auto space-y-4 flex-1">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.title}
-                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                    placeholder="e.g. JEE Main + Advanced 2025 Complete Preparation Program"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Subtitle / Tagline</label>
-                  <input
-                    type="text"
-                    value={formData.subtitle}
-                    onChange={(e) => setFormData({ ...formData, subtitle: e.target.value })}
-                    placeholder="e.g. Structured lectures, chapter notes, and mock tests for Class 11 & 12"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Description</label>
-                  <textarea
-                    rows={3}
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    placeholder="Comprehensive syllabus overview and course methodology..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-
-                {/* Dependent Classes Selection */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-medium text-slate-300">
-                      Enrolled Academic Classes
-                      <span className="ml-1.5 text-[11px] text-slate-500 font-normal">
-                        ({formData.classes.length} of {classesList.length} selected)
-                      </span>
-                    </label>
-                    {classesList.length > 0 && (
-                      <div className="flex items-center gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, classes: classesList.map((c) => String(c.id)) })}
-                          className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
-                        >
-                          Select All
-                        </button>
-                        <span className="text-slate-600">|</span>
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, classes: [] })}
-                          className="text-slate-400 hover:text-slate-200 transition-colors"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {classesList.length === 0 ? (
-                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
-                      <span>No academic classes found.</span>
-                      <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
-                        Create Classes in Modules →
-                      </Link>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
-                      {classesList.map((cls) => {
-                        const clsId = String(cls.id);
-                        const isSelected = formData.classes.includes(clsId);
-                        return (
-                          <button
-                            key={clsId}
-                            type="button"
-                            onClick={() => {
-                              const next = isSelected
-                                ? formData.classes.filter((id) => id !== clsId)
-                                : [...formData.classes, clsId];
-                              setFormData({ ...formData, classes: next });
-                            }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${isSelected
-                              ? 'bg-brand-500/20 text-brand-300 border-brand-500/50 shadow-sm'
-                              : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-slate-200'
-                              }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-brand-400' : 'bg-slate-600'}`} />
-                            <span>{cls.name}</span>
-                            {cls.code && <span className="text-[10px] opacity-60">({cls.code})</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {fieldErrors.classes && (
-                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.classes}</p>
-                  )}
-                </div>
-
-                {/* Dependent Subjects Selection */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-medium text-slate-300">
-                      Enrolled Subjects
-                      <span className="ml-1.5 text-[11px] text-slate-500 font-normal">
-                        ({formData.subjects.length} of {subjectsList.length} selected)
-                      </span>
-                    </label>
-                    {subjectsList.length > 0 && (
-                      <div className="flex items-center gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, subjects: subjectsList.map((s) => String(s.id)) })}
-                          className="text-brand-400 hover:text-brand-300 transition-colors font-medium"
-                        >
-                          Select All
-                        </button>
-                        <span className="text-slate-600">|</span>
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, subjects: [] })}
-                          className="text-slate-400 hover:text-slate-200 transition-colors"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {subjectsList.length === 0 ? (
-                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 flex items-center justify-between">
-                      <span>No subjects found.</span>
-                      <Link href="/admin/modules" className="text-brand-400 hover:underline font-semibold">
-                        Create Subjects in Modules →
-                      </Link>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2 p-3 bg-slate-950/50 border border-slate-800 rounded-xl max-h-36 overflow-y-auto">
-                      {subjectsList.map((sub) => {
-                        const subId = String(sub.id);
-                        const isSelected = formData.subjects.includes(subId);
-                        const label = sub.class_name ? `${sub.name} (${sub.class_name})` : sub.name;
-                        return (
-                          <button
-                            key={subId}
-                            type="button"
-                            onClick={() => {
-                              const next = isSelected
-                                ? formData.subjects.filter((id) => id !== subId)
-                                : [...formData.subjects, subId];
-                              setFormData({ ...formData, subjects: next });
-                            }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 border ${isSelected
-                              ? 'bg-blue-500/20 text-blue-300 border-blue-500/50 shadow-sm'
-                              : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-slate-200'
-                              }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-blue-400' : 'bg-slate-600'}`} />
-                            <span>{label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {fieldErrors.subjects && (
-                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.subjects}</p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-slate-800/80">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Start Date</label>
-                    <input
-                      type="date"
-                      value={formData.start_date}
-                      onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">End Date (Optional)</label>
-                    <input
-                      type="date"
-                      value={formData.end_date}
-                      onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-brand-500"
-                    />
-                  </div>
-                </div>
-
-                {/* Course Thumbnail Image Uploader */}
-                <div className="pt-1 border-t border-slate-800/80">
-                  <CourseImageUploader
-                    value={formData.thumbnail_url}
-                    onChange={(url) => setFormData({ ...formData, thumbnail_url: url })}
-                    onUploadingChange={setIsUploadingImage}
-                    disabled={isSaving}
-                  />
-                  {fieldErrors.thumbnail_url && (
-                    <p className="text-xs text-rose-400 mt-1">{fieldErrors.thumbnail_url}</p>
-                  )}
-                </div>
-
-                {/* Course Features List */}
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Course Features List</label>
-                  <div className="flex gap-2 mb-2">
-                    <input
-                      type="text"
-                      value={formData.newFeatureInput}
-                      onChange={(e) => setFormData({ ...formData, newFeatureInput: e.target.value })}
-                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddFeature(); } }}
-                      placeholder="e.g. 50+ Full-length Mock Tests with NTA CBT Analytics"
-                      className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                    />
-                    <Button type="button" onClick={handleAddFeature} size="sm" className="bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
-                      Add Feature
-                    </Button>
-                  </div>
-                  <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                    {formData.features.map((feat, idx) => (
-                      <div key={idx} className="flex items-center justify-between p-2 rounded bg-slate-950 border border-slate-800/80 text-xs text-slate-300">
-                        <span>• {feat}</span>
-                        <button type="button" onClick={() => handleRemoveFeature(idx)} className="text-rose-400 hover:text-rose-300">✕</button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Status and Self-Enrollment Toggles */}
-                <div className="pt-2 border-t border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-medium text-slate-200 block">Publication Status</span>
-                      <span className="text-[11px] text-slate-500">Draft courses remain hidden from student catalog</span>
-                    </div>
-                    <select
-                      value={formData.is_published ? 'PUBLISHED' : 'DRAFT'}
-                      onChange={(e) => setFormData({ ...formData, is_published: e.target.value === 'PUBLISHED' })}
-                      className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
-                    >
-                      <option value="PUBLISHED">Published Live</option>
-                      <option value="DRAFT">Draft Only</option>
-                    </select>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-medium text-slate-200 block">Allow Student Self-Enrollment</span>
-                      <span className="text-[11px] text-slate-500">If disabled, only admins can enroll students into this course</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={formData.allow_self_enrollment}
-                      onChange={(e) => setFormData({ ...formData, allow_self_enrollment: e.target.checked })}
-                      className="w-4 h-4 rounded border-slate-800 bg-slate-950 text-brand-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-3 flex justify-end gap-3 border-t border-slate-800">
-                  <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)} className="border-slate-800 text-slate-300">
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={isSaving || isUploadingImage} className="bg-brand-600 hover:bg-brand-500 text-white">
-                    {isSaving ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        {editingId ? 'Updating...' : 'Creating...'}
-                      </>
-                    ) : isUploadingImage ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Uploading Image...
-                      </>
-                    ) : editingId ? (
-                      'Update Course'
-                    ) : (
-                      'Create Course'
-                    )}
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div className="p-6 overflow-y-auto space-y-6 flex-1">
-                {/* Form to add or edit a test series */}
-                <form onSubmit={handleSaveSeries} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
-                    <h3 className="text-xs font-semibold text-slate-200">
-                      {editingSeriesId ? 'Edit Test Series' : 'Add New Test Series'}
-                    </h3>
-                    {editingSeriesId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSeriesId(null);
-                          setSeriesFormData({ title: '', description: '', order: 0, is_published: true, price: '' });
-                        }}
-                        className="text-[11px] text-slate-400 hover:text-slate-200"
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Price (INR ₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCourseForm.price}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, price: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Eligible Classes</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {classOptions.map((cls) => {
+                    const checked = newCourseForm.classes.includes(cls.id);
+                    return (
+                      <label
+                        key={cls.id}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer"
                       >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Series Title *</label>
-                    <input
-                      type="text"
-                      required
-                      value={seriesFormData.title}
-                      onChange={(e) => setSeriesFormData({ ...seriesFormData, title: e.target.value })}
-                      placeholder="e.g. JEE Advanced Full Syllabus Mock Series"
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Display Order</label>
-                      <input
-                        type="number"
-                        value={seriesFormData.order}
-                        onChange={(e) => setSeriesFormData({ ...seriesFormData, order: Number(e.target.value) })}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Add-on Price (₹, optional)</label>
-                      <input
-                        type="number"
-                        value={seriesFormData.price}
-                        onChange={(e) => setSeriesFormData({ ...seriesFormData, price: e.target.value })}
-                        placeholder="Leave blank if included"
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                      />
-                    </div>
-                    <div className="flex flex-col justify-end">
-                      <label className="flex items-center gap-2 cursor-pointer pb-2 text-xs text-slate-300">
                         <input
                           type="checkbox"
-                          checked={seriesFormData.is_published}
-                          onChange={(e) => setSeriesFormData({ ...seriesFormData, is_published: e.target.checked })}
-                          className="rounded border-slate-800 bg-slate-950 text-brand-500"
+                          checked={checked}
+                          onChange={(e) =>
+                            setNewCourseForm((p) => ({
+                              ...p,
+                              classes: e.target.checked
+                                ? [...p.classes, cls.id]
+                                : p.classes.filter((id) => id !== cls.id),
+                            }))
+                          }
                         />
-                        Published Live
+                        <span>{cls.name}</span>
                       </label>
-                    </div>
-                  </div>
-                  <div className="flex justify-end pt-2">
-                    <Button type="submit" disabled={isSavingSeries} size="sm" className="bg-brand-500 hover:bg-brand-600 text-white text-xs">
-                      {isSavingSeries && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                      {editingSeriesId ? 'Save Changes' : 'Create Series'}
-                    </Button>
-                  </div>
-                </form>
-
-                {/* List of existing test series */}
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                    Existing Test Series ({testSeriesList.length})
-                  </h4>
-                  {isLoadingSeries ? (
-                    <div className="py-6 flex justify-center text-slate-400">
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    </div>
-                  ) : testSeriesList.length === 0 ? (
-                    <div className="text-center py-6 text-xs text-slate-500 bg-slate-950/40 rounded-xl border border-slate-800/60">
-                      No test series created for this course yet.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {testSeriesList.map((ts) => (
-                        <div key={ts.id} className="bg-slate-950 border border-slate-800 rounded-lg p-3 flex items-center justify-between">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-slate-200">{ts.title}</span>
-                              {ts.is_published ? (
-                                <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20">Live</Badge>
-                              ) : (
-                                <Badge variant="outline" className="text-[10px] bg-slate-800 text-slate-400">Draft</Badge>
-                              )}
-                              {ts.price ? (
-                                <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-400 border-amber-500/20">Add-on ₹{ts.price}</Badge>
-                              ) : (
-                                <Badge variant="outline" className="text-[10px] bg-blue-500/10 text-blue-400 border-blue-500/20">Included</Badge>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {ts.tests_count} test(s) • Order: {ts.order}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-slate-400 hover:text-slate-200 h-7 w-7 p-0"
-                              onClick={() => {
-                                setEditingSeriesId(ts.id);
-                                setSeriesFormData({
-                                  title: ts.title,
-                                  description: ts.description || '',
-                                  order: ts.order,
-                                  is_published: ts.is_published,
-                                  price: ts.price !== null && ts.price !== undefined ? String(ts.price) : '',
-                                });
-                              }}
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-rose-400 hover:text-rose-300 h-7 w-7 p-0"
-                              onClick={() => handleDeleteSeries(ts.id)}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
               </div>
-            )}
-          </div>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newCourseForm.is_published}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, is_published: e.target.checked })}
+                />
+                Publish immediately
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsNewCourseModalOpen(false)}
+                  className="border-slate-700"
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isSavingOverview} className="bg-brand-600 hover:bg-brand-500 text-white">
+                  {isSavingOverview ? 'Creating...' : 'Create Course'}
+                </Button>
+              </div>
+            </form>
+          </Card>
         </div>
       )}
 
-      {/* Enrolled Students Modal */}
-      {selectedCourseForStudents && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-xl max-h-[85vh] flex flex-col shadow-2xl">
-            <div className="p-6 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-brand-400" />
-                  Enrolled Students
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">{selectedCourseForStudents.title}</p>
-              </div>
-              <button onClick={() => setSelectedCourseForStudents(null)} className="text-slate-400 hover:text-slate-200">✕</button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-4 flex-1">
-              {/* Enroll new student form with dynamic search */}
-              <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
-                <div className="text-xs font-semibold text-slate-300">Enrol student manually</div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Search student by name, email, or phone..."
-                    value={studentSearchQuery}
-                    onChange={(e) => {
-                      setStudentSearchQuery(e.target.value);
-                      loadStudentsForEnroll(e.target.value);
-                    }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
-                  />
-                  {isSearchingStudents && (
-                    <div className="absolute right-2.5 top-2 text-slate-400">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    </div>
-                  )}
-                </div>
-
-                <form onSubmit={handleEnrollStudent} className="flex gap-2">
-                  <select
-                    value={selectedStudentToEnroll}
-                    onChange={(e) => setSelectedStudentToEnroll(e.target.value)}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="">
-                      {allStudentsList.length === 0
-                        ? isSearchingStudents ? 'Searching...' : 'No students found (type to search)'
-                        : 'Select student to enroll...'}
-                    </option>
-                    {allStudentsList.map((stu) => (
-                      <option key={stu.id} value={stu.id}>
-                        {stu.name} ({stu.email})
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="submit"
-                    disabled={!selectedStudentToEnroll || isEnrollingStudent}
-                    className="bg-brand-500 hover:bg-brand-600 text-white text-xs shrink-0"
-                  >
-                    <UserPlus className="w-3.5 h-3.5 mr-1.5" />
-                    {isEnrollingStudent ? 'Enrolling...' : 'Enroll'}
-                  </Button>
-                </form>
-              </div>
-
-              {/* Enrolled list */}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  Active Enrolled Students ({enrolledStudents.length})
-                </h3>
-
-                {isLoadingStudents ? (
-                  <div className="py-8 flex justify-center text-slate-400">
-                    <Loader2 className="w-6 h-6 animate-spin text-brand-400" />
-                  </div>
-                ) : enrolledStudents.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic p-4 bg-slate-950 rounded-lg border border-slate-800 text-center">
-                    No students currently enrolled in this course.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {enrolledStudents.map((st) => (
-                      <div
-                        key={st.id}
-                        className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-200">{st.name}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">{st.email}</div>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            Enrolled: {new Date(st.enrolled_at).toLocaleDateString()}
-                          </div>
-                        </div>
-
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleUnenrollStudent(st.id)}
-                          className="h-8 px-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 text-xs"
-                        >
-                          <UserMinus className="w-3.5 h-3.5 mr-1" />
-                          Unenroll
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="p-4 border-t border-slate-800 flex justify-end">
-              <Button variant="outline" onClick={() => setSelectedCourseForStudents(null)} className="border-slate-800 text-slate-300">
-                Done
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={!!deleteCourseTarget}
+        onClose={() => setDeleteCourseTarget(null)}
+        title="Delete Course"
+        description={`Are you sure you want to delete "${deleteCourseTarget?.title}"?`}
+        confirmText="Delete"
+        variant="danger"
+        isLoading={isDeletingCourse}
+        onConfirm={handleDeleteCourse}
+      />
     </div>
+  );
+}
+
+export default function AdminCoursesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-20 flex justify-center text-slate-400">
+          <Loader2 className="w-6 h-6 animate-spin" />
+        </div>
+      }
+    >
+      <AdminCoursesWorkspace />
+    </Suspense>
   );
 }

@@ -10,4 +10,5 @@ export * from './AcademicPicker';
 export * from './FileUploader';
 export * from './ShareModal';
 export * from './ChapterShareModal';
+export * from './LocationPickerModal';
 export * from './questions';

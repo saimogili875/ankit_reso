@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList, PaginatedResponse } from '@/lib/api-utils';
 import { Button } from '@/components/ui/button';
@@ -529,16 +530,27 @@ export default function AdminStudentsPage() {
           </span>
         }
         secondaryActions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={exportToCSV}
-            disabled={filteredStudents.length === 0}
-            className="gap-1.5 border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/admin/payments" className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-800/40">
+              Payments
+            </Link>
+            <Link href="/admin/doubts" className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-800/40">
+              Doubts
+            </Link>
+            <Link href="/admin/roles" className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-800/40">
+              Roles
+            </Link>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={exportToCSV}
+              disabled={filteredStudents.length === 0}
+              className="gap-1.5 border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </Button>
+          </div>
         }
       />
 
