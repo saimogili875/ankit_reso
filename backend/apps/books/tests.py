@@ -868,4 +868,31 @@ class BookGuestCheckoutTests(TestCase):
         test_book.refresh_from_db()
         self.assertEqual(test_book.pdf_key, '')
 
+    def test_public_serializer_normalizes_r2_cover_url_to_https_public_domain(self):
+        """Public /api/books/ serializer converts internal R2 endpoint URLs to permanent HTTPS R2_PUBLIC_URL."""
+        from django.test import override_settings
+        from apps.books.serializers import BookProductPublicSerializer
+
+        book = BookProduct.objects.create(
+            slug='public-cover-norm-test',
+            title='Public Cover Norm Book',
+            digital_price=Decimal('299.00'),
+            hardcopy_price=Decimal('399.00'),
+            cover_image='https://ankit-reso-public.r2.cloudflarestorage.com/images/books/cover1.webp',
+            pdf_key='books/pdfs/cover1.pdf',
+            is_published=True,
+        )
+        with override_settings(
+            R2_PUBLIC_URL='https://pub-961801f7adad4935b0df5a9341dfbcc0.r2.dev',
+            R2_PUBLIC_BUCKET_NAME='ankit-reso-public',
+        ):
+            data = BookProductPublicSerializer(book).data
+
+        self.assertEqual(
+            data['cover_image'],
+            'https://pub-961801f7adad4935b0df5a9341dfbcc0.r2.dev/images/books/cover1.webp',
+        )
+        self.assertTrue(data['has_cover'])
+        self.assertNotIn('X-Amz-Signature', data['cover_image'])
+
 

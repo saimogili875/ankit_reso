@@ -18,13 +18,13 @@ import {
   Share2,
   Check
 } from 'lucide-react';
-import { 
-  BookPurchaseModal, 
-  BookItem, 
-  getBookCoverImage,
+import {
+  BookPurchaseModal,
+  BookItem,
   getBookShortAlias,
-  isBookMatch 
+  isBookMatch
 } from '@/components/books/BookPurchaseModal';
+import { getBookCoverImage } from '@/lib/book-covers';
 import { buildApiUrl } from '@/lib/api-client';
 
 const OFFICIAL_BOOKS: BookItem[] = [

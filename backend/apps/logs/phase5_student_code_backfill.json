@@ -1,4 +1,15 @@
 {
-  "backfilled_count": 0,
-  "rows": []
+  "backfilled_count": 2,
+  "rows": [
+    {
+      "user_id": "40c17caa-7db2-403c-8a14-0f3dc6a298ac",
+      "email": "early@example.com",
+      "student_code": "ANK26-000001"
+    },
+    {
+      "user_id": "08083832-98a9-4968-ba2f-2869a25128c1",
+      "email": "late@example.com",
+      "student_code": "ANK26-000002"
+    }
+  ]
 }

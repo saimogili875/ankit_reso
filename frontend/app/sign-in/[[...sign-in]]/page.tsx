@@ -3,22 +3,33 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { SignIn } from '@clerk/nextjs';
 import { ShieldCheck, GraduationCap, User, Lock, ArrowRight, BookOpen, AlertCircle, Loader2 } from 'lucide-react';
 import { apiClient, setAuthCookies } from '@/lib/api-client';
+import { isClerkSignInPath } from '@/lib/auth-tab';
 import { useAuth, AuthUser } from '@/hooks/use-auth';
 
 export default function SignInPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const { setUser, refresh } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'credentials' | 'google'>('credentials');
+  const isClerkFlow = isClerkSignInPath(pathname);
+  const [activeTab, setActiveTab] = useState<'credentials' | 'google'>(
+    isClerkFlow ? 'google' : 'credentials'
+  );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isClerkFlow) {
+      setActiveTab('google');
+    }
+  }, [isClerkFlow]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {

@@ -4,25 +4,44 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import { Loader2 } from 'lucide-react';
+import { useAuth } from '@/hooks/use-auth';
 
 export default function AuthRedirectPage() {
   const router = useRouter();
   const { user, isLoaded } = useUser();
+  const { refresh } = useAuth();
 
   useEffect(() => {
+    let active = true;
     if (!isLoaded) return;
     if (!user) {
       router.replace('/sign-in');
       return;
     }
 
-    const role = ((user.publicMetadata?.role as string) || 'student').toLowerCase();
-    if (role === 'admin' || role === 'teacher') {
-      router.replace('/admin');
-    } else {
-      router.replace('/');
-    }
-  }, [user, isLoaded, router]);
+    const syncAndRedirect = async () => {
+      // Ensure Django provisions User + StudentProfile + student_code on first Clerk login
+      const syncedUser = await refresh().catch(() => null);
+      if (!active) return;
+
+      const role = (
+        syncedUser?.role ||
+        (user.publicMetadata?.role as string) ||
+        'student'
+      ).toLowerCase();
+
+      if (role === 'admin' || role === 'teacher') {
+        router.replace('/admin');
+      } else {
+        router.replace('/');
+      }
+    };
+
+    syncAndRedirect();
+    return () => {
+      active = false;
+    };
+  }, [user, isLoaded, router, refresh]);
 
   return (
     <div className="min-h-screen bg-[#071328] flex items-center justify-center text-slate-100">
