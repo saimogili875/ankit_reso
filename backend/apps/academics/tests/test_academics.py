@@ -406,10 +406,15 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
             is_published=False
         )
 
-        # 1. Anonymous gets 401 & Student gets 404
+        # 1. Anonymous gets 404 (hidden) & Student gets 404
         self.client.logout()
         res_anon = self.client.get(f'/api/academics/courses/{draft_course.slug}/')
-        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(res_anon.status_code, status.HTTP_404_NOT_FOUND)
+
+        res_anon_list = self.client.get('/api/courses/?page_size=100')
+        self.assertEqual(res_anon_list.status_code, status.HTTP_200_OK)
+        anon_slugs = [c['slug'] for c in (res_anon_list.data.get('results') or [])]
+        self.assertNotIn(draft_course.slug, anon_slugs)
 
         self.client.force_authenticate(user=self.student)
         res_stud = self.client.get(f'/api/academics/courses/{draft_course.slug}/')
@@ -515,6 +520,214 @@ class AcademicHierarchyIntegrationTestCase(TestCase):
                 self.assertTrue(item['is_enrolled'])
             elif item['slug'].startswith('perf-course-'):
                 self.assertFalse(item['is_enrolled'])
+
+
+class Phase0CourseVisibilityAndAccessTests(TestCase):
+    """
+    Phase 0 verification:
+    - Course uses `is_published` as single source of truth (no `status` field).
+    - Published courses are visible to guests and non-enrolled students.
+    - Unpublished courses are hidden from guests and students.
+    - Free + allow_self_enrollment -> one-tap enrol; Paid -> requires PAID payment.
+    - Admin manual enrollment works for paid/restricted courses.
+    - Content endpoints return 403 for non-enrolled students and 200 for enrolled students.
+    """
+
+    def setUp(self):
+        from apps.academics.models import Exam, AcademicClass, Subject, Chapter, Lecture
+        from apps.content.models import Video
+        from apps.coursecontent.models import CourseSection, ContentItem
+
+        self.client = APIClient()
+        self.student = User.objects.create_user(
+            username='phase0_student',
+            email='phase0_student@example.com',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        self.admin = User.objects.create_superuser(
+            username='phase0_admin',
+            email='phase0_admin@example.com',
+            password='AdminPassword123!',
+            role=User.Role.ADMIN,
+        )
+
+        self.exam = Exam.objects.create(name='Phase0 JEE', slug='phase0-jee', order=1)
+        self.cls = AcademicClass.objects.create(exam=self.exam, name='Class 11 P0', slug='class-11-p0', code='P0-11', order=1)
+        self.subject = Subject.objects.create(academic_class=self.cls, name='Physics P0', slug='physics-p0', order=1)
+        self.chapter = Chapter.objects.create(subject=self.subject, name='Kinematics P0', slug='kinematics-p0', order=1)
+        self.lecture = Lecture.objects.create(
+            chapter=self.chapter,
+            lecture_number=1,
+            title='Lecture 1 P0',
+            slug='lecture-1-p0',
+            duration_seconds=600,
+        )
+        self.video = Video.objects.create(
+            lecture=self.lecture,
+            title='Video 1 P0',
+            video_source_type=Video.VideoSourceType.YOUTUBE,
+            youtube_video_id='dQw4w9WgXcQ',
+            duration_seconds=600,
+            is_free_preview=False,
+        )
+        self.lecture.video = self.video
+        self.lecture.save(update_fields=['video'])
+
+        self.published_course = Course.objects.create(
+            title='Published Free Program',
+            slug='published-free-program',
+            exam=self.exam,
+            price=Decimal('0.00'),
+            is_free=True,
+            is_published=True,
+            allow_self_enrollment=True,
+        )
+        self.published_course.classes.add(self.cls)
+        self.published_course.subjects.add(self.subject)
+
+        self.restricted_paid_course = Course.objects.create(
+            title='Restricted Paid Program',
+            slug='restricted-paid-program',
+            exam=self.exam,
+            price=Decimal('4999.00'),
+            is_free=False,
+            is_published=True,
+            allow_self_enrollment=False,
+        )
+
+        self.draft_course = Course.objects.create(
+            title='Unpublished Hidden Program',
+            slug='unpublished-hidden-program',
+            exam=self.exam,
+            price=Decimal('0.00'),
+            is_free=True,
+            is_published=False,
+            allow_self_enrollment=True,
+        )
+
+        self.section = CourseSection.objects.create(
+            course=self.published_course,
+            section_type='MODULES',
+            title='Module Section P0',
+            is_published=True,
+        )
+        self.content_item = ContentItem.objects.create(
+            section=self.section,
+            title='Paid Module PDF P0',
+            pdf='courses/modules/p0.pdf',
+            is_published=True,
+            is_free_preview=False,
+        )
+
+    def test_course_single_source_of_truth_is_published(self):
+        self.assertFalse(hasattr(Course, 'Status'))
+        field_names = [f.name for f in Course._meta.fields]
+        self.assertIn('is_published', field_names)
+        self.assertNotIn('status', field_names)
+
+    def test_published_course_visible_to_guest_and_non_enrolled_student_while_draft_hidden(self):
+        # 1. Guest sees published courses, never unpublished
+        res_guest = self.client.get('/api/courses/?page_size=100')
+        self.assertEqual(res_guest.status_code, status.HTTP_200_OK)
+        guest_slugs = [c['slug'] for c in res_guest.data['results']]
+        self.assertIn(self.published_course.slug, guest_slugs)
+        self.assertIn(self.restricted_paid_course.slug, guest_slugs)
+        self.assertNotIn(self.draft_course.slug, guest_slugs)
+
+        # Guest detail on published -> 200; on draft -> 404
+        self.assertEqual(
+            self.client.get(f'/api/courses/{self.published_course.slug}/').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/courses/{self.draft_course.slug}/').status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # 2. Non-enrolled logged-in student sees published courses (with is_enrolled=False), never draft
+        self.client.force_authenticate(user=self.student)
+        res_stud = self.client.get('/api/courses/?page_size=100')
+        self.assertEqual(res_stud.status_code, status.HTTP_200_OK)
+        stud_map = {c['slug']: c for c in res_stud.data['results']}
+        self.assertIn(self.published_course.slug, stud_map)
+        self.assertFalse(stud_map[self.published_course.slug]['is_enrolled'])
+        self.assertNotIn(self.draft_course.slug, stud_map)
+
+    def test_content_endpoints_return_403_for_non_enrolled_and_200_for_enrolled(self):
+        self.client.force_authenticate(user=self.student)
+
+        # Before enrollment -> 403 on subjects, lecture video, lecture playback, and item pages
+        self.assertEqual(
+            self.client.get(f'/api/academics/subjects/?course={self.published_course.id}').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/content/lectures/{self.lecture.id}/video/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/content/lectures/{self.lecture.id}/playback/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/course-content/items/{self.content_item.id}/pages/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # One-tap free enrollment
+        res_enrol = self.client.post('/api/enrollment/enroll/', {
+            'course_id': str(self.published_course.id),
+        }, format='json')
+        self.assertEqual(res_enrol.status_code, status.HTTP_201_CREATED)
+
+        # After enrollment -> my-courses includes course & content endpoints return 200
+        res_my = self.client.get('/api/enrollment/my-courses/')
+        self.assertEqual(res_my.status_code, status.HTTP_200_OK)
+        my_slugs = [c['slug'] for c in res_my.data]
+        self.assertIn(self.published_course.slug, my_slugs)
+
+        self.assertEqual(
+            self.client.get(f'/api/academics/subjects/?course={self.published_course.id}').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/content/lectures/{self.lecture.id}/video/').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/content/lectures/{self.lecture.id}/playback/').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(f'/api/course-content/items/{self.content_item.id}/pages/').status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_self_enrollment_rules_and_admin_manual_enrollment(self):
+        # Student blocked from self-enrolling when allow_self_enrollment=False -> 403
+        self.client.force_authenticate(user=self.student)
+        res_blocked = self.client.post('/api/enrollment/enroll/', {
+            'course_id': str(self.restricted_paid_course.id),
+        }, format='json')
+        self.assertEqual(res_blocked.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('Direct self-enrollment is disabled', res_blocked.data.get('error', ''))
+
+        # Admin can manually enroll the student via CourseViewSet action
+        self.client.force_authenticate(user=self.admin)
+        res_manual = self.client.post(
+            f'/api/admin-panel/courses/{self.restricted_paid_course.id}/enroll-student/',
+            {'user_id': str(self.student.id)},
+            format='json',
+        )
+        self.assertEqual(res_manual.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            Enrollment.objects.filter(
+                user=self.student,
+                course=self.restricted_paid_course,
+                status='ACTIVE',
+            ).exists()
+        )
 
 
 

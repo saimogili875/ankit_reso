@@ -52,13 +52,13 @@ class LiveClassScheduleTests(TestCase):
             exam=self.exam,
             title='Course A - Enrolled',
             slug='course-a-enrolled',
-            status='PUBLISHED',
+            is_published=True,
         )
         self.course_b = Course.objects.create(
             exam=self.exam,
             title='Course B - Other',
             slug='course-b-other',
-            status='PUBLISHED',
+            is_published=True,
         )
 
         # Enroll student in course_a only

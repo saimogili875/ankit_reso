@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { apiClient } from '@/lib/api-client';
-import { asList } from '@/lib/api-utils';
+import { asList, fetchAllPages } from '@/lib/api-utils';
 import { LandingPage } from '@/components/landing/landing-page';
 
 interface RecentActivity {
@@ -86,12 +86,12 @@ export default function StudentHomePage() {
 
     async function loadHomeData() {
       try {
-        const [recentRes, testsUpcomingRes, testsAvailRes, coursesRes, annRes, notifRes] =
+        const [recentRes, testsUpcomingRes, testsAvailRes, allCoursesList, annRes, notifRes] =
           await Promise.all([
             apiClient.get<RecentActivity[] | { results?: RecentActivity[] }>('/progress/recent/').catch(() => []),
             apiClient.get<TestItem[]>('/tests/?status=upcoming').catch(() => []),
             apiClient.get<TestItem[]>('/tests/?status=available').catch(() => []),
-            apiClient.get<CourseItem[]>('/courses/').catch(() => []),
+            fetchAllPages<CourseItem>('/courses/?page_size=100'),
             apiClient.get<Announcement[]>('/announcements/').catch(() => []),
             apiClient.get<{ unread_count: number }>('/notifications/').catch(() => null),
           ]);
@@ -113,8 +113,8 @@ export default function StudentHomePage() {
           setNextTest(availList[0]);
         }
 
-        // 3. Courses
-        setCourses(asList<CourseItem>(coursesRes));
+        // 3. Courses (all published courses)
+        setCourses(allCoursesList);
 
         // 4. Announcements
         setAnnouncements(asList<Announcement>(annRes).slice(0, 3));

@@ -78,10 +78,6 @@ class Course(TimeStampedModel):
     Central Course product (e.g. JEE Main + Advanced Complete Preparation Course).
     Aggregates an Exam, AcademicClasses and Subjects.
     """
-    class Status(models.TextChoices):
-        DRAFT = 'DRAFT', 'Draft'
-        PUBLISHED = 'PUBLISHED', 'Published'
-
     exam = models.ForeignKey(Exam, on_delete=models.SET_NULL, null=True, blank=True, related_name='courses')
     title = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255, unique=True)
@@ -95,7 +91,6 @@ class Course(TimeStampedModel):
     features = models.JSONField(default=list, blank=True)
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PUBLISHED)
     is_published = models.BooleanField(default=True)
     allow_self_enrollment = models.BooleanField(default=True)
     classes = models.ManyToManyField(AcademicClass, related_name='courses', blank=True)

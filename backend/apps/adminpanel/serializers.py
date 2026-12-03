@@ -1119,7 +1119,7 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             'category', 'category_name', 'category_slug',
             'academic_class', 'academic_class_name',
             'start_date', 'end_date',
-            'status', 'is_published', 'allow_self_enrollment',
+            'is_published', 'allow_self_enrollment',
             'classes', 'subjects', 'classes_names', 'subjects_names',
             'enrolled_count', 'created_at', 'updated_at'
         ]
@@ -1199,8 +1199,6 @@ class AdminCourseSerializer(serializers.ModelSerializer):
                 slug = f"{base_slug}-{counter}"
                 counter += 1
             validated_data['slug'] = slug
-        if 'status' in validated_data:
-            validated_data['is_published'] = (validated_data['status'] == 'PUBLISHED')
 
         thumbnail_url = validated_data.get('thumbnail_url', '')
         image = validated_data.get('image', '')
@@ -1211,9 +1209,6 @@ class AdminCourseSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
-        if 'status' in validated_data:
-            validated_data['is_published'] = (validated_data['status'] == 'PUBLISHED')
-
         thumbnail_url = validated_data.get('thumbnail_url')
         if thumbnail_url:
             current_image = validated_data.get('image', instance.image)

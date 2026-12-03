@@ -1,7 +1,7 @@
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
 from django.db.models import Prefetch
-from rest_framework import generics, status
+from rest_framework import generics, permissions, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -23,6 +23,7 @@ class CoursePagination(PageNumberPagination):
 
 
 class CourseListView(generics.ListAPIView):
+    permission_classes = [permissions.AllowAny]
     serializer_class = CourseSerializer
     pagination_class = CoursePagination
 
@@ -61,14 +62,29 @@ class CourseListView(generics.ListAPIView):
         return context
 
 class CourseDetailView(generics.RetrieveAPIView):
+    permission_classes = [permissions.AllowAny]
     serializer_class = CourseSerializer
 
     def get_queryset(self):
         user = self.request.user
         is_admin = user.is_authenticated and (getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser)
+        base_qs = Course.objects.select_related(
+            'exam', 'category', 'academic_class'
+        ).prefetch_related('classes', 'subjects__academic_class', 'course_features', 'category__features', 'addons')
         if is_admin:
-            return Course.objects.all().order_by('display_order', 'title')
-        return Course.objects.filter(is_published=True).order_by('display_order', 'title')
+            return base_qs.all().order_by('display_order', 'title')
+        return base_qs.filter(is_published=True).order_by('display_order', 'title')
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        user = self.request.user
+        if user and user.is_authenticated:
+            context['enrolled_course_ids'] = set(
+                Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
+            )
+        else:
+            context['enrolled_course_ids'] = set()
+        return context
 
     def get_object(self):
         queryset = self.filter_queryset(self.get_queryset())
@@ -84,6 +100,8 @@ class CourseDetailView(generics.RetrieveAPIView):
         return obj
 
 class CourseClassesView(APIView):
+    permission_classes = [permissions.AllowAny]
+
     def get(self, request, pk):
         user = request.user
         is_admin = user.is_authenticated and (getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser)
@@ -176,6 +194,18 @@ class SubjectChaptersView(APIView):
             if course_param:
                 course = Course.objects.filter(models.Q(id=course_param) | models.Q(slug=course_param)).first()
                 if course:
+                    user = request.user
+                    if not user or not user.is_authenticated:
+                        from rest_framework.exceptions import NotAuthenticated
+                        raise NotAuthenticated()
+                    is_admin = getattr(user, 'role', '') == 'ADMIN' or user.is_staff or user.is_superuser
+                    if not is_admin:
+                        is_enrolled = Enrollment.objects.filter(
+                            user=user, course=course, status='ACTIVE'
+                        ).exists()
+                        if not is_enrolled:
+                            from rest_framework.exceptions import PermissionDenied
+                            raise PermissionDenied("You are not actively enrolled in this course.")
                     qs = qs.filter(
                         models.Q(academic_class=course.academic_class) |
                         models.Q(academic_class__in=course.classes.all()) |
@@ -214,10 +244,13 @@ class ChapterLecturesView(generics.ListAPIView):
         return Lecture.objects.filter(chapter_id=chapter_id, is_published=True).order_by('order', 'lecture_number')
 
 class EnrollView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
     def post(self, request):
         course_id = request.data.get('course_id') or request.data.get('courseId')
         if not course_id:
-            return Response({'error': 'course_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            msg = 'Please select a valid course to enroll.'
+            return Response({'error': msg, 'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
 
         course = None
         try:
@@ -226,16 +259,17 @@ class EnrollView(APIView):
             course = Course.objects.filter(slug=course_id).first()
 
         if not course:
-            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+            msg = 'Course not found.'
+            return Response({'error': msg, 'detail': msg}, status=status.HTTP_404_NOT_FOUND)
 
         is_admin_or_staff = request.user.is_staff or getattr(request.user, 'role', '') == 'ADMIN'
         if not course.is_published and not is_admin_or_staff:
-            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+            msg = 'This course is not currently published for enrollment.'
+            return Response({'error': msg, 'detail': msg}, status=status.HTTP_404_NOT_FOUND)
 
         if not course.allow_self_enrollment and not is_admin_or_staff:
-            return Response({
-                'error': 'Direct self-enrollment is disabled for this course. Please contact administration to enroll.'
-            }, status=status.HTTP_403_FORBIDDEN)
+            msg = 'Direct self-enrollment is disabled for this course. Please contact administration to enroll manually.'
+            return Response({'error': msg, 'detail': msg}, status=status.HTTP_403_FORBIDDEN)
 
         # Check if course requires payment
         is_paid = (not course.is_free) and (course.price and course.price > 0)
@@ -247,8 +281,10 @@ class EnrollView(APIView):
                 status=Payment.Status.PAID
             ).exists()
             if not has_paid:
+                msg = 'Payment required to enroll in this course. Please complete checkout first.'
                 return Response({
-                    'error': 'Payment required to enroll in this course.',
+                    'error': msg,
+                    'detail': msg,
                     'payment_required': True,
                     'course_id': str(course.id),
                     'price': str(course.price),
@@ -260,14 +296,40 @@ class EnrollView(APIView):
             course=course,
             defaults={'status': 'ACTIVE'}
         )
+        if not created and enrollment.status != 'ACTIVE':
+            enrollment.status = 'ACTIVE'
+            enrollment.save(update_fields=['status'])
+            created = True
+
         return Response({
             'message': 'Enrollment successful' if created else 'Already enrolled',
             'already_enrolled': not created,
-            'enrollment': EnrollmentSerializer(enrollment).data
+            'enrollment': EnrollmentSerializer(enrollment, context={'request': request}).data
         }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 class MyCoursesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
     def get(self, request):
-        enrollments = Enrollment.objects.filter(user=request.user, status='ACTIVE')
+        enrollments = Enrollment.objects.filter(
+            user=request.user,
+            status='ACTIVE',
+            course__is_published=True,
+        ).select_related(
+            'course__exam', 'course__category', 'course__academic_class'
+        ).prefetch_related(
+            'course__classes',
+            'course__subjects__academic_class',
+            'course__course_features',
+            'course__category__features',
+            'course__addons',
+        ).order_by('course__display_order', 'course__title')
         courses = [e.course for e in enrollments]
-        return Response(CourseSerializer(courses, many=True).data)
+        enrolled_ids = {c.id for c in courses}
+        return Response(
+            CourseSerializer(
+                courses,
+                many=True,
+                context={'request': request, 'enrolled_course_ids': enrolled_ids}
+            ).data
+        )

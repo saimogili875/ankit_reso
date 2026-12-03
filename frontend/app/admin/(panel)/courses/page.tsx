@@ -40,7 +40,6 @@ interface CourseItem {
   features: string[];
   start_date?: string | null;
   end_date?: string | null;
-  status: 'DRAFT' | 'PUBLISHED';
   is_published: boolean;
   allow_self_enrollment: boolean;
   classes?: string[];
@@ -103,7 +102,7 @@ export default function AdminCoursesPage() {
     newFeatureInput: '',
     start_date: '',
     end_date: '',
-    status: 'PUBLISHED' as 'DRAFT' | 'PUBLISHED',
+    is_published: true,
     allow_self_enrollment: true,
     classes: [] as string[],
     subjects: [] as string[],
@@ -228,7 +227,7 @@ export default function AdminCoursesPage() {
       newFeatureInput: '',
       start_date: new Date().toISOString().split('T')[0],
       end_date: '',
-      status: 'PUBLISHED',
+      is_published: true,
       allow_self_enrollment: true,
       classes: classesList.map((c) => String(c.id)),
       subjects: subjectsList.map((s) => String(s.id)),
@@ -254,7 +253,7 @@ export default function AdminCoursesPage() {
       newFeatureInput: '',
       start_date: course.start_date || '',
       end_date: course.end_date || '',
-      status: course.status || (course.is_published ? 'PUBLISHED' : 'DRAFT'),
+      is_published: Boolean(course.is_published),
       allow_self_enrollment: course.allow_self_enrollment ?? true,
       classes: (course.classes || []).map((c) => String(c)),
       subjects: (course.subjects || []).map((s) => String(s)),
@@ -309,8 +308,7 @@ export default function AdminCoursesPage() {
         features: formData.features,
         start_date: formData.start_date || null,
         end_date: formData.end_date || null,
-        status: formData.status,
-        is_published: formData.status === 'PUBLISHED',
+        is_published: formData.is_published,
         allow_self_enrollment: formData.allow_self_enrollment,
         classes: formData.classes,
         subjects: formData.subjects,
@@ -375,11 +373,10 @@ export default function AdminCoursesPage() {
   };
 
   const handleToggleStatus = async (course: CourseItem) => {
-    const nextStatus = course.status === 'PUBLISHED' ? 'DRAFT' : 'PUBLISHED';
+    const nextPublished = !course.is_published;
     try {
       await apiClient.patch(`/admin-panel/courses/${course.id}/`, {
-        status: nextStatus,
-        is_published: nextStatus === 'PUBLISHED',
+        is_published: nextPublished,
       });
       fetchData();
     } catch (err: unknown) {
@@ -539,13 +536,13 @@ export default function AdminCoursesPage() {
                       <button
                         onClick={() => handleToggleStatus(course)}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors ${
-                          course.status === 'PUBLISHED'
+                          course.is_published
                             ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
                             : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
                         }`}
                       >
-                        <span className={`w-1.5 h-1.5 rounded-full ${course.status === 'PUBLISHED' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                        {course.status}
+                        <span className={`w-1.5 h-1.5 rounded-full ${course.is_published ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                        {course.is_published ? 'PUBLISHED' : 'DRAFT'}
                       </button>
                       {course.allow_self_enrollment ? (
                         <span className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-800/40">
@@ -587,8 +584,8 @@ export default function AdminCoursesPage() {
                     onClick={() => openStudentsModal(course)}
                     className="border-slate-800 text-xs text-brand-400 hover:bg-brand-500/10"
                   >
-                    <Users className="w-3.5 h-3.5 mr-1.5" />
-                    Students ({course.enrolled_count})
+                    <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+                    Enrol student manually ({course.enrolled_count})
                   </Button>
                   <Button
                     variant="ghost"
@@ -952,8 +949,8 @@ export default function AdminCoursesPage() {
                     <span className="text-[11px] text-slate-500">Draft courses remain hidden from student catalog</span>
                   </div>
                   <select
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value as CourseItem['status'] })}
+                    value={formData.is_published ? 'PUBLISHED' : 'DRAFT'}
+                    onChange={(e) => setFormData({ ...formData, is_published: e.target.value === 'PUBLISHED' })}
                     className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
                   >
                     <option value="PUBLISHED">Published Live</option>
@@ -1171,7 +1168,7 @@ export default function AdminCoursesPage() {
             <div className="p-6 overflow-y-auto space-y-4 flex-1">
               {/* Enroll new student form with dynamic search */}
               <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
-                <div className="text-xs font-semibold text-slate-300">Enroll a Student</div>
+                <div className="text-xs font-semibold text-slate-300">Enrol student manually</div>
                 <div className="relative">
                   <input
                     type="text"

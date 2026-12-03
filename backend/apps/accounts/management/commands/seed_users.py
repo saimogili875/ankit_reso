@@ -156,7 +156,6 @@ class Command(BaseCommand):
                 ],
                 'start_date': date(2025, 1, 1),
                 'end_date': date(2025, 12, 31),
-                'status': Course.Status.PUBLISHED,
                 'is_published': True,
                 'allow_self_enrollment': True,
             }
@@ -184,7 +183,6 @@ class Command(BaseCommand):
                 ],
                 'start_date': date(2025, 2, 1),
                 'end_date': date(2025, 6, 30),
-                'status': Course.Status.PUBLISHED,
                 'is_published': True,
                 'allow_self_enrollment': False,
             }

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api-client';
-import { asList } from '@/lib/api-utils';
+import { asList, fetchAllPages } from '@/lib/api-utils';
 
 export interface CourseData {
   id: string;
@@ -44,14 +44,13 @@ export function useActiveCourse() {
       const localSavedCourseId = typeof window !== 'undefined' ? localStorage.getItem(LOCAL_STORAGE_KEY) || '' : '';
       const targetCourseId = serverSavedCourseId || localSavedCourseId;
 
-      // 2. Fetch enrolled courses & all published courses
-      const [myRes, allRes] = await Promise.all([
+      // 2. Fetch enrolled courses & all published courses (all pages)
+      const [myRes, allCoursesList] = await Promise.all([
         apiClient.get<CourseData[]>('/academics/enrollment/my-courses/').catch(() => []),
-        apiClient.get<CourseData[]>('/courses/').catch(() => []),
+        fetchAllPages<CourseData>('/courses/?page_size=100').catch(() => []),
       ]);
 
       const myCoursesList = asList<CourseData>(myRes).map((c) => ({ ...c, is_enrolled: true }));
-      const allCoursesList = asList<CourseData>(allRes);
 
       setEnrolledCourses(myCoursesList);
       setAllCourses(allCoursesList);

@@ -487,7 +487,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
             'title': 'Pinnacle JEE Batch 2026',
             'description': 'Advanced training for top rankers',
             'price': 4999,
-            'status': 'PUBLISHED'
+            'is_published': True
         }
         res_1 = self.client.post('/api/admin-panel/courses/', payload_1)
         self.assertEqual(res_1.status_code, status.HTTP_201_CREATED)

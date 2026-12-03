@@ -685,11 +685,23 @@ class CourseViewSet(viewsets.ModelViewSet):
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'slug', 'subtitle', 'description']
 
+    def perform_create(self, serializer):
+        serializer.save()
+        from apps.academics.pricing_views import clear_pricing_cache
+        clear_pricing_cache()
+
+    def perform_update(self, serializer):
+        serializer.save()
+        from apps.academics.pricing_views import clear_pricing_cache
+        clear_pricing_cache()
+
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
             with transaction.atomic():
                 self.perform_destroy(instance)
+            from apps.academics.pricing_views import clear_pricing_cache
+            clear_pricing_cache()
             return Response(status=status.HTTP_204_NO_CONTENT)
         except ProtectedError as pe:
             protected_objects = [str(o) for o in pe.protected_objects]
@@ -723,15 +735,31 @@ class CourseViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='enroll-student')
     def enroll_student(self, request, pk=None):
         course = self.get_object()
-        user_id = request.data.get('user_id')
-        user = User.objects.filter(id=user_id, role=User.Role.STUDENT).first()
+        user_id = request.data.get('user_id') or request.data.get('student_id')
+        email = (request.data.get('email') or request.data.get('user_email') or '').strip().lower()
+
+        user = None
+        if user_id:
+            user = User.objects.filter(id=user_id).filter(
+                Q(role__iexact=User.Role.STUDENT) | Q(is_staff=False, is_superuser=False)
+            ).first()
+        elif email:
+            user = User.objects.filter(email__iexact=email).filter(
+                Q(role__iexact=User.Role.STUDENT) | Q(is_staff=False, is_superuser=False)
+            ).first()
+
         if not user:
-            return Response({'error': 'Valid student user_id is required.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': 'Valid student user_id or email is required.'}, status=status.HTTP_404_NOT_FOUND)
         enrollment, created = Enrollment.objects.get_or_create(user=user, course=course, defaults={'status': 'ACTIVE'})
         if not created and enrollment.status != 'ACTIVE':
             enrollment.status = 'ACTIVE'
             enrollment.save(update_fields=['status'])
-        return Response({'message': f"Student {user.email} enrolled successfully into {course.title}."}, status=status.HTTP_200_OK)
+        return Response({
+            'message': f"Student {user.email} enrolled successfully into {course.title}.",
+            'enrollment_id': str(enrollment.id),
+            'course_id': str(course.id),
+            'user_id': str(user.id),
+        }, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='unenroll-student')
     def unenroll_student(self, request, pk=None):
@@ -2174,7 +2202,10 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
         except (Course.DoesNotExist, ValueError):
             return Response({'error': 'Valid course_id is required.'}, status=status.HTTP_404_NOT_FOUND)
 
-        Enrollment.objects.get_or_create(user=student, course=course, defaults={'status': 'ACTIVE'})
+        enrollment, created = Enrollment.objects.get_or_create(user=student, course=course, defaults={'status': 'ACTIVE'})
+        if not created and enrollment.status != 'ACTIVE':
+            enrollment.status = 'ACTIVE'
+            enrollment.save(update_fields=['status'])
         return Response({'message': f"Student enrolled into {course.title} successfully."}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='unenroll')

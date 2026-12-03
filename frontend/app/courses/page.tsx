@@ -22,6 +22,7 @@ import {
 import { ApiError } from '@/lib/api-client';
 import { fetchAllPages } from '@/lib/api-utils';
 import { useAuth } from '@/hooks/use-auth';
+import { useEnrollment } from '@/hooks/use-enrollment';
 import { EnrollmentModal } from '@/components/home/enrollment-modal';
 import { BookCatalogSection } from '@/components/books/BookCatalogSection';
 
@@ -49,11 +50,13 @@ interface CourseData {
 type FilterChip = 'all' | 'books' | 'enrolled' | 'free' | 'paid';
 
 export default function CoursesCatalogPage() {
-  const { isLoading: isAuthLoading } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { enroll } = useEnrollment();
   const [courses, setCourses] = useState<CourseData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterChip>('all');
+  const [enrollingCourseId, setEnrollingCourseId] = useState<string | null>(null);
 
   // Enrollment modal state
   const [enrollModalTarget, setEnrollModalTarget] = useState<CourseData | null>(null);
@@ -130,11 +133,54 @@ export default function CoursesCatalogPage() {
     });
   }, [courses, activeFilter]);
 
-  const handleSelfEnroll = (course: CourseData) => {
+  const handleSelfEnroll = async (course: CourseData) => {
     if (!course.allow_self_enrollment) {
-      alert('This course requires direct administrator admission.');
+      setFeedback({
+        type: 'error',
+        message: 'Direct self-enrollment is disabled for this course. Please contact administration to enroll manually.',
+      });
       return;
     }
+
+    if (!isAuthenticated) {
+      window.location.href = '/sign-in?redirect_url=/courses';
+      return;
+    }
+
+    const priceNum = Number(course.price) || 0;
+    const isFree = course.is_free || priceNum === 0;
+
+    if (isFree) {
+      // One-tap free enrollment
+      setEnrollingCourseId(course.id);
+      setFeedback(null);
+      try {
+        const res = await enroll(course.id);
+        if (res.success) {
+          setFeedback({
+            type: 'success',
+            message: res.alreadyEnrolled
+              ? `You are already enrolled in ${course.title}.`
+              : `Successfully enrolled in ${course.title}! You can now open the course.`,
+          });
+          await fetchCourses();
+        } else if (res.paymentRequired) {
+          setEnrollModalTarget(course);
+        } else {
+          setFeedback({
+            type: 'error',
+            message: res.error || 'Could not enroll in course. Please try again.',
+          });
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to enroll.';
+        setFeedback({ type: 'error', message: msg });
+      } finally {
+        setEnrollingCourseId(null);
+      }
+      return;
+    }
+
     setEnrollModalTarget(course);
   };
 
@@ -364,6 +410,7 @@ export default function CoursesCatalogPage() {
                   ) : course.allow_self_enrollment ? (
                     <Button
                       onClick={() => handleSelfEnroll(course)}
+                      disabled={enrollingCourseId === course.id}
                       className={
                         !isFree
                           ? "bg-[#2B2FB8] hover:bg-[#232799] text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-[#2B2FB8]/20 min-h-[44px]"
@@ -377,7 +424,7 @@ export default function CoursesCatalogPage() {
                         </>
                       ) : (
                         <>
-                          <span>Enroll Free</span>
+                          <span>{enrollingCourseId === course.id ? 'Enrolling...' : 'Enroll Free'}</span>
                           <ArrowRight className="w-4 h-4" />
                         </>
                       )}

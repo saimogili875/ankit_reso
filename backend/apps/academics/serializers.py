@@ -60,7 +60,7 @@ class CourseSerializer(serializers.ModelSerializer):
             'image', 'thumbnail_url', 'exam_type', 'price', 'original_price',
             'discount_badge', 'is_free', 'features', 'features_list', 'addons',
             'has_live_classes', 'display_order', 'start_date', 'end_date',
-            'status', 'is_published', 'allow_self_enrollment',
+            'is_published', 'allow_self_enrollment',
             'category', 'category_slug', 'category_name',
             'academic_class', 'academic_class_name', 'academic_class_slug',
             'classes', 'subjects', 'is_enrolled', 'created_at'
