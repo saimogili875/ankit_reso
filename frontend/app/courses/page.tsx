@@ -5,7 +5,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import * as Sentry from '@sentry/nextjs';
 import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   GraduationCap,
@@ -346,16 +345,6 @@ export default function CoursesCatalogPage() {
                           onError={() => setFailedThumbs((prev) => ({ ...prev, [course.id]: true }))}
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />
-                        <div className="absolute top-3 left-3 flex gap-2">
-                          <Badge className="bg-[#2B2FB8] text-white border-0 text-xs shadow-md">
-                            {(course.exam_name || course.exam_type || 'Course').replace(/_/g, ' ')}
-                          </Badge>
-                          {course.discount_badge && (
-                            <Badge className="bg-emerald-600 text-white border-0 text-xs shadow-md">
-                              {course.discount_badge}
-                            </Badge>
-                          )}
-                        </div>
                       </div>
 
                       {/* Body Content */}
@@ -405,15 +394,15 @@ export default function CoursesCatalogPage() {
                     </div>
 
                     {/* Footer Pricing & CTA */}
-                <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-lg font-black text-[#101828] dark:text-white">
-                      {isFree ? 'FREE' : `₹${priceNum}`}
-                    </div>
-                    {originalPriceNum > priceNum && (
-                      <div className="text-xs text-slate-400 line-through">₹{originalPriceNum}</div>
-                    )}
-                  </div>
+                    <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-lg font-black text-[#101828] dark:text-white">
+                          {isFree ? 'FREE' : `₹${priceNum}`}
+                        </div>
+                        {originalPriceNum > priceNum && (
+                          <div className="text-xs text-slate-400 line-through">₹{originalPriceNum}</div>
+                        )}
+                      </div>
 
                       {/* Footer Pricing & CTA */}
                       <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
@@ -470,21 +459,21 @@ export default function CoursesCatalogPage() {
                 )
               }
 
-      {/* Enrollment Modal */}
-      {enrollModalTarget && (
-        <EnrollmentModal
-          isOpen={Boolean(enrollModalTarget)}
-          onClose={() => {
-            setEnrollModalTarget(null);
-            fetchCourses();
-          }}
-          courseTitle={enrollModalTarget.title}
-          courseSubtitle={enrollModalTarget.subtitle}
-          courseId={enrollModalTarget.id}
-          price={enrollModalTarget.price}
-          isFree={(Number(enrollModalTarget.price) || 0) <= 0}
-        />
-      )}
-    </div>
-  );
+      {/* Enrollment Modal */ }
+      { enrollModalTarget && (
+                  <EnrollmentModal
+                    isOpen={Boolean(enrollModalTarget)}
+                    onClose={() => {
+                      setEnrollModalTarget(null);
+                      fetchCourses();
+                    }}
+                    courseTitle={enrollModalTarget.title}
+                    courseSubtitle={enrollModalTarget.subtitle}
+                    courseId={enrollModalTarget.id}
+                    price={enrollModalTarget.price}
+                    isFree={(Number(enrollModalTarget.price) || 0) <= 0}
+                  />
+                )}
+            </div>
+          );
 }

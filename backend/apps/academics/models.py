@@ -106,7 +106,7 @@ class Course(TimeStampedModel):
     thumbnail_url = models.CharField(max_length=500, blank=True, default='/images/hero/slide-1.jpg')
     price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     original_price = models.DecimalField(max_digits=10, decimal_places=2, default=7999.00)
-    discount_badge = models.CharField(max_length=50, default='100% OFF (FREE)')
+    discount_badge = models.CharField(max_length=50, default='', blank=True)
     is_free = models.BooleanField(default=True)
     features = models.JSONField(default=list, blank=True)
     start_date = models.DateField(null=True, blank=True)
