@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import Image from 'next/image';
+import { useObjectUrl } from '@/lib/use-object-url';
 import { 
   BookOpen, 
   Plus, 
@@ -119,6 +120,8 @@ export default function AdminBooksPage() {
   const [modalPdfFile, setModalPdfFile] = useState<File | null>(null);
   const [modalAutoCoverFromPdf, setModalAutoCoverFromPdf] = useState(false);
   const [modalCoverPreview, setModalCoverPreview] = useState<string | null>(null);
+  const localCoverPreview = useObjectUrl(modalCoverFile);
+  const activeCoverPreview = localCoverPreview || modalCoverPreview;
   const [removeCoverFlag, setRemoveCoverFlag] = useState(false);
   const [removePdfFlag, setRemovePdfFlag] = useState(false);
 
@@ -758,19 +761,19 @@ export default function AdminBooksPage() {
                     <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5 text-indigo-400" /> Cover Image
                     </span>
-                    {(modalCoverPreview && !removeCoverFlag) && (
+                    {(activeCoverPreview && !removeCoverFlag) && (
                       <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
                         Set
                       </span>
                     )}
                   </div>
 
-                  {modalCoverPreview && !removeCoverFlag ? (
+                  {activeCoverPreview && !removeCoverFlag ? (
                     <div className="flex items-center gap-3">
                       <div className="w-14 h-20 rounded-lg overflow-hidden border border-slate-700 bg-slate-900 shrink-0">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={modalCoverPreview}
+                          src={activeCoverPreview}
                           alt="Cover preview"
                           className="w-full h-full object-cover"
                         />
@@ -804,7 +807,6 @@ export default function AdminBooksPage() {
                             if (file) {
                               setModalCoverFile(file);
                               setRemoveCoverFlag(false);
-                              setModalCoverPreview(URL.createObjectURL(file));
                             }
                           }}
                           className="text-xs text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"

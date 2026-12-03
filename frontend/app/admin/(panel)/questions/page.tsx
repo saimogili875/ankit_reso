@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api-client';
+import { downloadBlob } from '@/lib/use-object-url';
 import { asList, PaginatedResponse } from '@/lib/api-utils';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
@@ -290,12 +291,7 @@ function AdminQuestionsContent() {
     if (format === 'json') {
       const jsonStr = JSON.stringify(targetQuestions, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `questions-export-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `questions-export-${new Date().toISOString().slice(0, 10)}.json`);
     } else {
       const headers = ['ID', 'Type', 'Difficulty', 'Subject', 'Chapter', 'Question', 'Correct Answer'];
       const rows = targetQuestions.map((q) => {
@@ -321,12 +317,7 @@ function AdminQuestionsContent() {
 
       const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `questions-export-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `questions-export-${new Date().toISOString().slice(0, 10)}.csv`);
     }
 
     setFeedback({

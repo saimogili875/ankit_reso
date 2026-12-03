@@ -100,22 +100,20 @@ export default function SignInPage() {
           <button
             type="button"
             onClick={() => { setActiveTab('credentials'); setError(''); }}
-            className={`flex-1 py-2 rounded-lg text-center transition-all ${
-              activeTab === 'credentials'
+            className={`flex-1 py-2 rounded-lg text-center transition-all ${activeTab === 'credentials'
                 ? 'bg-white text-[#2B2FB8] shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             Student ID & Password
           </button>
           <button
             type="button"
             onClick={() => { setActiveTab('google'); setError(''); }}
-            className={`flex-1 py-2 rounded-lg text-center transition-all ${
-              activeTab === 'google'
+            className={`flex-1 py-2 rounded-lg text-center transition-all ${activeTab === 'google'
                 ? 'bg-white text-[#2B2FB8] shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             Google & Social
           </button>

@@ -294,7 +294,8 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
         # 3. Admin allowed with valid category & filename
         self.client.force_authenticate(user=self.admin)
-        res_admin = self.client.post(url, {'category': 'video', 'filename': '../../etc/passwd.mp4'})
+        with patch('storage.service.storage_service.provider.generate_presigned_url', return_value='https://r2.example/signed'):
+            res_admin = self.client.post(url, {'category': 'video', 'filename': '../../etc/passwd.mp4'})
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
         # Verify path traversal stripped
         self.assertNotIn('../', res_admin.data['file_key'])

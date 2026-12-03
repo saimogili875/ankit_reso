@@ -82,31 +82,43 @@ class R2StorageClient:
         )
 
     def generate_presigned_url(
-        self, object_key: str, expiration: int = 3600, client_method: str = 'get_object', bucket: Optional[str] = None
+        self,
+        object_key: str,
+        expiration: int = 3600,
+        client_method: str = 'get_object',
+        bucket: Optional[str] = None,
+        content_type: Optional[str] = None,
+        content_disposition: Optional[str] = None,
     ) -> Optional[str]:
         """Generates a presigned URL for secure, temporary upload or download access."""
         client = self._get_client()
         if not client:
             return None
         target_bucket = bucket or self.bucket_name
+        params: Dict[str, Any] = {'Bucket': target_bucket, 'Key': object_key}
+        if client_method == 'put_object' and content_type:
+            params['ContentType'] = content_type
+        if client_method == 'get_object' and content_disposition:
+            params['ResponseContentDisposition'] = content_disposition
         try:
             url = client.generate_presigned_url(
                 ClientMethod=client_method,
-                Params={'Bucket': target_bucket, 'Key': object_key},
-                ExpiresIn=expiration
+                Params=params,
+                ExpiresIn=expiration,
             )
             return url
         except (BotoCoreError, ClientError) as e:
             logger.error(f"Failed to generate presigned URL for {object_key} in {target_bucket}: {e}")
             return None
 
-    def head_object(self, object_key: str) -> Optional[Dict[str, Any]]:
+    def head_object(self, object_key: str, bucket: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Retrieves object metadata from R2 bucket."""
         client = self._get_client()
         if not client:
             return None
+        target_bucket = bucket or self.bucket_name
         try:
-            return client.head_object(Bucket=self.bucket_name, Key=object_key)
+            return client.head_object(Bucket=target_bucket, Key=object_key)
         except (BotoCoreError, ClientError) as e:
             logger.error(f"Failed to fetch metadata for object {object_key}: {e}")
             return None
@@ -236,18 +248,17 @@ class R2StorageClient:
     def get_public_url(self, object_key: str) -> str:
         """
         Builds the permanent public URL: R2_PUBLIC_URL/<object_key>.
-        Never uses or returns a presigned URL.
+        Never returns a private .r2.cloudflarestorage.com endpoint or presigned URL.
         """
         base = (getattr(settings, 'R2_PUBLIC_URL', '') or self.public_url or '').rstrip('/')
         clean_key = object_key.lstrip('/')
         if base:
             return f"{base}/{clean_key}"
-        public_bucket = (
-            getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or
-            self.public_bucket_name or
-            getattr(settings, 'R2_BUCKET_NAME', self.bucket_name)
-        )
-        return f"https://{public_bucket}.r2.cloudflarestorage.com/{clean_key}"
+        if not settings.DEBUG and not getattr(settings, 'TESTING', False):
+            logger.error("R2_PUBLIC_URL is not configured in production; cannot build public URL for %s", clean_key)
+            from django.core.exceptions import ImproperlyConfigured
+            raise ImproperlyConfigured("R2_PUBLIC_URL must be configured when DEBUG=False.")
+        return f"/media/placeholder/{clean_key}"
 
     def normalize_public_url(self, raw_url: Optional[str]) -> str:
         """
@@ -278,36 +289,50 @@ class R2StorageClient:
                 return f"{public_base}/{key}"
         return url
 
-    def delete_object(self, object_key: str, bucket: Optional[str] = None) -> bool:
-        """Deletes a single object from R2."""
+    def delete_object(self, object_key: str, bucket: Optional[str] = None) -> dict:
+        """Deletes a single object from R2 and returns {'deleted': n, 'failed': [keys]}."""
         client = self._get_client()
         if not client:
-            return False
+            return {'deleted': 0, 'failed': [object_key]}
         target_bucket = bucket or self.bucket_name
         try:
             client.delete_object(Bucket=target_bucket, Key=object_key)
-            return True
+            return {'deleted': 1, 'failed': []}
         except (BotoCoreError, ClientError) as e:
             logger.error(f"Failed to delete {object_key} from R2 bucket '{target_bucket}': {e}")
-            return False
+            return {'deleted': 0, 'failed': [object_key]}
 
-    def delete_prefix(self, prefix: str) -> int:
-        """Deletes all objects with a given key prefix (e.g., 'videos/{id}/')."""
+    def delete_prefix(self, prefix: str) -> dict:
+        """
+        Deletes all objects with a given key prefix (e.g., 'videos/{id}/').
+        Reads partial Errors from delete_objects and returns {'deleted': n, 'failed': [keys]}.
+        """
         client = self._get_client()
         if not client:
-            return 0
+            return {'deleted': 0, 'failed': [prefix]}
+        deleted_count = 0
+        failed_keys: list[str] = []
         try:
             paginator = client.get_paginator('list_objects_v2')
-            count = 0
             for page in paginator.paginate(Bucket=self.bucket_name, Prefix=prefix):
                 objects = [{'Key': obj['Key']} for obj in page.get('Contents', [])]
-                if objects:
-                    client.delete_objects(Bucket=self.bucket_name, Delete={'Objects': objects})
-                    count += len(objects)
-            return count
+                if not objects:
+                    continue
+                try:
+                    res = client.delete_objects(Bucket=self.bucket_name, Delete={'Objects': objects})
+                    errors = res.get('Errors') or []
+                    err_keys = [err['Key'] for err in errors if err.get('Key')]
+                    failed_keys.extend(err_keys)
+                    deleted_count += max(0, len(objects) - len(err_keys))
+                except (BotoCoreError, ClientError) as e:
+                    logger.error(f"Failed batch delete for prefix {prefix} from R2: {e}")
+                    failed_keys.extend(obj['Key'] for obj in objects)
+            return {'deleted': deleted_count, 'failed': failed_keys}
         except (BotoCoreError, ClientError) as e:
-            logger.error(f"Failed to delete prefix {prefix} from R2: {e}")
-            return 0
+            logger.error(f"Failed to list/delete prefix {prefix} from R2: {e}")
+            if prefix not in failed_keys:
+                failed_keys.append(prefix)
+            return {'deleted': deleted_count, 'failed': failed_keys}
 
     def check_connection(self) -> tuple[bool, str]:
         """

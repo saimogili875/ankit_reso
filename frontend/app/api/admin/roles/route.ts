@@ -57,6 +57,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true, userId, role });
   } catch (error) {
     const err = error as Error;
+    if (err.message === 'NEXT_REDIRECT') {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
     return NextResponse.json({ error: err.message || 'Failed to update role' }, { status: 500 });
   }
 }

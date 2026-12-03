@@ -1,4 +1,4 @@
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.conf import settings
 import io
 import tempfile
@@ -8,20 +8,21 @@ import math
 import uuid
 import logging
 from django.shortcuts import get_object_or_404
-from rest_framework import generics, status
+from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.throttling import SimpleRateThrottle
 from django.utils import timezone
+from django.db import transaction
 from django.db.models import Q
 from storage.service import storage_service
 from apps.academics.models import Lecture
 from apps.accounts.permissions import IsAdminRole
 from .models import (
     Video, HeroSlide, QuickAccessItem, Announcement, Doubt, VideoPlaybackStat,
-    LandingBanner, LandingBannerSettings, StudentResult
+    LandingBanner, LandingBannerSettings, StudentResult, OrphanedStorageKey,
 )
 from .serializers import (
     VideoSerializer,
@@ -202,6 +203,38 @@ class LecturePlaybackView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+class VideoMultipartInitiateInputSerializer(serializers.Serializer):
+    filename = serializers.CharField(max_length=255)
+    file_size = serializers.IntegerField(min_value=1, max_value=5 * 1024 * 1024 * 1024)
+    content_type = serializers.CharField(max_length=120, required=False, default='video/mp4')
+    title = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    lecture_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class VideoMultipartPartUrlInputSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=512)
+    upload_id = serializers.CharField(max_length=255)
+    part_number = serializers.IntegerField(min_value=1, max_value=10000)
+
+
+class VideoMultipartPartItemSerializer(serializers.Serializer):
+    PartNumber = serializers.IntegerField(min_value=1, max_value=10000)
+    ETag = serializers.CharField(min_length=1, max_length=255)
+
+
+class VideoMultipartCompleteInputSerializer(serializers.Serializer):
+    video_id = serializers.UUIDField()
+    key = serializers.CharField(max_length=512)
+    upload_id = serializers.CharField(max_length=255)
+    parts = VideoMultipartPartItemSerializer(many=True, allow_empty=False)
+
+
+class VideoMultipartAbortInputSerializer(serializers.Serializer):
+    video_id = serializers.UUIDField(required=False, allow_null=True)
+    key = serializers.CharField(max_length=512, required=False, allow_blank=True, default='')
+    upload_id = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+
+
 class VideoMultipartUploadInitiateView(APIView):
     """
     Admin endpoint to initiate an S3/R2 multipart upload for large original video files (up to 5 GB).
@@ -210,55 +243,54 @@ class VideoMultipartUploadInitiateView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request):
-        filename = str(request.data.get('filename', '')).strip()
-        file_size = int(request.data.get('file_size', 0))
-        content_type = str(request.data.get('content_type', 'video/mp4')).strip().lower()
-        title = str(request.data.get('title', '')).strip() or filename
-        lecture_id = request.data.get('lecture_id')
+        serializer = VideoMultipartInitiateInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
-        # 5 GB limit
-        MAX_SIZE = 5 * 1024 * 1024 * 1024
-        if file_size > MAX_SIZE:
-            return Response(
-                {'error': 'File size exceeds maximum permitted limit of 5 GB.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        data = serializer.validated_data
+        filename = data['filename'].strip()
+        file_size = data['file_size']
+        content_type = (data.get('content_type') or 'video/mp4').strip().lower()
+        title = (data.get('title') or '').strip() or filename
+        lecture_id = data.get('lecture_id')
 
         clean_filename = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(filename)).lstrip('.')
         if not clean_filename:
             clean_filename = f"video_{uuid.uuid4().hex[:8]}.mp4"
 
-        unique_key = f"originals/{uuid.uuid4().hex}_{clean_filename}"
-
-        upload_id, _ = storage_service.initiate_multipart_upload('originals', clean_filename, content_type=content_type)
+        upload_id, object_key = storage_service.initiate_multipart_upload(
+            'originals', clean_filename, content_type=content_type
+        )
         if not upload_id:
             return Response(
                 {'error': 'Failed to initiate multipart upload on Cloudflare R2.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                status=status.HTTP_502_BAD_GATEWAY
             )
 
-        lecture = None
-        if lecture_id:
-            lecture = Lecture.objects.filter(id=lecture_id).first()
+        with transaction.atomic():
+            lecture = None
+            if lecture_id:
+                lecture = Lecture.objects.filter(id=lecture_id).first()
 
-        video = Video.objects.create(
-            title=title,
-            video_source_type=Video.VideoSourceType.CLOUD,
-            status=Video.Status.UPLOADED,
-            original_key=unique_key,
-            file_size=file_size,
-            processing_progress=0,
-        )
-        if lecture:
-            lecture.video = video
-            lecture.save(update_fields=['video'])
+            video = Video.objects.create(
+                title=title,
+                video_source_type=Video.VideoSourceType.CLOUD,
+                status=Video.Status.UPLOADED,
+                original_key=object_key,
+                multipart_upload_id=upload_id,
+                file_size=file_size,
+                processing_progress=0,
+            )
+            if lecture:
+                lecture.video = video
+                lecture.save(update_fields=['video'])
 
         PART_SIZE = 10 * 1024 * 1024 # 10 MB per part
         num_parts = max(1, math.ceil(file_size / PART_SIZE)) if file_size > 0 else 1
 
         return Response({
             'upload_id': upload_id,
-            'key': unique_key,
+            'key': object_key,
             'video_id': str(video.id),
             'part_size': PART_SIZE,
             'estimated_parts': num_parts,
@@ -272,12 +304,13 @@ class VideoMultipartPartUrlView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request):
-        key = str(request.data.get('key', '')).strip()
-        upload_id = str(request.data.get('upload_id', '')).strip()
-        part_number = int(request.data.get('part_number', 1))
+        serializer = VideoMultipartPartUrlInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
-        if not (key and upload_id and part_number > 0):
-            return Response({'error': 'key, upload_id, and valid part_number are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        key = serializer.validated_data['key'].strip()
+        upload_id = serializer.validated_data['upload_id'].strip()
+        part_number = serializer.validated_data['part_number']
 
         url = storage_service.get_multipart_part_presigned_url(key, upload_id, part_number)
         if not url:
@@ -296,25 +329,31 @@ class VideoMultipartUploadCompleteView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request):
-        video_id = request.data.get('video_id')
-        key = str(request.data.get('key', '')).strip()
-        upload_id = str(request.data.get('upload_id', '')).strip()
-        parts = request.data.get('parts', [])
+        serializer = VideoMultipartCompleteInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
-        if not (key and upload_id and parts):
-            return Response({'error': 'key, upload_id, and parts list are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        video_id = serializer.validated_data['video_id']
+        key = serializer.validated_data['key'].strip()
+        upload_id = serializer.validated_data['upload_id'].strip()
+        parts = serializer.validated_data['parts']
 
         video = Video.objects.filter(id=video_id).first()
         if not video:
             return Response({'error': 'Video record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        res = storage_service.complete_multipart_upload(key, upload_id, parts)
+        if key != video.original_key:
+            return Response(
+                {'error': 'Upload key does not match the initiated video record.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        res = storage_service.complete_multipart_upload(video.original_key, upload_id, parts)
         if not res:
             return Response({'error': 'Failed to complete multipart upload on Cloudflare R2.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         video.status = Video.Status.QUEUED
-        video.original_key = key
-        video.save(update_fields=['status', 'original_key'])
+        video.save(update_fields=['status'])
 
         # Enqueue HLS transcode task on dedicated 'video' queue
         from .tasks import transcode_video_hls_task
@@ -334,9 +373,13 @@ class VideoMultipartUploadAbortView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request):
-        key = str(request.data.get('key', '')).strip()
-        upload_id = str(request.data.get('upload_id', '')).strip()
-        video_id = request.data.get('video_id')
+        serializer = VideoMultipartAbortInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+        key = (serializer.validated_data.get('key') or '').strip()
+        upload_id = (serializer.validated_data.get('upload_id') or '').strip()
+        video_id = serializer.validated_data.get('video_id')
 
         if key and upload_id:
             storage_service.abort_multipart_upload(key, upload_id)
@@ -398,13 +441,31 @@ class VideoDetailDeleteView(APIView):
 
         # 1. Purge R2 HLS directory (videos/{id}/)
         hls_prefix = f"videos/{video.id}/"
-        deleted_count = storage_service.delete_prefix(hls_prefix)
+        prefix_res = storage_service.delete_prefix(hls_prefix)
+        deleted_count = int(prefix_res.get('deleted', 0))
+        failed_keys = list(prefix_res.get('failed', []))
 
         # 2. Purge original MP4 if exists
         if video.original_key:
-            storage_service.delete_object(video.original_key)
+            orig_res = storage_service.delete_object(video.original_key)
+            deleted_count += int(orig_res.get('deleted', 0))
+            failed_keys.extend(orig_res.get('failed', []))
 
         video_title = video.title
+        if failed_keys:
+            with transaction.atomic():
+                OrphanedStorageKey.objects.bulk_create([
+                    OrphanedStorageKey(key=k, reason=f"Failed R2 delete for video {video.id}")
+                    for k in failed_keys
+                ])
+                video.delete()
+            return Response({
+                'status': 'deleted_with_warnings',
+                'warning': f"{len(failed_keys)} files queued for cleanup",
+                'deleted_count': deleted_count,
+                'failed_count': len(failed_keys),
+            }, status=status.HTTP_200_OK)
+
         video.delete()
 
         return Response({
@@ -606,13 +667,7 @@ class StudentDoubtImageUploadView(APIView):
                 image_url = f"{settings.MEDIA_URL.rstrip('/')}/doubts/{user_prefix}/{unique_name}"
                 return Response({'image_url': image_url, 'success': True}, status=status.HTTP_200_OK)
 
-        r2_public_url = getattr(settings, 'R2_PUBLIC_URL', '').rstrip('/')
-        if r2_public_url:
-            image_url = f"{r2_public_url}/{object_key}"
-        else:
-            public_bucket = getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or getattr(settings, 'R2_BUCKET_NAME', 'adepteduverse-storage')
-            image_url = f"https://{public_bucket}.r2.cloudflarestorage.com/{object_key}"
-
+        image_url = storage_service.get_public_url(object_key)
         return Response({'image_url': image_url, 'success': True}, status=status.HTTP_200_OK)
 
 
@@ -643,10 +698,15 @@ class UploadPresignedUrlView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        upload_url = storage_service.get_upload_presigned_url(category, filename)
+        upload_url, object_key = storage_service.get_upload_presigned_url(category, filename)
+        if not upload_url:
+            return Response(
+                {'error': 'File storage (R2) is not configured or failed to generate presigned URL.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
         return Response({
             'upload_url': upload_url,
-            'file_key': f"{category}/{filename}",
+            'file_key': object_key,
             'category': category
         }, status=status.HTTP_200_OK)
 

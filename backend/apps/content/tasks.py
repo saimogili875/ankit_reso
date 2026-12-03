@@ -376,9 +376,63 @@ def reap_stuck_video_processing_jobs():
 @shared_task
 def cleanup_orphan_uploads():
     """
-    Periodic maintenance task to clean up orphan original uploads older than 24 hours
-    that were never completed or attached to a video asset.
+    Periodic maintenance task to clean up abandoned UPLOADED videos older than 24 hours:
+    aborts any multipart upload, removes R2 objects, and deletes the abandoned Video row.
     """
-    logger.info("Running orphan uploads cleanup...")
-    # Clean temporary directories or aborted uploads if any
-    return "Orphan cleanup complete."
+    from .models import OrphanedStorageKey
+
+    cutoff = timezone.now() - timedelta(hours=24)
+    abandoned = Video.objects.filter(
+        status=Video.Status.UPLOADED,
+        created_at__lte=cutoff,
+    )
+    cleaned_count = 0
+    for vid in abandoned:
+        if vid.original_key and vid.multipart_upload_id:
+            storage_service.abort_multipart_upload(vid.original_key, vid.multipart_upload_id)
+        if vid.original_key:
+            res = storage_service.delete_object(vid.original_key)
+            for fk in res.get('failed', []):
+                OrphanedStorageKey.objects.create(key=fk, reason=f"Abandoned upload cleanup for video {vid.id}")
+        prefix_res = storage_service.delete_prefix(f"videos/{vid.id}/")
+        for fk in prefix_res.get('failed', []):
+            OrphanedStorageKey.objects.create(key=fk, reason=f"Abandoned upload prefix cleanup for video {vid.id}")
+        vid.delete()
+        cleaned_count += 1
+
+    logger.info("Cleaned up %d abandoned UPLOADED video(s).", cleaned_count)
+    return f"Orphan cleanup complete: {cleaned_count} abandoned upload(s) removed."
+
+
+@shared_task
+def retry_orphaned_storage_keys():
+    """
+    Hourly Celery task to retry deleting OrphanedStorageKey rows up to 5 attempts.
+    Logs an error once an orphaned key reaches 5 failed attempts.
+    """
+    from .models import OrphanedStorageKey
+
+    pending = OrphanedStorageKey.objects.filter(resolved=False, attempts__lt=5)
+    resolved_count = 0
+    failed_count = 0
+
+    for item in pending:
+        res = (
+            storage_service.delete_prefix(item.key)
+            if item.key.endswith('/')
+            else storage_service.delete_object(item.key)
+        )
+        item.attempts += 1
+        if not res.get('failed'):
+            item.resolved = True
+            resolved_count += 1
+        else:
+            failed_count += 1
+            if item.attempts >= 5:
+                logger.error(
+                    "OrphanedStorageKey '%s' exceeded 5 cleanup attempts and requires manual R2 removal.",
+                    item.key,
+                )
+        item.save(update_fields=['attempts', 'resolved'])
+
+    return f"Orphan retry complete: resolved={resolved_count}, failed={failed_count}."

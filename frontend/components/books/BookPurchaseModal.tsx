@@ -387,11 +387,10 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setFormat('DIGITAL')}
-                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${
-                      format === 'DIGITAL'
+                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'DIGITAL'
                         ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
                         : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -413,11 +412,10 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setFormat('HARDCOPY')}
-                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${
-                      format === 'HARDCOPY'
+                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'HARDCOPY'
                         ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
                         : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">

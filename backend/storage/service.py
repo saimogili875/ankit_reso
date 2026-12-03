@@ -1,3 +1,6 @@
+import os
+import re
+import uuid
 from typing import Optional
 from .r2 import R2StorageClient
 
@@ -26,8 +29,13 @@ class StorageService:
         full_key = file_key if file_key.startswith(self.PREFIX_MATERIALS) else f"{self.PREFIX_MATERIALS}{file_key}"
         return self.provider.generate_presigned_url(full_key, expiration=expiration_seconds)
 
-    def get_upload_presigned_url(self, category: str, filename: str, expiration_seconds: int = 900) -> Optional[str]:
-        """Generates a presigned URL allowing the frontend/admin to upload media directly to R2."""
+    def get_upload_presigned_url(
+        self,
+        category: str,
+        filename: str,
+        expiration_seconds: int = 900,
+    ) -> tuple[Optional[str], str]:
+        """Generates a presigned PUT URL and unique UUID-prefixed object key for direct R2 uploads."""
         category_map = {
             'video': self.PREFIX_VIDEOS,
             'thumbnail': self.PREFIX_THUMBNAILS,
@@ -35,13 +43,29 @@ class StorageService:
             'image': self.PREFIX_IMAGES,
         }
         prefix = category_map.get(category, f"{category}/")
-        object_key = f"{prefix}{filename}"
-        return self.provider.generate_presigned_url(object_key, expiration=expiration_seconds, client_method='put_object')
+        safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(filename or '')).lstrip('.')
+        if not safe_name:
+            safe_name = f"file_{uuid.uuid4().hex[:8]}"
+        object_key = f"{prefix}{uuid.uuid4().hex}_{safe_name}"
+        url = self.provider.generate_presigned_url(
+            object_key, expiration=expiration_seconds, client_method='put_object'
+        )
+        return url, object_key
 
-    def initiate_multipart_upload(self, category: str, filename: str, content_type: str = 'video/mp4') -> tuple[Optional[str], str]:
+    def initiate_multipart_upload(
+        self,
+        category: str,
+        filename: str,
+        content_type: str = 'video/mp4',
+        object_key: Optional[str] = None,
+    ) -> tuple[Optional[str], str]:
         """Initiates multipart upload for large video files directly on R2."""
-        prefix = "originals/" if category == 'originals' else (self.PREFIX_VIDEOS if category == 'video' else f"{category}/")
-        object_key = f"{prefix}{filename}"
+        if not object_key:
+            prefix = "originals/" if category == 'originals' else (self.PREFIX_VIDEOS if category == 'video' else f"{category}/")
+            safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(filename or '')).lstrip('.')
+            if not safe_name:
+                safe_name = "video.mp4"
+            object_key = f"{prefix}{uuid.uuid4().hex}_{safe_name}"
         upload_id = self.provider.create_multipart_upload(object_key, content_type=content_type)
         return upload_id, object_key
 
@@ -97,11 +121,11 @@ class StorageService:
         """Normalizes an asset URL to use R2_PUBLIC_URL if pointing to internal R2 S3 endpoint."""
         return self.provider.normalize_public_url(raw_url)
 
-    def delete_object(self, object_key: str, bucket: Optional[str] = None) -> bool:
+    def delete_object(self, object_key: str, bucket: Optional[str] = None) -> dict:
         """Deletes a file object from R2."""
         return self.provider.delete_object(object_key, bucket=bucket)
 
-    def delete_public_object(self, object_key: str) -> bool:
+    def delete_public_object(self, object_key: str) -> dict:
         """Deletes a file object from the public R2 bucket."""
         from django.conf import settings
         target_bucket = (
@@ -111,7 +135,7 @@ class StorageService:
         )
         return self.provider.delete_object(object_key, bucket=target_bucket)
 
-    def delete_prefix(self, prefix: str) -> int:
+    def delete_prefix(self, prefix: str) -> dict:
         """Deletes all files within a directory prefix in R2."""
         return self.provider.delete_prefix(prefix)
 
