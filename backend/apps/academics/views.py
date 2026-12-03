@@ -299,8 +299,8 @@ class EnrollView(APIView):
             msg = 'Direct self-enrollment is disabled for this course. Please contact administration to enroll manually.'
             return Response({'error': msg, 'detail': msg}, status=status.HTTP_403_FORBIDDEN)
 
-        # Check if course requires payment
-        is_paid = (not course.is_free) and (course.price and course.price > 0)
+        # Check if course requires payment (price > 0 is authoritative even if legacy is_free was stale)
+        is_paid = bool(course.price and course.price > 0)
         if is_paid and not is_admin_or_staff:
             from apps.payments.models import Payment
             has_paid = Payment.objects.filter(

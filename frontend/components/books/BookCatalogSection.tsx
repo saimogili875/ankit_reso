@@ -67,8 +67,8 @@ export const BookCatalogSection: React.FC = () => {
             subtitle: b.subtitle || '',
             badge: b.badge || 'Official Book',
             pdfFileName: `${b.title}.pdf`,
-            digitalPrice: Number(b.digital_price) || 299,
-            hardcopyPrice: Number(b.hardcopy_price) || 399,
+            digitalPrice: b.digital_price != null ? Number(b.digital_price) : 299,
+            hardcopyPrice: b.hardcopy_price != null ? Number(b.hardcopy_price) : 399,
             highlights: Array.isArray(b.highlights) && b.highlights.length > 0
               ? b.highlights
               : (BOOKS[idx % BOOKS.length]?.highlights || []),

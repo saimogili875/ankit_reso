@@ -446,7 +446,7 @@ export default function StudentHomePage() {
           <div className="flex gap-3 overflow-x-auto pb-2 pt-1 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 no-scrollbar snap-x snap-mandatory">
             {(courseTab === 'enrolled' ? courses.filter((c) => c.is_enrolled) : courses).map((course) => {
               const priceNum = Number(course.price) || 0;
-              const isFree = course.is_free || priceNum === 0;
+              const isFree = priceNum <= 0;
 
               return (
                 <div
@@ -455,7 +455,7 @@ export default function StudentHomePage() {
                 >
                   <div className="space-y-1.5">
                     <span className="text-[11px] font-bold text-[#5B6475] dark:text-slate-400 uppercase tracking-wider block">
-                      {course.exam_type.replace('_', ' ')}
+                      {(course.exam_type || 'Course').replace(/_/g, ' ')}
                     </span>
                     <Link href={`/courses/${course.slug}`} className="block">
                       <h3 className="font-heading font-bold text-sm text-[#101828] dark:text-slate-100 line-clamp-2 leading-snug hover:text-[#2B2FB8]">

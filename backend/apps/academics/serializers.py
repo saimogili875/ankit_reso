@@ -49,6 +49,7 @@ class CourseSerializer(serializers.ModelSerializer):
     features_list = serializers.SerializerMethodField()
     addons = serializers.SerializerMethodField()
     is_enrolled = serializers.SerializerMethodField()
+    is_free = serializers.SerializerMethodField()
 
     class Meta:
         model = Course
@@ -85,6 +86,9 @@ class CourseSerializer(serializers.ModelSerializer):
             addons.sort(key=lambda a: (a.order, a.price))
             return CourseAddonPublicSerializer(addons, many=True).data
         return CourseAddonPublicSerializer(obj.addons.filter(is_published=True).order_by('order', 'price'), many=True).data
+
+    def get_is_free(self, obj):
+        return not bool(obj.price and obj.price > 0)
 
     def get_is_enrolled(self, obj):
         # 1. Annotated boolean or pre-calculated set from serializer context
