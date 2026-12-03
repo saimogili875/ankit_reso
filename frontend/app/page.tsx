@@ -71,6 +71,7 @@ export default function StudentHomePage() {
   const [continueItem, setContinueItem] = useState<RecentActivity | null>(null);
   const [nextTest, setNextTest] = useState<TestItem | null>(null);
   const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [courseTab, setCourseTab] = useState<'all' | 'enrolled'>('all');
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
 
@@ -387,12 +388,33 @@ export default function StudentHomePage() {
         </div>
       </div>
 
-      {/* 5. MY COURSES (Swipeable Cards) */}
+      {/* 5. COURSES (All Published | My Courses tabs) */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h2 className="font-heading font-bold text-base text-[#101828] dark:text-slate-100">
-            My courses
-          </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCourseTab('all')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                courseTab === 'all'
+                  ? 'bg-[#2B2FB8] text-white'
+                  : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-400 border border-[#E3E7EE] dark:border-slate-800'
+              }`}
+            >
+              All Courses ({courses.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCourseTab('enrolled')}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                courseTab === 'enrolled'
+                  ? 'bg-[#2B2FB8] text-white'
+                  : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-400 border border-[#E3E7EE] dark:border-slate-800'
+              }`}
+            >
+              My courses ({courses.filter((c) => c.is_enrolled).length})
+            </button>
+          </div>
           <Link
             href="/courses"
             className="text-xs font-semibold text-[#2B2FB8] dark:text-blue-400 hover:underline flex items-center gap-0.5"
@@ -408,10 +430,10 @@ export default function StudentHomePage() {
               <div key={i} className="w-60 h-36 rounded-2xl bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 animate-pulse shrink-0" />
             ))}
           </div>
-        ) : courses.length === 0 ? (
+        ) : (courseTab === 'enrolled' ? courses.filter((c) => c.is_enrolled) : courses).length === 0 ? (
           <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 text-center space-y-2">
             <p className="text-xs text-[#5B6475] dark:text-slate-400">
-              You have no courses yet.
+              {courseTab === 'enrolled' ? 'You have not enrolled in any course yet.' : 'No published courses available yet.'}
             </p>
             <Link
               href="/courses"
@@ -422,7 +444,7 @@ export default function StudentHomePage() {
           </div>
         ) : (
           <div className="flex gap-3 overflow-x-auto pb-2 pt-1 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 no-scrollbar snap-x snap-mandatory">
-            {courses.map((course) => {
+            {(courseTab === 'enrolled' ? courses.filter((c) => c.is_enrolled) : courses).map((course) => {
               const priceNum = Number(course.price) || 0;
               const isFree = course.is_free || priceNum === 0;
 
@@ -435,9 +457,11 @@ export default function StudentHomePage() {
                     <span className="text-[11px] font-bold text-[#5B6475] dark:text-slate-400 uppercase tracking-wider block">
                       {course.exam_type.replace('_', ' ')}
                     </span>
-                    <h3 className="font-heading font-bold text-sm text-[#101828] dark:text-slate-100 line-clamp-2 leading-snug">
-                      {course.title}
-                    </h3>
+                    <Link href={`/courses/${course.slug}`} className="block">
+                      <h3 className="font-heading font-bold text-sm text-[#101828] dark:text-slate-100 line-clamp-2 leading-snug hover:text-[#2B2FB8]">
+                        {course.title}
+                      </h3>
+                    </Link>
                   </div>
 
                   <div className="pt-4 space-y-2">
@@ -450,8 +474,8 @@ export default function StudentHomePage() {
                           <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
                             <CheckCircle2 className="w-3 h-3" /> Enrolled
                           </span>
-                          <Link href="/learn" className="font-bold text-[#2B2FB8] dark:text-blue-400">
-                            Resume
+                          <Link href={`/courses/${course.slug}`} className="font-bold text-[#2B2FB8] dark:text-blue-400">
+                            Open
                           </Link>
                         </div>
                       </div>
@@ -461,10 +485,10 @@ export default function StudentHomePage() {
                           {isFree ? 'Free' : `₹${priceNum}`}
                         </span>
                         <Link
-                          href="/courses"
+                          href={`/courses/${course.slug}`}
                           className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#2B2FB8] text-white hover:bg-[#232799] transition-colors"
                         >
-                          {isFree ? 'Enroll free' : 'Buy now'}
+                          {isFree ? 'Enroll free' : 'View / Buy'}
                         </Link>
                       </div>
                     )}

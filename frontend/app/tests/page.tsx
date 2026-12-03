@@ -9,6 +9,7 @@ import {
   BarChart2,
   RotateCcw,
   Play,
+  Calendar,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
@@ -222,6 +223,20 @@ export default function TestsPage() {
                     {test.description && (
                       <p className="text-xs text-slate-400 line-clamp-2 mt-1">
                         {test.description}
+                      </p>
+                    )}
+                    {(test.start_time || test.end_time) && (
+                      <p className="text-[11px] text-slate-400 mt-1.5 flex items-center gap-1 font-mono">
+                        <Calendar className="w-3 h-3 text-blue-400 shrink-0" />
+                        <span>
+                          {test.start_time
+                            ? new Date(test.start_time).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })
+                            : 'Open now'}
+                          {' → '}
+                          {test.end_time
+                            ? new Date(test.end_time).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })
+                            : 'No deadline'}
+                        </span>
                       </p>
                     )}
                   </div>

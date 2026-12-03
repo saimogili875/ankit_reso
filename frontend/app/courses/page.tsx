@@ -11,7 +11,6 @@ import {
   GraduationCap,
   CheckCircle2,
   Calendar,
-  Lock,
   ArrowRight,
   BookOpen,
   AlertCircle,
@@ -343,9 +342,11 @@ export default function CoursesCatalogPage() {
                       {/* Body Content */}
                       <div className="p-5 sm:p-6 space-y-3">
                         <div className="space-y-1">
-                          <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100">
-                            {course.title}
-                          </h3>
+                          <Link href={`/courses/${course.slug}`} className="block group">
+                            <h3 className="font-heading text-lg sm:text-xl font-bold text-[#101828] dark:text-slate-100 group-hover:text-[#2B2FB8] dark:group-hover:text-blue-400 transition-colors">
+                              {course.title}
+                            </h3>
+                          </Link>
                           {course.subtitle && (
                             <p className="text-xs text-[#5B6475] dark:text-slate-400 font-medium">
                               {course.subtitle}
@@ -397,39 +398,48 @@ export default function CoursesCatalogPage() {
                     )}
                   </div>
 
-                  {course.is_enrolled ? (
+                  <div className="flex flex-wrap items-center gap-2">
                     <Link
-                      href="/learn"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 min-h-[44px]"
+                      href={`/courses/${course.slug}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#E3E7EE] dark:border-slate-700 text-xs font-semibold text-[#101828] dark:text-slate-200 hover:border-[#2B2FB8] min-h-[44px]"
                     >
-                      <Check className="w-4 h-4" />
-                      <span>Open Course</span>
+                      View Content
                     </Link>
-                  ) : course.allow_self_enrollment ? (
-                    <Button
-                      onClick={() => handleSelfEnroll(course)}
-                      disabled={enrollingCourseId === course.id}
-                      className={
-                        !isFree
-                          ? "bg-[#2B2FB8] hover:bg-[#232799] text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-[#2B2FB8]/20 min-h-[44px]"
-                          : "bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-emerald-600/20 min-h-[44px]"
-                      }
-                    >
-                      {!isFree ? (
-                        <>
-                          <CreditCard className="w-4 h-4" />
-                          <span>Buy Now (₹{priceNum})</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>{enrollingCourseId === course.id ? 'Enrolling...' : 'Enroll Free'}</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </>
-                      )}
-                    </Button>
-                  ) : (
-                    <span className="text-xs font-medium text-slate-400">Admin Managed</span>
-                  )}
+
+                    {course.is_enrolled ? (
+                      <Link
+                        href={`/courses/${course.slug}`}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 min-h-[44px]"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Open Course</span>
+                      </Link>
+                    ) : course.allow_self_enrollment ? (
+                      <Button
+                        onClick={() => handleSelfEnroll(course)}
+                        disabled={enrollingCourseId === course.id}
+                        className={
+                          !isFree
+                            ? "bg-[#2B2FB8] hover:bg-[#232799] text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-[#2B2FB8]/20 min-h-[44px]"
+                            : "bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold gap-2 px-5 py-2.5 shadow-md shadow-emerald-600/20 min-h-[44px]"
+                        }
+                      >
+                        {!isFree ? (
+                          <>
+                            <CreditCard className="w-4 h-4" />
+                            <span>Buy Now (₹{priceNum})</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{enrollingCourseId === course.id ? 'Enrolling...' : 'Enroll Free'}</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </Button>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-400">Admin Managed</span>
+                    )}
+                  </div>
                 </div>
               </Card>
                 );

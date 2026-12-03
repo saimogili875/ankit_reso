@@ -1,4 +1,5 @@
 import logging
+import uuid
 from rest_framework import viewsets, generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -7,7 +8,15 @@ from django.db import models, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from apps.accounts.permissions import IsAdminRole
-from apps.academics.models import Course, Enrollment
+from apps.academics.models import (
+    Course,
+    CourseChapter,
+    Enrollment,
+    Subject,
+    Chapter,
+    Lecture,
+)
+from apps.questions.models import DPP
 from apps.tests.models import Test, TestSection, TestQuestion, TestSeries
 from .models import CourseSection, ContentItem, Asset, resolve_pdf_key
 from .serializers import (
@@ -88,8 +97,14 @@ class StudentCourseContentView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request, course_id):
+        try:
+            uuid.UUID(str(course_id))
+            course_q = models.Q(id=course_id) | models.Q(slug=course_id)
+        except (ValueError, TypeError):
+            course_q = models.Q(slug=course_id)
+
         course = Course.objects.filter(
-            models.Q(id=course_id) | models.Q(slug=course_id),
+            course_q,
             is_published=True
         ).first()
 
@@ -129,16 +144,144 @@ class StudentCourseContentView(APIView):
             context={'request': request, 'is_enrolled': is_enrolled}
         ).data
 
+        # Build unified Classes -> Subjects -> Chapters -> 4 Content Kinds tree
+        classes_qs = course.classes.all().order_by('order', 'name')
+        course_subject_ids = set(course.subjects.values_list('id', flat=True))
+        linked_chapters = list(
+            CourseChapter.objects.filter(course=course)
+            .select_related('chapter__subject__academic_class')
+            .order_by('order', 'chapter__order', 'chapter__name')
+        )
+        linked_chapter_map = {}
+        for cc in linked_chapters:
+            linked_chapter_map.setdefault(cc.chapter.subject_id, []).append(cc.chapter)
+
+        subjects_qs = Subject.objects.filter(academic_class__in=classes_qs).select_related('academic_class').order_by('order', 'name')
+        if course_subject_ids or linked_chapters:
+            subjects_qs = subjects_qs.filter(
+                models.Q(id__in=course_subject_ids) | models.Q(chapters__course_links__course=course)
+            ).distinct()
+
+        subjects_by_class = {}
+        for subj in subjects_qs:
+            subjects_by_class.setdefault(subj.academic_class_id, []).append(subj)
+
+        chap_ids = [cc.chapter_id for cc in linked_chapters]
+        if not chap_ids:
+            fallback_chaps = list(Chapter.objects.filter(subject__in=subjects_qs).order_by('order', 'name'))
+            for ch in fallback_chaps:
+                linked_chapter_map.setdefault(ch.subject_id, []).append(ch)
+            chap_ids = [ch.id for ch in fallback_chaps]
+
+        item_qs = ContentItem.objects.filter(
+            models.Q(course=course) | models.Q(section__course=course),
+            is_published=True,
+            chapter_id__in=chap_ids,
+        ).select_related('section', 'video', 'exam', 'subject', 'subject__academic_class', 'chapter', 'pdf_asset', 'solution_pdf_asset').order_by('order', 'created_at')
+
+        serialized_items = ContentItemStudentSerializer(
+            item_qs, many=True, context={'request': request, 'is_enrolled': is_enrolled}
+        ).data
+        modules_by_chap = {}
+        notes_by_chap = {}
+        for item_data in serialized_items:
+            cid = str(item_data.get('chapter_id') or '')
+            if not cid:
+                continue
+            stype = (item_data.get('section_type') or '').upper()
+            if stype == 'SHORT_NOTES':
+                notes_by_chap.setdefault(cid, []).append(item_data)
+            elif stype == 'MODULES':
+                modules_by_chap.setdefault(cid, []).append(item_data)
+
+        lectures_qs = Lecture.objects.filter(
+            models.Q(course=course) | models.Q(course__isnull=True),
+            chapter_id__in=chap_ids,
+            is_published=True,
+        ).select_related('video').order_by('lecture_number', 'order')
+        lectures_by_chap = {}
+        for lec in lectures_qs:
+            unlocked = bool(is_enrolled)
+            lectures_by_chap.setdefault(str(lec.chapter_id), []).append({
+                'id': str(lec.id),
+                'lecture_number': lec.lecture_number,
+                'title': lec.title,
+                'description': lec.description,
+                'duration_seconds': lec.duration_seconds,
+                'is_locked': not unlocked,
+                'lock_reason': None if unlocked else 'not_enrolled',
+                'has_video': bool(lec.video_id),
+                'video_source_type': lec.video.video_source_type if (unlocked and lec.video) else None,
+            })
+
+        dpps_qs = DPP.objects.filter(
+            models.Q(course=course) | models.Q(course__isnull=True),
+            chapter_id__in=chap_ids,
+            is_published=True,
+        ).annotate(q_count=models.Count('dpp_questions')).order_by('dpp_number')
+        dpps_by_chap = {}
+        for dpp in dpps_qs:
+            unlocked = bool(is_enrolled)
+            dpps_by_chap.setdefault(str(dpp.chapter_id), []).append({
+                'id': str(dpp.id),
+                'dpp_number': dpp.dpp_number,
+                'title': dpp.title,
+                'description': dpp.description,
+                'duration_minutes': dpp.duration_minutes,
+                'questions_count': dpp.q_count,
+                'is_locked': not unlocked,
+                'lock_reason': None if unlocked else 'not_enrolled',
+                'is_downloadable': False,
+            })
+
+        hierarchy_tree = []
+        for cls in classes_qs:
+            cls_subjects = []
+            for subj in subjects_by_class.get(cls.id, []):
+                chaps_list = []
+                for ch in linked_chapter_map.get(subj.id, []):
+                    ch_id = str(ch.id)
+                    chaps_list.append({
+                        'id': ch_id,
+                        'name': ch.name,
+                        'slug': ch.slug,
+                        'order': ch.order,
+                        'modules': modules_by_chap.get(ch_id, []),
+                        'lectures': lectures_by_chap.get(ch_id, []),
+                        'dpps': dpps_by_chap.get(ch_id, []),
+                        'short_notes': notes_by_chap.get(ch_id, []),
+                    })
+                cls_subjects.append({
+                    'id': subj.id,
+                    'name': subj.name,
+                    'slug': subj.slug,
+                    'chapters': chaps_list,
+                })
+            hierarchy_tree.append({
+                'id': str(cls.id),
+                'name': cls.name,
+                'slug': cls.slug,
+                'code': cls.code,
+                'subjects': cls_subjects,
+            })
+
         return Response({
             'course': {
                 'id': str(course.id),
                 'title': course.title,
                 'slug': course.slug,
+                'subtitle': course.subtitle,
+                'description': course.description,
+                'thumbnail_url': course.thumbnail_url,
+                'exam_type': course.exam_type,
                 'price': str(course.price),
+                'original_price': str(course.original_price) if course.original_price else None,
                 'is_free': course.is_free,
+                'allow_self_enrollment': course.allow_self_enrollment,
                 'is_enrolled': is_enrolled,
             },
             'sections': serialized_sections,
+            'hierarchy_tree': hierarchy_tree,
         }, status=status.HTTP_200_OK)
 
 
