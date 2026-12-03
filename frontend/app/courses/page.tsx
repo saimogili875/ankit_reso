@@ -444,7 +444,12 @@ export default function CoursesCatalogPage() {
                                 <ArrowRight className="w-4 h-4" />
                               </>
                             )}
-                          </div>
+                          </Button>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">Admin Managed</span>
+                        )}
+                      </div>
+                    </div>
                   </Card>
                       );
               })}
