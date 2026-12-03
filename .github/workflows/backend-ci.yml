@@ -79,6 +79,7 @@ jobs:
           DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/testdb
           DATABASE_SSL_REQUIRE: 'false'
           SECRET_KEY: test-ci-clean-migrations-secret-key-32chars
+          R2_PUBLIC_URL: https://pub-961801f7adad4935b0df5a9341dfbcc0.r2.dev
         run: |
           python manage.py migrate --noinput
           python manage.py check
