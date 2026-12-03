@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/hooks/use-auth';
 import { useTheme } from '@/providers/theme-provider';
 import { apiClient } from '@/lib/api-client';
+import { downloadBlob } from '@/lib/use-object-url';
 
 interface CourseOption {
   id: string;
@@ -202,14 +203,7 @@ export default function SettingsPage() {
     try {
       const data = await apiClient.get<Record<string, unknown>>('/auth/me/export-data/');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `adept_eduverse_data_export_${new Date().toISOString().split('T')[0]}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `adept_eduverse_data_export_${new Date().toISOString().split('T')[0]}.json`);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to export account data.');
     } finally {

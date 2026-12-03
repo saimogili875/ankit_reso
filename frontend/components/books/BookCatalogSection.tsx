@@ -78,7 +78,7 @@ export const BookCatalogSection: React.FC = () => {
           setBooksList(mapped);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleOpenPurchase = (book: BookItem, format: 'digital' | 'hardcopy') => {

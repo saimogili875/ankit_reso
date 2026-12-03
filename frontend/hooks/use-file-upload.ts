@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
-import { buildApiUrl, fetchCsrfToken, getClerkToken } from '@/lib/api-client';
+import { buildApiUrl } from '@/lib/api-client';
+import { getUploadHeaders, isCsrfErrorResponse } from '@/lib/upload-headers';
 import { validateUploadFile, formatUploadErrorMessage, FileValidationRules } from '@/lib/upload-utils';
 
 export interface UseFileUploadOptions {
@@ -74,101 +75,111 @@ export function useFileUpload(defaultOptions: UseFileUploadOptions = {}) {
 
       lastUploadRef.current = { file, endpoint, options };
 
-      return new Promise<T | null>((resolve) => {
-        (async () => {
-          try {
-            const xhr = new XMLHttpRequest();
-            xhrRef.current = xhr;
+      const executeAttempt = async (
+        forceRefreshCsrf: boolean,
+        allowCsrfRetry: boolean
+      ): Promise<T | null> => {
+        return new Promise<T | null>((resolve) => {
+          (async () => {
+            try {
+              const xhr = new XMLHttpRequest();
+              xhrRef.current = xhr;
 
-            const fullUrl = buildApiUrl(endpoint);
-            xhr.open('POST', fullUrl);
-            xhr.withCredentials = true;
+              const fullUrl = buildApiUrl(endpoint);
+              xhr.open('POST', fullUrl);
+              xhr.withCredentials = true;
 
-            // Auth & CSRF headers if available
-            const [token, csrfToken] = await Promise.all([
-              getClerkToken(),
-              fetchCsrfToken(),
-            ]);
-            if (token) {
-              xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-            }
-            if (csrfToken) {
-              xhr.setRequestHeader('X-CSRFToken', csrfToken);
-            }
-
-            xhr.upload.onprogress = (evt) => {
-              if (evt.lengthComputable) {
-                const percent = Math.round((evt.loaded / evt.total) * 100);
-                setProgress(percent);
-              }
-            };
-
-            xhr.onload = () => {
-              xhrRef.current = null;
-              setIsUploading(false);
-              setProgress(null);
-
-              let responseData: unknown = null;
-              try {
-                responseData = JSON.parse(xhr.responseText);
-              } catch {
-                responseData = xhr.responseText;
+              // Auth & CSRF headers (rebuilt on retry after forced CSRF refresh)
+              const headers = await getUploadHeaders(forceRefreshCsrf);
+              for (const [headerName, headerVal] of Object.entries(headers)) {
+                xhr.setRequestHeader(headerName, headerVal);
               }
 
-              if (xhr.status >= 200 && xhr.status < 300) {
-                setSuccess(true);
-                defaultOptions.onSuccess?.(responseData);
-                resolve(responseData as T);
-              } else {
-                const errMessage = formatUploadErrorMessage(responseData || `HTTP ${xhr.status}`);
+              xhr.upload.onprogress = (evt) => {
+                if (evt.lengthComputable) {
+                  const percent = Math.round((evt.loaded / evt.total) * 100);
+                  setProgress(percent);
+                }
+              };
+
+              xhr.onload = async () => {
+                xhrRef.current = null;
+
+                let responseData: unknown = null;
+                try {
+                  responseData = JSON.parse(xhr.responseText);
+                } catch {
+                  responseData = xhr.responseText;
+                }
+
+                // Auto-recover once if Django/DRF rejects due to a stale or missing CSRF token
+                if (allowCsrfRetry && isCsrfErrorResponse(xhr.status, responseData)) {
+                  setProgress(0);
+                  const retryResult = await executeAttempt(true, false);
+                  resolve(retryResult);
+                  return;
+                }
+
+                setIsUploading(false);
+                setProgress(null);
+
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  setSuccess(true);
+                  defaultOptions.onSuccess?.(responseData);
+                  resolve(responseData as T);
+                } else {
+                  const errMessage = formatUploadErrorMessage(responseData || `HTTP ${xhr.status}`);
+                  setError(errMessage);
+                  defaultOptions.onError?.(errMessage);
+                  resolve(null);
+                }
+              };
+
+              xhr.onerror = () => {
+                xhrRef.current = null;
+                setIsUploading(false);
+                setProgress(null);
+                const errMessage = formatUploadErrorMessage('Network connection error.');
                 setError(errMessage);
                 defaultOptions.onError?.(errMessage);
                 resolve(null);
-              }
-            };
+              };
 
-            xhr.onerror = () => {
+              xhr.onabort = () => {
+                xhrRef.current = null;
+                setIsUploading(false);
+                setProgress(null);
+                const errMessage = formatUploadErrorMessage('Upload was cancelled.');
+                setError(errMessage);
+                defaultOptions.onError?.(errMessage);
+                resolve(null);
+              };
+
+              // Prepare multipart payload
+              const formData = new FormData();
+              formData.append(options.fieldName || 'image', file);
+
+              if (options.extraData) {
+                for (const [key, val] of Object.entries(options.extraData)) {
+                  formData.append(key, String(val));
+                }
+              }
+
+              xhr.send(formData);
+            } catch (err: unknown) {
               xhrRef.current = null;
               setIsUploading(false);
               setProgress(null);
-              const errMessage = formatUploadErrorMessage('Network connection error.');
+              const errMessage = formatUploadErrorMessage(err);
               setError(errMessage);
               defaultOptions.onError?.(errMessage);
               resolve(null);
-            };
-
-            xhr.onabort = () => {
-              xhrRef.current = null;
-              setIsUploading(false);
-              setProgress(null);
-              const errMessage = formatUploadErrorMessage('Upload was cancelled.');
-              setError(errMessage);
-              defaultOptions.onError?.(errMessage);
-              resolve(null);
-            };
-
-            // Prepare multipart payload
-            const formData = new FormData();
-            formData.append(options.fieldName || 'image', file);
-
-            if (options.extraData) {
-              for (const [key, val] of Object.entries(options.extraData)) {
-                formData.append(key, String(val));
-              }
             }
+          })();
+        });
+      };
 
-            xhr.send(formData);
-          } catch (err: unknown) {
-            xhrRef.current = null;
-            setIsUploading(false);
-            setProgress(null);
-            const errMessage = formatUploadErrorMessage(err);
-            setError(errMessage);
-            defaultOptions.onError?.(errMessage);
-            resolve(null);
-          }
-        })();
-      });
+      return executeAttempt(false, true);
     },
     [defaultOptions]
   );
@@ -176,6 +187,8 @@ export function useFileUpload(defaultOptions: UseFileUploadOptions = {}) {
   const retry = useCallback(async () => {
     if (!lastUploadRef.current) return null;
     const { file, endpoint, options } = lastUploadRef.current;
+    // Force a fresh CSRF token before retrying manually
+    await getUploadHeaders(true);
     return startUpload(file, endpoint, options);
   }, [startUpload]);
 

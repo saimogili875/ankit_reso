@@ -28,7 +28,7 @@ class ScheduleListView(APIView):
             Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
         )
 
-        now = timezone.now()
+        now = timezone.localtime(timezone.now())
         start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end_of_today = start_of_today + timedelta(days=1)
         next_30_days = end_of_today + timedelta(days=30)
@@ -98,7 +98,7 @@ class ScheduleTodayView(APIView):
             Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
         )
 
-        now = timezone.now()
+        now = timezone.localtime(timezone.now())
         start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end_of_today = start_of_today + timedelta(days=1)
 

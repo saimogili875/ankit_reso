@@ -1208,9 +1208,17 @@ class AcademicClassViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'], url_path='get-or-create')
     def get_or_create_class(self, request):
-        name = (request.data.get('name') or '').strip()
-        if not name:
+        import re
+        raw_name = " ".join((request.data.get('name') or '').split()).strip()
+        if not raw_name:
             return Response({'error': 'Class name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        match = re.match(r'^class\s+(6|7|8|9|10|11|12)$', raw_name, flags=re.IGNORECASE)
+        if not match:
+            return Response(
+                {'name': ['Class name must be one of Class 6, Class 7, Class 8, Class 9, Class 10, Class 11, or Class 12.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        name = f"Class {match.group(1)}"
         cls, created = get_or_create_academic_class(
             name=name,
             code=request.data.get('code') or None,
@@ -2809,19 +2817,31 @@ class AssetUploadInitView(APIView):
         except (TypeError, ValueError):
             return Response({'error': 'size_bytes must be a positive integer'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate content_type and size limit
+        # Validate content_type, extension, and size limit (no silent extension rewrites)
+        ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
         if kind == 'PDF':
-            if content_type != 'application/pdf':
-                return Response({'error': 'PDF assets must have content_type application/pdf'}, status=status.HTTP_400_BAD_REQUEST)
-            max_size = getattr(settings, 'ASSET_MAX_PDF_MB', 100) * 1024 * 1024
+            if content_type != 'application/pdf' or ext != 'pdf':
+                return Response(
+                    {'error': 'PDF assets must have .pdf extension and content_type application/pdf.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            max_size = getattr(settings, 'ASSET_MAX_PDF_MB', 50) * 1024 * 1024
             if size_bytes > max_size:
-                return Response({'error': f'PDF file exceeds maximum allowed size of {getattr(settings, "ASSET_MAX_PDF_MB", 100)} MB'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(
+                    {'error': f'PDF file exceeds maximum allowed size of {getattr(settings, "ASSET_MAX_PDF_MB", 50)} MB.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         elif kind == 'IMAGE':
-            if content_type not in ['image/jpeg', 'image/png', 'image/webp', 'image/jpg']:
-                return Response({'error': 'Image assets must be JPEG, PNG, or WebP'}, status=status.HTTP_400_BAD_REQUEST)
+            allowed_image_exts = {'jpg', 'jpeg', 'png', 'webp'}
+            allowed_image_mimes = {'image/jpeg', 'image/jpg', 'image/png', 'image/webp'}
+            if content_type not in allowed_image_mimes or ext not in allowed_image_exts:
+                return Response(
+                    {'error': 'Unsupported image format. Allowed formats: jpg, jpeg, png, webp.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             max_size = 5 * 1024 * 1024  # Max 5 MB
             if size_bytes > max_size:
-                return Response({'error': 'Image exceeds maximum allowed size of 5 MB'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'Image exceeds maximum allowed size of 5 MB.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Deduplication check
         existing = Asset.objects.filter(kind=kind, sha256=sha256).first()
@@ -2833,9 +2853,6 @@ class AssetUploadInitView(APIView):
             }, status=status.HTTP_200_OK)
 
         clean_name = slugify(filename.rsplit('.', 1)[0]) or ('pdf_file' if kind == 'PDF' else 'image_file')
-        ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ('pdf' if kind == 'PDF' else 'jpg')
-        if ext not in ['jpg', 'jpeg', 'png', 'webp', 'pdf']:
-            ext = 'jpg' if kind == 'IMAGE' else 'pdf'
         key = f"assets/{kind.lower()}/{uuid.uuid4().hex}_{clean_name}.{ext}"
 
         public_bucket = getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or storage_service.provider.public_bucket_name or storage_service.provider.bucket_name
@@ -2845,13 +2862,30 @@ class AssetUploadInitView(APIView):
             key,
             expiration=900,
             client_method='put_object',
-            bucket=target_bucket
+            bucket=target_bucket,
+            content_type=content_type,
         )
         if not upload_url:
-            if settings.DEBUG or not (storage_service.provider.access_key_id and storage_service.provider.secret_access_key):
+            if getattr(settings, 'TESTING', False):
                 upload_url = f"https://mock-r2.adepteduverse.local/{key}?signed=1"
             else:
-                return Response({'error': 'Failed to generate R2 upload URL'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                return Response(
+                    {'error': 'File storage (R2) is not configured on the server.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+        from django.core.cache import cache
+        cache.set(
+            f"asset_upload_session:{key}",
+            {
+                'admin_id': str(request.user.id),
+                'bucket': target_bucket,
+                'kind': kind,
+                'content_type': content_type,
+                'max_size': max_size,
+            },
+            timeout=3600,
+        )
 
         return Response({
             'reused': False,
@@ -2864,7 +2898,7 @@ class AssetUploadInitView(APIView):
 class AssetUploadCompleteView(APIView):
     """
     POST /api/admin-panel/assets/complete/
-    Registers the uploaded asset record in the database.
+    Finalizes the uploaded asset after verifying object metadata on R2.
     """
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
 
@@ -2891,6 +2925,32 @@ class AssetUploadCompleteView(APIView):
         if existing:
             return Response(AdminAssetSerializer(existing).data, status=status.HTTP_200_OK)
 
+        from django.core.cache import cache
+        session = cache.get(f"asset_upload_session:{key}") or {}
+        public_bucket = getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '') or storage_service.provider.public_bucket_name or storage_service.provider.bucket_name
+        target_bucket = session.get('bucket') or (public_bucket if kind == 'IMAGE' else storage_service.provider.bucket_name)
+        max_size = session.get('max_size') or ((5 * 1024 * 1024) if kind == 'IMAGE' else (getattr(settings, 'ASSET_MAX_PDF_MB', 50) * 1024 * 1024))
+
+        # Finalize verification against R2 when configured or outside unit-test mock mode
+        if storage_service.provider.is_configured or not getattr(settings, 'TESTING', False):
+            meta = storage_service.provider.head_object(key, bucket=target_bucket)
+            if not meta:
+                return Response(
+                    {'error': 'Uploaded object not found on storage.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            actual_size = int(meta.get('ContentLength', 0) or 0)
+            actual_ct = str(meta.get('ContentType', '')).split(';', 1)[0].strip().lower()
+            norm_expected = 'image/jpeg' if content_type == 'image/jpg' else content_type
+            norm_actual = 'image/jpeg' if actual_ct == 'image/jpg' else actual_ct
+            if actual_size <= 0 or actual_size > max_size or (norm_expected and norm_actual != norm_expected):
+                storage_service.delete_object(key, bucket=target_bucket)
+                cache.delete(f"asset_upload_session:{key}")
+                return Response(
+                    {'error': 'Uploaded file failed size or Content-Type verification and was removed.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         asset = Asset.objects.create(
             kind=kind,
             r2_key=key,
@@ -2900,23 +2960,47 @@ class AssetUploadCompleteView(APIView):
             sha256=sha256,
             uploaded_by=request.user
         )
+        cache.delete(f"asset_upload_session:{key}")
         return Response(AdminAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
 
 
 class AssetUploadAbortView(APIView):
     """
     POST /api/admin-panel/assets/abort/
-    Purges an uncommitted R2 object when an upload is cancelled.
+    Purges an uncommitted R2 object when an upload is cancelled by the admin who initiated it.
+    Refuses (409) if the key is already committed as an Asset or referenced by any model.
     """
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
 
     def post(self, request):
         key = str(request.data.get('key', '')).strip()
-        if key and key.startswith('assets/'):
-            try:
-                storage_service.delete_object(key)
-            except Exception as e:
-                logger.warning(f"Error aborting asset upload {key}: {e}")
+        if not key or not key.startswith('assets/'):
+            return Response({'error': 'Valid asset key is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from apps.books.models import BookProduct
+        if (
+            Asset.objects.filter(r2_key=key).exists()
+            or BookProduct.objects.filter(Q(cover_image__icontains=key) | Q(pdf_key=key)).exists()
+            or Video.objects.filter(Q(original_key=key) | Q(thumbnail_key=key) | Q(poster_key=key)).exists()
+            or Course.objects.filter(Q(thumbnail_url__icontains=key) | Q(image__icontains=key)).exists()
+        ):
+            return Response(
+                {'error': 'Cannot abort upload: key is already committed or referenced.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        from django.core.cache import cache
+        session_cache_key = f"asset_upload_session:{key}"
+        session = cache.get(session_cache_key)
+        if not session or str(session.get('admin_id')) != str(request.user.id):
+            return Response(
+                {'error': 'You can only abort an active upload session you initiated.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        target_bucket = session.get('bucket')
+        storage_service.delete_object(key, bucket=target_bucket)
+        cache.delete(session_cache_key)
         return Response({'status': 'aborted'}, status=status.HTTP_200_OK)
 
 

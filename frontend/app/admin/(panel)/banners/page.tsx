@@ -23,6 +23,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api-client';
+import { useObjectUrl } from '@/lib/use-object-url';
 import { asList } from '@/lib/api-utils';
 import { Button } from '@/components/ui/button';
 
@@ -69,6 +70,8 @@ export default function AdminBannersPage() {
   const [rawImageSrc, setRawImageSrc] = useState<string | null>(null);
   const [processedBlob, setProcessedBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const blobPreviewUrl = useObjectUrl(processedBlob);
+  const activePreviewUrl = blobPreviewUrl || previewUrl;
   const [aspectPreset, setAspectPreset] = useState<AspectPreset>('16:9');
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -156,8 +159,6 @@ export default function AdminBannersPage() {
       (blob) => {
         if (blob) {
           setProcessedBlob(blob);
-          const newPreview = URL.createObjectURL(blob);
-          setPreviewUrl(newPreview);
         }
       },
       'image/webp',
@@ -648,7 +649,7 @@ export default function AdminBannersPage() {
                   Slide Image <span className="text-amber-400">*</span>
                 </label>
 
-                {!rawImageSrc && !previewUrl ? (
+                {!rawImageSrc && !activePreviewUrl ? (
                   <div
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={handleDrop}
@@ -671,9 +672,9 @@ export default function AdminBannersPage() {
                   <div className="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
                     {/* Live Preview Display */}
                     <div className="relative aspect-[16/9] w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-800">
-                      {previewUrl ? (
+                      {activePreviewUrl ? (
                         <Image
-                          src={previewUrl}
+                          src={activePreviewUrl}
                           alt="Banner Preview"
                           fill
                           className="object-contain"

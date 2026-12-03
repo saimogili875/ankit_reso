@@ -12,6 +12,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-adepteduverse-dev-secret-key-change-in-prod-!@#$%')
 
 DEBUG = config('DEBUG', default=False, cast=bool)
+TESTING = 'test' in sys.argv
 
 # Host & CSRF Configuration
 DEFAULT_ALLOWED_HOSTS = 'adepteduverse.com,www.adepteduverse.com,ankit-reso.onrender.com,.onrender.com,localhost,127.0.0.1,testserver'
@@ -356,6 +357,18 @@ CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_ROUTES = {
     'apps.content.tasks.transcode_video_hls_task': {'queue': 'video'},
+}
+
+from celery.schedules import crontab
+CELERY_BEAT_SCHEDULE = {
+    'retry-orphaned-storage-keys-hourly': {
+        'task': 'apps.content.tasks.retry_orphaned_storage_keys',
+        'schedule': crontab(minute=0),
+    },
+    'cleanup-abandoned-uploads-daily': {
+        'task': 'apps.content.tasks.cleanup_orphan_uploads',
+        'schedule': crontab(hour=3, minute=0),
+    },
 }
 
 # Video Transcoding & HLS Streaming Profiles (FFmpeg Tuning)

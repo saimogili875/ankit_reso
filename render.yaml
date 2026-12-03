@@ -63,7 +63,7 @@ services:
       - key: R2_PUBLIC_BUCKET_NAME
         sync: false
       - key: R2_PUBLIC_URL
-        sync: false
+        value: "https://pub-961801f7adad4935b0df5a9341dfbcc0.r2.dev"
       - key: R2_ENDPOINT
         sync: false
       - key: SENTRY_DSN

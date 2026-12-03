@@ -43,6 +43,7 @@ class Video(TimeStampedModel):
 
     # Cloudflare R2 Keys
     original_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key of original uploaded MP4")
+    multipart_upload_id = models.CharField(max_length=255, blank=True, default='')
     r2_object_key = models.CharField(max_length=500, blank=True, null=True, help_text="Legacy or direct object key")
     hls_manifest_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key to master.m3u8")
     poster_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key to poster.jpg")
@@ -374,6 +375,25 @@ class StudentResult(TimeStampedModel):
 
     def __str__(self):
         return f"{self.name} - {self.exam} ({self.rank}, {self.year}) [Consent: {self.consent_flag}]"
+
+
+class OrphanedStorageKey(models.Model):
+    """
+    Tracks R2 object keys or prefixes that failed to delete during DB cleanup
+    so periodic Celery tasks can retry deletion safely.
+    """
+    key = models.CharField(max_length=512, db_index=True)
+    reason = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempts = models.PositiveIntegerField(default=0)
+    resolved = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.key} (resolved={self.resolved}, attempts={self.attempts})"
+
 
 
 

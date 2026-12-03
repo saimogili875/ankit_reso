@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { X, CheckCircle2, Download, Truck, ShieldCheck, Loader2, BookOpen, AlertCircle, ArrowRight } from 'lucide-react';
 import { loadRazorpayScript, RazorpayOptions } from '@/lib/razorpay';
 import { buildApiUrl } from '@/lib/api-client';
+import { getUploadHeaders } from '@/lib/upload-headers';
 import { getBookCoverImage, getLocalBookCoverFallback } from '@/lib/book-covers';
 
 export { getBookCoverImage, getLocalBookCoverFallback };
@@ -189,11 +190,14 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
       }
 
       // Step 1: Create Guest Order on Django backend
+      const orderHeaders = await getUploadHeaders();
       const createRes = await fetch(buildApiUrl('/api/books/orders/'), {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
+          ...orderHeaders,
         },
         body: JSON.stringify({
           product_slug: bookSlug,
@@ -249,11 +253,14 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
       });
 
       // Step 3: Verify Signature & Finalize Order
+      const verifyHeaders = await getUploadHeaders();
       const verifyRes = await fetch(buildApiUrl('/api/books/orders/verify/'), {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
+          ...verifyHeaders,
         },
         body: JSON.stringify({
           razorpay_order_id: paymentResponse.razorpay_order_id,
@@ -387,11 +394,10 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setFormat('DIGITAL')}
-                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${
-                      format === 'DIGITAL'
+                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'DIGITAL'
                         ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
                         : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -413,11 +419,10 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setFormat('HARDCOPY')}
-                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${
-                      format === 'HARDCOPY'
+                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'HARDCOPY'
                         ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
                         : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">

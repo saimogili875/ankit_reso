@@ -294,7 +294,8 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
         # 3. Admin allowed with valid category & filename
         self.client.force_authenticate(user=self.admin)
-        res_admin = self.client.post(url, {'category': 'video', 'filename': '../../etc/passwd.mp4'})
+        with patch('storage.service.storage_service.provider.generate_presigned_url', return_value='https://r2.example/signed'):
+            res_admin = self.client.post(url, {'category': 'video', 'filename': '../../etc/passwd.mp4'})
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
         # Verify path traversal stripped
         self.assertNotIn('../', res_admin.data['file_key'])
@@ -1083,40 +1084,40 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
         # 1. Create with only name
         res1 = self.client.post(url, {
-            'name': 'Class 9 Foundation',
+            'name': 'Class 9',
         })
         self.assertEqual(res1.status_code, status.HTTP_201_CREATED, res1.data)
-        self.assertEqual(res1.data['name'], 'Class 9 Foundation')
-        self.assertEqual(res1.data['code'], 'class9foundation')
-        self.assertEqual(res1.data['slug'], 'class-9-foundation')
+        self.assertEqual(res1.data['name'], 'Class 9')
+        self.assertEqual(res1.data['code'], 'class9')
+        self.assertEqual(res1.data['slug'], 'class-9')
 
         # 2. Create another with same base code name should fail on code duplicate
         res2 = self.client.post(url, {
-            'name': 'Class 9 Foundation Advanced',
-            'code': 'class9foundation',
+            'name': 'Class 10',
+            'code': 'class9',
         })
         self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('already exists', str(res2.data))
 
         # 3. Create another with identical name should be blocked by case-insensitive name validation
         res3 = self.client.post(url, {
-            'name': '   class 9 foundation   ',
+            'name': '   class 9   ',
         })
         self.assertEqual(res3.status_code, status.HTTP_400_BAD_REQUEST)
 
         # 4. Another class whose base code clashes gets unique suffix automatically
         res4 = self.client.post(url, {
-            'name': 'Class 9 Foundation-Alt',
-            'code': 'class9foundationalt',
+            'name': 'Class 8',
+            'code': 'class7',
         })
         self.assertEqual(res4.status_code, status.HTTP_201_CREATED, res4.data)
 
-        # Now create one without code whose slugified base matches 'class9foundationalt'
+        # Now create Class 7 without code whose slugified base matches 'class7'
         res5 = self.client.post(url, {
-            'name': 'Class-9-Foundation-Alt',
+            'name': 'Class 7',
         })
         self.assertEqual(res5.status_code, status.HTTP_201_CREATED, res5.data)
-        self.assertEqual(res5.data['code'], 'class9foundational-2')
+        self.assertEqual(res5.data['code'], 'class7-2')
 
     def test_admin_question_creation_with_image_and_maths(self):
         """Admin can create a question with LaTeX math notation and associated image URLs."""
@@ -1390,6 +1391,7 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
 
 class AdminCourseCreationAndImageUploadTests(APITestCase):
     def setUp(self):
+        from rest_framework.test import APIClient
         self.admin = User.objects.create_user(
             username='course_admin',
             email='course_admin@example.com',
@@ -1541,6 +1543,65 @@ class AdminCourseCreationAndImageUploadTests(APITestCase):
             course.refresh_from_db()
             self.assertEqual(course.image, 'https://pub-r2.test/images/courses/detail.webp')
             self.assertEqual(course.thumbnail_url, 'https://pub-r2.test/images/courses/detail.webp')
+
+
+class CourseUploadCSRFTests(APITestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.admin = User.objects.create_user(
+            username='csrf_admin',
+            email='csrf_admin@example.com',
+            password='password123',
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        self.csrf_client = APIClient(enforce_csrf_checks=True)
+        self.csrf_client.force_login(self.admin)
+
+    def _create_sample_png(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+        import io
+        buf = io.BytesIO()
+        img = Image.new('RGB', (10, 10), color='blue')
+        img.save(buf, format='PNG')
+        buf.seek(0)
+        return SimpleUploadedFile('cover.png', buf.read(), content_type='image/png')
+
+    def test_session_upload_requires_csrf_token_and_succeeds_with_token(self):
+        from unittest.mock import patch
+        url = '/api/admin-panel/courses/upload-image/'
+
+        # 1. Missing X-CSRFToken must be rejected with 403 CSRF Failed
+        res_missing = self.csrf_client.post(
+            url,
+            {'image': self._create_sample_png()},
+            format='multipart',
+        )
+        self.assertEqual(res_missing.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('csrf', str(res_missing.data).lower())
+
+        # 2. Fetch CSRF token from /api/auth/csrf/ and send X-CSRFToken header
+        csrf_res = self.csrf_client.get('/api/auth/csrf/')
+        self.assertEqual(csrf_res.status_code, status.HTTP_200_OK)
+        csrf_token = csrf_res.data['csrfToken']
+        self.assertTrue(csrf_token)
+
+        with patch('apps.adminpanel.views.process_and_upload_course_image') as mock_upload:
+            mock_upload.return_value = (
+                'https://pub-r2.test/images/courses/csrf-ok.webp',
+                'images/courses/csrf-ok.webp',
+            )
+            res_ok = self.csrf_client.post(
+                url,
+                {'image': self._create_sample_png()},
+                format='multipart',
+                HTTP_X_CSRFTOKEN=csrf_token,
+            )
+            self.assertEqual(res_ok.status_code, status.HTTP_200_OK, f'Unexpected {res_ok.status_code}: {res_ok.data}')
+            self.assertEqual(res_ok.data.get('image_url'), 'https://pub-r2.test/images/courses/csrf-ok.webp')
+            self.assertTrue(mock_upload.called)
+
 
 
 

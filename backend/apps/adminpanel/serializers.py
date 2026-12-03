@@ -857,6 +857,7 @@ class AdminExamSerializer(serializers.ModelSerializer):
 
 
 class AdminAcademicClassSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(max_length=50)
     slug = serializers.SlugField(required=False, allow_blank=True)
     code = serializers.CharField(required=False, allow_blank=True)
     subjects_count = serializers.SerializerMethodField()
@@ -878,10 +879,17 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
         return Chapter.objects.filter(subject__academic_class=obj).count()
 
     def validate(self, data):
+        import re
         name = data.get('name') or getattr(self.instance, 'name', '')
         name = " ".join(name.split()).strip()
         if not name:
             raise serializers.ValidationError({"name": "Class name cannot be empty."})
+        match = re.match(r'^class\s+(6|7|8|9|10|11|12)$', name, flags=re.IGNORECASE)
+        if not match:
+            raise serializers.ValidationError({
+                "name": "Class name must be one of Class 6, Class 7, Class 8, Class 9, Class 10, Class 11, or Class 12."
+            })
+        name = f"Class {match.group(1)}"
         data['name'] = name
 
         code = data.get('code') or getattr(self.instance, 'code', '')
