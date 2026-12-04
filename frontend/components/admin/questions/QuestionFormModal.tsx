@@ -198,7 +198,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       setNumericalLower('');
       setNumericalUpper('');
       setOptions([
-        { option_text: '', is_correct: true, image_url: '' },
+        { option_text: '', is_correct: false, image_url: '' },
         { option_text: '', is_correct: false, image_url: '' },
         { option_text: '', is_correct: false, image_url: '' },
         { option_text: '', is_correct: false, image_url: '' },
