@@ -1641,6 +1641,62 @@ class CourseUploadCSRFTests(APITestCase):
         ser = AdminCourseSerializer(course)
         self.assertEqual(ser.data['enrolled_count'], 1)
 
+    def test_admin_test_m2m_audience_and_question_option_image_validation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.academics.models import AcademicClass, Course, Exam
+        from apps.adminpanel.serializers import AdminTestSerializer, AdminQuestionSerializer
+        from apps.questions.models import Question
+
+        cls11, _ = AcademicClass.objects.get_or_create(name='Class 11', defaults={'slug': 'class-11', 'code': '11'})
+        exam = Exam.objects.create(name='JEE Main Reg', slug='jee-main-reg')
+        course = Course.objects.create(title='Test Audience Course', slug='test-audience-course', price=0)
+        course.classes.add(cls11)
+
+        # Creating Test with SELECTED_COURSES + audience_courses should succeed (not crash on M2M)
+        t_ser = AdminTestSerializer(data={
+            'title': 'Course Scoped Mock',
+            'exam': exam.id,
+            'test_type': 'MOCK',
+            'duration_minutes': 60,
+            'total_marks': 100,
+            'audience': 'SELECTED_COURSES',
+            'audience_courses': [course.id],
+            'audience_students': [],
+        })
+        self.assertTrue(t_ser.is_valid(), t_ser.errors)
+        test_obj = t_ser.save()
+        self.assertEqual(list(test_obj.audience_courses.values_list('id', flat=True)), [course.id])
+
+        # Updating Test with audience_courses should also succeed
+        u_ser = AdminTestSerializer(test_obj, data={'audience_courses': [course.id]}, partial=True)
+        self.assertTrue(u_ser.is_valid(), u_ser.errors)
+        u_ser.save()
+
+        # Invalid end_time <= start_time rejected
+        now = timezone.now()
+        bad_time = AdminTestSerializer(data={
+            'title': 'Bad Window',
+            'exam': exam.id,
+            'duration_minutes': 60,
+            'total_marks': 100,
+            'start_time': now.isoformat(),
+            'end_time': (now - timedelta(hours=1)).isoformat(),
+        })
+        self.assertFalse(bad_time.is_valid())
+        self.assertIn('end_time', bad_time.errors)
+
+        # Image-only MCQ option accepted
+        q_ser = AdminQuestionSerializer(data={
+            'question_text': 'Pick the correct graph',
+            'question_type': Question.QuestionType.SINGLE_CHOICE,
+            'options': [
+                {'option_text': '', 'image_url': 'https://cdn.example.com/a.webp', 'is_correct': True},
+                {'option_text': '', 'image_url': 'https://cdn.example.com/b.webp', 'is_correct': False},
+            ],
+        })
+        self.assertTrue(q_ser.is_valid(), q_ser.errors)
+
 
 
 

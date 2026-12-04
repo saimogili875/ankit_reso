@@ -59,7 +59,7 @@ interface StartResponse {
   time_remaining_seconds: number;
   sections: CBTSection[];
   questions: CBTQuestion[];
-  saved_answers: { [qId: string]: string };
+  saved_answers: { [qId: string]: string | string[] };
   question_states: { [qId: string]: PaletteState };
   already_submitted?: boolean;
   watermark_text?: string;
@@ -83,7 +83,7 @@ export default function CBTAttemptPage() {
   // Navigation & Answers State
   const [currentSectionId, setCurrentSectionId] = useState<string>('');
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
-  const [answers, setAnswers] = useState<{ [qId: string]: string }>({});
+  const [answers, setAnswers] = useState<{ [qId: string]: string | string[] }>({});
   const [questionStates, setQuestionStates] = useState<{ [qId: string]: PaletteState }>({});
 
   // Timer
@@ -184,7 +184,7 @@ export default function CBTAttemptPage() {
     async (
       questionId: string,
       eventType: 'visit' | 'answer' | 'clear' | 'mark_review',
-      selectedAnswer?: string,
+      selectedAnswer?: string | string[],
       newState?: PaletteState
     ) => {
       if (!attemptId) return;
@@ -195,7 +195,7 @@ export default function CBTAttemptPage() {
         await apiClient.post(`/tests/attempts/${attemptId}/event/`, {
           question_id: questionId,
           event_type: eventType,
-          selected_answer: selectedAnswer || '',
+          selected_answer: Array.isArray(selectedAnswer) ? selectedAnswer.join(',') : (selectedAnswer || ''),
           time_spent_delta: timeSpentDelta,
           new_state: newState,
         });
@@ -211,11 +211,12 @@ export default function CBTAttemptPage() {
     if (!currentQuestion) return;
     const qId = currentQuestion.id;
     const currentAns = answers[qId];
+    const hasAns = Array.isArray(currentAns) ? currentAns.length > 0 : Boolean(currentAns && String(currentAns).trim() !== '');
 
-    const newState: PaletteState = currentAns ? 'ANSWERED' : 'NOT_ANSWERED';
+    const newState: PaletteState = hasAns ? 'ANSWERED' : 'NOT_ANSWERED';
     setQuestionStates((prev) => ({ ...prev, [qId]: newState }));
 
-    logEvent(qId, currentAns ? 'answer' : 'visit', currentAns, newState);
+    logEvent(qId, hasAns ? 'answer' : 'visit', currentAns, newState);
 
     // Advance to next question in this section
     if (currentQuestionIndex < sectionQuestions.length - 1) {
@@ -236,8 +237,9 @@ export default function CBTAttemptPage() {
     if (!currentQuestion) return;
     const qId = currentQuestion.id;
     const currentAns = answers[qId];
+    const hasAns = Array.isArray(currentAns) ? currentAns.length > 0 : Boolean(currentAns && String(currentAns).trim() !== '');
 
-    const newState: PaletteState = currentAns ? 'ANSWERED_AND_MARKED' : 'MARKED_REVIEW';
+    const newState: PaletteState = hasAns ? 'ANSWERED_AND_MARKED' : 'MARKED_REVIEW';
     setQuestionStates((prev) => ({ ...prev, [qId]: newState }));
 
     logEvent(qId, 'mark_review', currentAns, newState);
@@ -284,17 +286,41 @@ export default function CBTAttemptPage() {
     setCurrentQuestionIndex(targetIndex);
   };
 
-  // 8. Select Option (persists to local storage instantly)
+  // 8. Select Option / Numerical Input (persists to local storage instantly)
+  const persistAnswers = (updated: { [qId: string]: string | string[] }) => {
+    if (attemptId && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`cbt_answers_${attemptId}`, JSON.stringify(updated));
+      } catch {}
+    }
+  };
+
   const handleSelectOption = (optionId: string) => {
     if (!currentQuestion) return;
     const qId = currentQuestion.id;
+    const isMulti = currentQuestion.question_type === 'MULTIPLE';
     setAnswers((prev) => {
-      const updated = { ...prev, [qId]: optionId };
-      if (attemptId && typeof window !== 'undefined') {
-        try {
-          localStorage.setItem(`cbt_answers_${attemptId}`, JSON.stringify(updated));
-        } catch {}
+      let updated: { [qId: string]: string | string[] };
+      if (isMulti) {
+        const existing = Array.isArray(prev[qId]) ? (prev[qId] as string[]) : [];
+        const nextArr = existing.includes(optionId)
+          ? existing.filter((id) => id !== optionId)
+          : [...existing, optionId];
+        updated = { ...prev, [qId]: nextArr };
+      } else {
+        updated = { ...prev, [qId]: optionId };
       }
+      persistAnswers(updated);
+      return updated;
+    });
+  };
+
+  const handleNumericalChange = (value: string) => {
+    if (!currentQuestion) return;
+    const qId = currentQuestion.id;
+    setAnswers((prev) => {
+      const updated = { ...prev, [qId]: value };
+      persistAnswers(updated);
       return updated;
     });
   };
@@ -502,38 +528,68 @@ export default function CBTAttemptPage() {
               <MathText content={currentQuestion.question_text} imageUrl={currentQuestion.question_image_url} />
             </div>
 
-            {/* Options List */}
-            <div className="space-y-3 pt-2">
-              {currentQuestion.options.map((opt, oIdx) => {
-                const isSelected = answers[currentQuestion.id] === str(opt.id);
-                const letter = String.fromCharCode(65 + oIdx);
+            {/* Options List or Numerical Input */}
+            {currentQuestion.question_type === 'NUMERICAL' ? (
+              <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 max-w-md">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Enter Numerical Answer
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={typeof answers[currentQuestion.id] === 'string' ? (answers[currentQuestion.id] as string) : ''}
+                  onChange={(e) => handleNumericalChange(e.target.value)}
+                  placeholder="Type integer or decimal value..."
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-blue-500 rounded-xl px-4 py-3 text-base font-mono text-white focus:outline-none"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Use decimal point if required. Click Save &amp; Next to record your answer.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 pt-2">
+                {currentQuestion.question_type === 'MULTIPLE' && (
+                  <p className="text-xs text-purple-300 font-medium">
+                    Multiple Choice: select one or more correct options.
+                  </p>
+                )}
+                {currentQuestion.options.map((opt, oIdx) => {
+                  const optIdStr = String(opt.id);
+                  const currAns = answers[currentQuestion.id];
+                  const isSelected = Array.isArray(currAns)
+                    ? currAns.includes(optIdStr)
+                    : currAns === optIdStr;
+                  const letter = String.fromCharCode(65 + oIdx);
 
-                return (
-                  <div
-                    key={opt.id}
-                    onClick={() => handleSelectOption(String(opt.id))}
-                    className={`p-4 rounded-xl border flex items-center gap-4 cursor-pointer transition-all ${
-                      isSelected
-                        ? 'bg-blue-900/30 border-blue-500 text-white shadow-md shadow-blue-950/30'
-                        : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-200'
-                    }`}
-                  >
+                  return (
                     <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                      key={opt.id}
+                      onClick={() => handleSelectOption(optIdStr)}
+                      className={`p-4 rounded-xl border flex items-center gap-4 cursor-pointer transition-all ${
                         isSelected
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'bg-slate-800 text-slate-400 border border-slate-700'
+                          ? 'bg-blue-900/30 border-blue-500 text-white shadow-md shadow-blue-950/30'
+                          : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-200'
                       }`}
                     >
-                      {letter}
+                      <div
+                        className={`w-7 h-7 ${
+                          currentQuestion.question_type === 'MULTIPLE' ? 'rounded-md' : 'rounded-full'
+                        } flex items-center justify-center font-bold text-xs shrink-0 ${
+                          isSelected
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}
+                      >
+                        {letter}
+                      </div>
+                      <div className="flex-1 min-w-0 text-sm font-medium leading-relaxed">
+                        <MathText content={opt.text} imageUrl={opt.image_url} />
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0 text-sm font-medium leading-relaxed">
-                      <MathText content={opt.text} imageUrl={opt.image_url} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Action Bottom Controls */}

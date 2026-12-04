@@ -6,20 +6,20 @@ import {
   ChevronRight,
   Folder,
   BookOpen,
-  GraduationCap,
   Layers,
   Plus,
   Check,
   X,
   Loader2,
   Library,
+  Trash2,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { Badge } from '@/components/ui/badge';
-import { TreeExam, TreeSelection } from './types';
+import { TreeClass, TreeSelection } from './types';
 
 interface QuestionTreeProps {
-  tree: TreeExam[];
+  tree: TreeClass[];
   selection: TreeSelection;
   onSelect: (selection: TreeSelection) => void;
   onRefreshTree: () => Promise<void>;
@@ -38,7 +38,7 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
 
   // Inline creation states
   const [creatingUnder, setCreatingUnder] = useState<{
-    type: 'EXAM' | 'CLASS' | 'SUBJECT' | 'CHAPTER';
+    type: 'CLASS' | 'SUBJECT' | 'CHAPTER';
     parentId?: string | number;
     parentName?: string;
   } | null>(null);
@@ -46,6 +46,7 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
   const [newItemName, setNewItemName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [inlineError, setInlineError] = useState('');
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
   const toggleExpand = (key: string) => {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -71,11 +72,8 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
       const slug = slugify(name);
       const code = slug.replace(/-/g, '').slice(0, 20);
 
-      if (creatingUnder.type === 'EXAM') {
-        await apiClient.post('/admin-panel/exams/', { name, slug });
-      } else if (creatingUnder.type === 'CLASS') {
+      if (creatingUnder.type === 'CLASS') {
         await apiClient.post('/admin-panel/classes/', {
-          exam: creatingUnder.parentId,
           name,
           slug,
           code,
@@ -124,6 +122,37 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
     }
   };
 
+  const handleDeleteNode = async (
+    e: React.MouseEvent,
+    type: 'CLASS' | 'SUBJECT' | 'CHAPTER',
+    id: string | number,
+    name: string
+  ) => {
+    e.stopPropagation();
+    if (!window.confirm(`Delete ${type.toLowerCase()} "${name}"? This cannot be undone.`)) return;
+    const key = `${type}_${id}`;
+    setDeletingKey(key);
+    setInlineError('');
+    try {
+      const endpoint =
+        type === 'CLASS'
+          ? `/admin-panel/classes/${id}/`
+          : type === 'SUBJECT'
+          ? `/admin-panel/subjects/${id}/`
+          : `/admin-panel/chapters/${id}/`;
+      await apiClient.delete(endpoint);
+      if (selection.level === type && String(selection.id) === String(id)) {
+        onSelect({ level: 'ALL' });
+      }
+      await onRefreshTree();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : `Failed to delete ${type.toLowerCase()}.`;
+      setInlineError(msg);
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
   const isSelected = (level: TreeSelection['level'], id?: string | number) => {
     if (level === 'ALL') return selection.level === 'ALL';
     return selection.level === level && String(selection.id) === String(id);
@@ -142,15 +171,15 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
         <button
           type="button"
           onClick={() => {
-            setCreatingUnder({ type: 'EXAM' });
+            setCreatingUnder({ type: 'CLASS' });
             setNewItemName('');
             setInlineError('');
           }}
-          title="Add New Exam"
+          title="Add Academic Class"
           className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-semibold hover:bg-slate-800/80 px-2 py-1 rounded-lg transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Exam</span>
+          <span>Class</span>
         </button>
       </div>
 
@@ -239,7 +268,12 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
           </form>
         )}
 
-        {/* EXAM NODES */}
+        {/* CLASS -> SUBJECT -> CHAPTER NODES */}
+        {inlineError && !creatingUnder && (
+          <div className="p-2 text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg">
+            {inlineError}
+          </div>
+        )}
         {isLoading ? (
           <div className="p-8 text-center text-slate-500 flex flex-col items-center gap-2">
             <Loader2 className="w-5 h-5 animate-spin text-brand-400" />
@@ -247,19 +281,19 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
           </div>
         ) : tree.length === 0 ? (
           <div className="p-6 text-center text-slate-500">
-            <p>No exams configured.</p>
+            <p>No classes configured.</p>
           </div>
         ) : (
-          tree.map((exam) => {
-            const examKey = `exam_${exam.id}`;
-            const isExamOpen = expanded[examKey] ?? true;
-            const examSelected = isSelected('EXAM', exam.id);
+          tree.map((cls) => {
+            const classKey = `class_${cls.id}`;
+            const isClassOpen = expanded[classKey] ?? true;
+            const classSelected = isSelected('CLASS', cls.id);
 
             return (
-              <div key={exam.id} className="space-y-0.5">
-                {/* Exam Row */}
+              <div key={cls.id} className="space-y-0.5">
+                {/* Class Row */}
                 <div
-                  className={`flex items-center justify-between px-2 py-1.5 rounded-lg group transition-colors ${examSelected
+                  className={`flex items-center justify-between px-2 py-1.5 rounded-lg group transition-colors ${classSelected
                     ? 'bg-brand-500/15 text-brand-300 font-bold'
                     : 'text-slate-300 hover:bg-slate-800/40'
                     }`}
@@ -267,10 +301,10 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
                     <button
                       type="button"
-                      onClick={() => toggleExpand(examKey)}
+                      onClick={() => toggleExpand(classKey)}
                       className="p-0.5 text-slate-400 hover:text-slate-200"
                     >
-                      {isExamOpen ? (
+                      {isClassOpen ? (
                         <ChevronDown className="w-3.5 h-3.5" />
                       ) : (
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -279,55 +313,64 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                     <div
                       onClick={() =>
                         onSelect({
-                          level: 'EXAM',
-                          id: exam.id,
-                          name: exam.name,
-                          examId: exam.id,
+                          level: 'CLASS',
+                          id: cls.id,
+                          name: cls.name,
+                          classId: cls.id,
                         })
                       }
                       className="flex items-center gap-1.5 truncate cursor-pointer flex-1"
                     >
-                      <GraduationCap className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                      <span className="truncate">{exam.name}</span>
+                      <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      <span className="truncate">{cls.name}</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setCreatingUnder({
-                          type: 'CLASS',
-                          parentId: exam.id,
-                          parentName: exam.name,
+                          type: 'SUBJECT',
+                          parentId: cls.id,
+                          parentName: cls.name,
                         });
                         setNewItemName('');
                         setInlineError('');
                       }}
-                      title={`Add Class under ${exam.name}`}
+                      title={`Add Subject under ${cls.name}`}
                       className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-opacity"
                     >
                       <Plus className="w-3 h-3" />
                     </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteNode(e, 'CLASS', cls.id, cls.name)}
+                      disabled={deletingKey === `CLASS_${cls.id}`}
+                      title={`Delete ${cls.name}`}
+                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-opacity"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono">
-                      {exam.questions_count}
+                      {cls.questions_count}
                     </span>
                   </div>
                 </div>
 
-                {/* Academic Classes under Exam */}
-                {isExamOpen && exam.classes && (
+                {/* Subjects under Class */}
+                {isClassOpen && cls.subjects && (
                   <div className="pl-4 space-y-0.5 border-l border-slate-800/60 ml-3.5">
-                    {exam.classes.map((cls) => {
-                      const classKey = `class_${cls.id}`;
-                      const isClassOpen = expanded[classKey] ?? true;
-                      const classSelected = isSelected('CLASS', cls.id);
+                    {cls.subjects.map((subj) => {
+                      const subjKey = `subj_${subj.id}`;
+                      const isSubjOpen = expanded[subjKey] ?? false;
+                      const subjSelected = isSelected('SUBJECT', subj.id);
 
                       return (
-                        <div key={cls.id} className="space-y-0.5">
-                          {/* Class Row */}
+                        <div key={subj.id} className="space-y-0.5">
+                          {/* Subject Row */}
                           <div
-                            className={`flex items-center justify-between px-2 py-1.5 rounded-lg group transition-colors ${classSelected
+                            className={`flex items-center justify-between px-2 py-1.5 rounded-lg group transition-colors ${subjSelected
                               ? 'bg-brand-500/15 text-brand-300 font-bold'
                               : 'text-slate-300 hover:bg-slate-800/40'
                               }`}
@@ -335,10 +378,10 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                             <div className="flex items-center gap-1.5 flex-1 min-w-0">
                               <button
                                 type="button"
-                                onClick={() => toggleExpand(classKey)}
+                                onClick={() => toggleExpand(subjKey)}
                                 className="p-0.5 text-slate-400 hover:text-slate-200"
                               >
-                                {isClassOpen ? (
+                                {isSubjOpen ? (
                                   <ChevronDown className="w-3.5 h-3.5" />
                                 ) : (
                                   <ChevronRight className="w-3.5 h-3.5" />
@@ -347,160 +390,98 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                               <div
                                 onClick={() =>
                                   onSelect({
-                                    level: 'CLASS',
-                                    id: cls.id,
-                                    name: `${exam.name} · ${cls.name}`,
-                                    examId: exam.id,
+                                    level: 'SUBJECT',
+                                    id: String(subj.id),
+                                    name: `${cls.name} · ${subj.name}`,
                                     classId: cls.id,
+                                    subjectId: String(subj.id),
                                   })
                                 }
                                 className="flex items-center gap-1.5 truncate cursor-pointer flex-1"
                               >
-                                <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                <span className="truncate">{cls.name}</span>
+                                <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                <span className="truncate">{subj.name}</span>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-0.5 shrink-0">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setCreatingUnder({
-                                    type: 'SUBJECT',
-                                    parentId: cls.id,
-                                    parentName: `${exam.name} · ${cls.name}`,
+                                    type: 'CHAPTER',
+                                    parentId: subj.id,
+                                    parentName: `${cls.name} · ${subj.name}`,
                                   });
                                   setNewItemName('');
                                   setInlineError('');
                                 }}
-                                title={`Add Subject under ${cls.name}`}
+                                title={`Add Chapter under ${subj.name}`}
                                 className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-opacity"
                               >
                                 <Plus className="w-3 h-3" />
                               </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteNode(e, 'SUBJECT', subj.id, subj.name)}
+                                disabled={deletingKey === `SUBJECT_${subj.id}`}
+                                title={`Delete ${subj.name}`}
+                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-opacity"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono">
-                                {cls.questions_count}
+                                {subj.questions_count}
                               </span>
                             </div>
                           </div>
 
-                          {/* Subjects under Class */}
-                          {isClassOpen && cls.subjects && (
+                          {/* Chapters under Subject */}
+                          {isSubjOpen && subj.chapters && (
                             <div className="pl-4 space-y-0.5 border-l border-slate-800/60 ml-3.5">
-                              {cls.subjects.map((subj) => {
-                                const subjKey = `subj_${subj.id}`;
-                                const isSubjOpen = expanded[subjKey] ?? false;
-                                const subjSelected = isSelected('SUBJECT', subj.id);
+                              {subj.chapters.map((chap) => {
+                                const chapSelected = isSelected('CHAPTER', chap.id);
 
                                 return (
-                                  <div key={subj.id} className="space-y-0.5">
-                                    {/* Subject Row */}
-                                    <div
-                                      className={`flex items-center justify-between px-2 py-1.5 rounded-lg group transition-colors ${subjSelected
-                                        ? 'bg-brand-500/15 text-brand-300 font-bold'
-                                        : 'text-slate-300 hover:bg-slate-800/40'
-                                        }`}
-                                    >
-                                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                                        <button
-                                          type="button"
-                                          onClick={() => toggleExpand(subjKey)}
-                                          className="p-0.5 text-slate-400 hover:text-slate-200"
-                                        >
-                                          {isSubjOpen ? (
-                                            <ChevronDown className="w-3.5 h-3.5" />
-                                          ) : (
-                                            <ChevronRight className="w-3.5 h-3.5" />
-                                          )}
-                                        </button>
-                                        <div
-                                          onClick={() =>
-                                            onSelect({
-                                              level: 'SUBJECT',
-                                              id: subj.id,
-                                              name: `${cls.name} · ${subj.name}`,
-                                              examId: exam.id,
-                                              classId: cls.id,
-                                              subjectId: subj.id,
-                                            })
-                                          }
-                                          className="flex items-center gap-1.5 truncate cursor-pointer flex-1"
-                                        >
-                                          <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                          <span className="truncate">{subj.name}</span>
-                                        </div>
-                                      </div>
-
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setCreatingUnder({
-                                              type: 'CHAPTER',
-                                              parentId: subj.id,
-                                              parentName: `${cls.name} · ${subj.name}`,
-                                            });
-                                            setNewItemName('');
-                                            setInlineError('');
-                                          }}
-                                          title={`Add Chapter under ${subj.name}`}
-                                          className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-opacity"
-                                        >
-                                          <Plus className="w-3 h-3" />
-                                        </button>
-                                        <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono">
-                                          {subj.questions_count}
-                                        </span>
-                                      </div>
+                                  <div
+                                    key={chap.id}
+                                    onClick={() =>
+                                      onSelect({
+                                        level: 'CHAPTER',
+                                        id: chap.id,
+                                        name: `${subj.name} · ${chap.name}`,
+                                        classId: cls.id,
+                                        subjectId: String(subj.id),
+                                        chapterId: chap.id,
+                                      })
+                                    }
+                                    className={`flex items-center justify-between px-2 py-1.5 rounded-lg group cursor-pointer transition-colors ${chapSelected
+                                      ? 'bg-brand-500/20 text-brand-300 font-bold border border-brand-500/40'
+                                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                                      }`}
+                                  >
+                                    <span className="truncate pr-1">{chap.name}</span>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleDeleteNode(e, 'CHAPTER', chap.id, chap.name)}
+                                        disabled={deletingKey === `CHAPTER_${chap.id}`}
+                                        title={`Delete ${chap.name}`}
+                                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-0.5 rounded hover:bg-slate-800 transition-opacity"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                      <span className="text-[10px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-500 font-mono shrink-0">
+                                        {chap.questions_count}
+                                      </span>
                                     </div>
-
-                                    {/* Chapters under Subject */}
-                                    {isSubjOpen && subj.chapters && (
-                                      <div className="pl-4 space-y-0.5 border-l border-slate-800/60 ml-3.5">
-                                        {subj.chapters.map((chap) => {
-                                          const chapSelected = isSelected('CHAPTER', chap.id);
-
-                                          return (
-                                            <div
-                                              key={chap.id}
-                                              onClick={() =>
-                                                onSelect({
-                                                  level: 'CHAPTER',
-                                                  id: chap.id,
-                                                  name: `${subj.name} · ${chap.name}`,
-                                                  examId: exam.id,
-                                                  classId: cls.id,
-                                                  subjectId: subj.id,
-                                                  chapterId: chap.id,
-                                                })
-                                              }
-                                              className={`flex items-center justify-between px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${chapSelected
-                                                ? 'bg-brand-500/20 text-brand-300 font-bold border border-brand-500/40'
-                                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                                                }`}
-                                            >
-                                              <span className="truncate pr-1">{chap.name}</span>
-                                              <span className="text-[10px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-500 font-mono shrink-0">
-                                                {chap.questions_count}
-                                              </span>
-                                            </div>
-                                          );
-                                        })}
-
-                                        {subj.chapters.length === 0 && (
-                                          <p className="text-[10px] text-slate-500 py-1 italic pl-2">
-                                            No chapters yet.
-                                          </p>
-                                        )}
-                                      </div>
-                                    )}
                                   </div>
                                 );
                               })}
 
-                              {cls.subjects.length === 0 && (
+                              {subj.chapters.length === 0 && (
                                 <p className="text-[10px] text-slate-500 py-1 italic pl-2">
-                                  No subjects yet.
+                                  No chapters yet.
                                 </p>
                               )}
                             </div>
@@ -509,9 +490,9 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                       );
                     })}
 
-                    {exam.classes.length === 0 && (
+                    {cls.subjects.length === 0 && (
                       <p className="text-[10px] text-slate-500 py-1 italic pl-2">
-                        No classes yet.
+                        No subjects yet.
                       </p>
                     )}
                   </div>

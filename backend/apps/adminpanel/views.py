@@ -1480,42 +1480,35 @@ class QuestionViewSet(viewsets.ModelViewSet):
         errors = []
         created_ids = []
 
+        serializers_to_save = []
         for idx, row in enumerate(rows):
-            q_text = row.get('question_text', '').strip()
-            if not q_text:
-                errors.append({'row': idx + 1, 'error': 'Missing question_text'})
+            if not isinstance(row, dict):
+                errors.append({'row': idx + 1, 'error': 'Row must be a JSON object.'})
                 continue
-
-            q_type = row.get('question_type', Question.QuestionType.SINGLE_CHOICE)
-            diff = row.get('difficulty', Question.Difficulty.MEDIUM)
-            subj_id = row.get('subject_id')
-            chap_id = row.get('chapter_id')
-            ideal_t = int(row.get('ideal_time_seconds', 120))
-            sol_text = row.get('solution_text', '')
-
-            if dry_run:
-                valid_count += 1
+            payload = {
+                'question_text': row.get('question_text', ''),
+                'question_type': row.get('question_type', Question.QuestionType.SINGLE_CHOICE),
+                'difficulty': row.get('difficulty', Question.Difficulty.MEDIUM),
+                'subject': row.get('subject_id') or row.get('subject') or None,
+                'chapter': row.get('chapter_id') or row.get('chapter') or None,
+                'solution_text': row.get('solution_text', ''),
+                'numerical_lower_bound': row.get('numerical_lower_bound'),
+                'numerical_upper_bound': row.get('numerical_upper_bound'),
+                'options': row.get('options', []),
+            }
+            ser = AdminQuestionSerializer(data=payload)
+            if not ser.is_valid():
+                errors.append({'row': idx + 1, 'error': ser.errors})
                 continue
-
-            q_obj = Question.objects.create(
-                question_text=q_text,
-                question_type=q_type,
-                difficulty=diff,
-                subject_id=subj_id if subj_id else None,
-                chapter_id=chap_id if chap_id else None,
-                ideal_time_seconds=ideal_t,
-                solution_text=sol_text,
-            )
-
-            for opt in row.get('options', []):
-                QuestionOption.objects.create(
-                    question=q_obj,
-                    option_text=opt.get('option_text', ''),
-                    is_correct=bool(opt.get('is_correct', False)),
-                )
-
-            created_ids.append(str(q_obj.id))
             valid_count += 1
+            if not dry_run:
+                serializers_to_save.append(ser)
+
+        if not dry_run and serializers_to_save:
+            with transaction.atomic():
+                for ser in serializers_to_save:
+                    q_obj = ser.save()
+                    created_ids.append(str(q_obj.id))
 
         return Response({
             'dry_run': dry_run,

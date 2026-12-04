@@ -83,13 +83,7 @@ export interface TreeClass {
   subjects: TreeSubject[];
 }
 
-export interface TreeExam {
-  id: string;
-  name: string;
-  slug: string;
-  questions_count: number;
-  classes: TreeClass[];
-}
+export type TreeExam = TreeClass;
 
 export interface TreeSelection {
   level: 'ALL' | 'EXAM' | 'CLASS' | 'SUBJECT' | 'CHAPTER';

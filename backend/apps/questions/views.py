@@ -264,7 +264,7 @@ class DPPSubmitView(APIView):
                 'solution_image_url': q.effective_solution_image_url,
             }
 
-            if not user_ans:
+            if (isinstance(raw_ans, list) and len(raw_ans) == 0) or not user_ans:
                 per_question.append({
                     'question_id': str(q.id),
                     'status': 'UNATTEMPTED',

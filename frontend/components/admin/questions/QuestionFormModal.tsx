@@ -264,9 +264,9 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
 
     // Type-specific validations
     if (questionType === 'SINGLE') {
-      const validOpts = options.filter((o) => o.option_text.trim());
+      const validOpts = options.filter((o) => o.option_text.trim() || o.image_url);
       if (validOpts.length < 2) {
-        setFormError('Single Choice questions require at least 2 valid options.');
+        setFormError('Single Choice questions require at least 2 valid options (text or image).');
         return;
       }
       const correctOpts = validOpts.filter((o) => o.is_correct);
@@ -275,9 +275,9 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
         return;
       }
     } else if (questionType === 'MULTIPLE') {
-      const validOpts = options.filter((o) => o.option_text.trim());
+      const validOpts = options.filter((o) => o.option_text.trim() || o.image_url);
       if (validOpts.length < 2) {
-        setFormError('Multiple Choice questions require at least 2 valid options.');
+        setFormError('Multiple Choice questions require at least 2 valid options (text or image).');
         return;
       }
       const correctOpts = validOpts.filter((o) => o.is_correct);
@@ -340,7 +340,15 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
         }));
     }
 
-    if (isPyq && pyqExam) {
+    if (isPyq) {
+      if (!pyqExam) {
+        setFormError('Please select a PYQ Exam.');
+        return;
+      }
+      if (!pyqYear || Number.isNaN(Number(pyqYear))) {
+        setFormError('Please enter a valid PYQ Year.');
+        return;
+      }
       payload.pyq_exam = pyqExam;
       payload.pyq_year = pyqYear;
       payload.pyq_shift_or_paper = pyqShift.trim();
