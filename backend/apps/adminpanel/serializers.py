@@ -1289,6 +1289,8 @@ class AdminCourseSerializer(serializers.ModelSerializer):
         return data
 
     def get_enrolled_count(self, obj):
+        if hasattr(obj, 'active_enrolled_count'):
+            return obj.active_enrolled_count
         return obj.enrollments.filter(status='ACTIVE').count()
 
     def get_classes_names(self, obj):

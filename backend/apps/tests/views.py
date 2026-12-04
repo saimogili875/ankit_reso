@@ -366,11 +366,22 @@ class TestSubmitView(APIView):
                     'score': float(attempt.score),
                 }, status=status.HTTP_200_OK)
 
+            test = attempt.test
+            now = timezone.now()
+            max_duration_sec = (test.duration_minutes or 0) * 60
+            if attempt.started_at and max_duration_sec > 0:
+                server_elapsed = max(0, int((now - attempt.started_at).total_seconds()))
+                # Allow 60s network grace; if exceeded, grade stored autosaved answers rather than late client edits
+                if server_elapsed > (max_duration_sec + 60):
+                    is_auto = True
+                    if attempt.answers:
+                        final_answers = attempt.answers
+                time_taken = min(server_elapsed, max_duration_sec)
+            else:
+                time_taken = int(time_taken_param if time_taken_param is not None else (attempt.time_taken_seconds or 0))
+
             if not final_answers and attempt.answers:
                 final_answers = attempt.answers
-            time_taken = int(time_taken_param if time_taken_param is not None else (attempt.time_taken_seconds or 0))
-
-            test = attempt.test
             test_questions = test.test_questions.select_related('question').prefetch_related('question__options')
 
             score = 0.0
@@ -527,6 +538,17 @@ class TestResultView(APIView):
     def get(self, request, pk):
         attempt = TestAttempt.objects.filter(id=pk).select_related('test').first()
         if not attempt:
+            attempt = (
+                TestAttempt.objects.filter(
+                    test_id=pk,
+                    user=request.user,
+                    status__in=[TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED],
+                )
+                .select_related('test')
+                .order_by('-submitted_at', '-created_at')
+                .first()
+            )
+        if not attempt:
             return Response({'error': 'Attempt not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         user = request.user
@@ -580,6 +602,17 @@ class TestQuestionsReviewView(APIView):
 
     def get(self, request, pk):
         attempt = TestAttempt.objects.filter(id=pk).select_related('test').first()
+        if not attempt:
+            attempt = (
+                TestAttempt.objects.filter(
+                    test_id=pk,
+                    user=request.user,
+                    status__in=[TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED],
+                )
+                .select_related('test')
+                .order_by('-submitted_at', '-created_at')
+                .first()
+            )
         if not attempt:
             return Response({'error': 'Attempt not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -727,6 +760,17 @@ class TestAnalysisComparativeView(APIView):
 
     def get(self, request, pk):
         attempt = TestAttempt.objects.filter(id=pk).select_related('test').first()
+        if not attempt:
+            attempt = (
+                TestAttempt.objects.filter(
+                    test_id=pk,
+                    user=request.user,
+                    status__in=[TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED],
+                )
+                .select_related('test')
+                .order_by('-submitted_at', '-created_at')
+                .first()
+            )
         if not attempt:
             return Response({'error': 'Attempt not found.'}, status=status.HTTP_404_NOT_FOUND)
 

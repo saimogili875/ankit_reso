@@ -237,7 +237,7 @@ export default function ExamsPage() {
         );
       case 'View Result':
         return (
-          <Link href={`/tests/${card.id}/result`}>
+          <Link href={`/tests/${card.attempt?.id || card.id}/result`}>
             <Button size="sm" variant="outline" className="border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 font-medium gap-1.5 px-4">
               <BarChart2 className="w-3.5 h-3.5" />
               View Result

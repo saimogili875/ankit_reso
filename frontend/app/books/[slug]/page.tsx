@@ -214,12 +214,14 @@ export default function BookDetailPage() {
   const slug = String(params?.slug || '');
 
   const [book, setBook] = useState<BookItem | null>(FALLBACK_BOOKS[slug] || null);
+  const [isLoadingBook, setIsLoadingBook] = useState(!FALLBACK_BOOKS[slug]);
+  const [notFoundBook, setNotFoundBook] = useState(false);
   const [format, setFormat] = useState<'DIGITAL' | 'HARDCOPY'>('DIGITAL');
   const [modalOpen, setModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const isSharingInProgress = useRef(false);
 
-  const currentBook = book || FALLBACK_BOOKS[slug] || FALLBACK_BOOKS['cbse-10-pyq-mathematics'];
+  const currentBook = book || FALLBACK_BOOKS[slug] || null;
 
   /**
    * Clean, debounced single-copy share handler for detail page:
@@ -232,7 +234,7 @@ export default function BookDetailPage() {
       isSharingInProgress.current = false;
     }, 1200);
 
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !currentBook) return;
     const origin = window.location.origin;
     const shortAlias = getBookShortAlias(currentBook);
     const shareUrl = `${origin}/#${shortAlias}`;
@@ -278,6 +280,10 @@ export default function BookDetailPage() {
 
   useEffect(() => {
     async function loadBook() {
+      if (!FALLBACK_BOOKS[slug]) {
+        setIsLoadingBook(true);
+      }
+      setNotFoundBook(false);
       try {
         const res = await fetch(buildApiUrl(`/api/books/${slug}/`));
         if (res.ok) {
@@ -288,16 +294,46 @@ export default function BookDetailPage() {
               ...data,
               cover_image: getBookCoverImage(data),
             });
+          } else if (!FALLBACK_BOOKS[slug]) {
+            setNotFoundBook(true);
           }
+        } else if (!FALLBACK_BOOKS[slug]) {
+          setNotFoundBook(true);
         }
       } catch {
-        // Fall back to pre-seeded static book
+        if (!FALLBACK_BOOKS[slug]) {
+          setNotFoundBook(true);
+        }
+      } finally {
+        setIsLoadingBook(false);
       }
     }
     if (slug) {
       loadBook();
     }
   }, [slug]);
+
+  if (isLoadingBook) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-slate-400 text-sm">
+        Loading book details...
+      </div>
+    );
+  }
+
+  if (notFoundBook || !currentBook) {
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-4">
+        <h1 className="text-xl font-bold text-white">Book not found</h1>
+        <p className="text-sm text-slate-400">
+          The requested book could not be found or is no longer available.
+        </p>
+        <Link href="/books" className="inline-block text-sm font-semibold text-brand-400 hover:underline">
+          Browse all books
+        </Link>
+      </div>
+    );
+  }
 
   const coverImage = getBookCoverImage(currentBook);
 

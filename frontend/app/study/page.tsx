@@ -547,7 +547,13 @@ export default function StudyPage() {
                                             Exam Locked
                                           </Button>
                                         ) : (
-                                          <Link href={item.exam_info.attempt_url}>
+                                          <Link
+                                            href={
+                                              item.exam_info.attempt?.is_completed && item.exam_info.attempt?.id
+                                                ? `/tests/${item.exam_info.attempt.id}/result`
+                                                : item.exam_info.attempt_url
+                                            }
+                                          >
                                             <Button
                                               size="sm"
                                               className="bg-purple-600 hover:bg-purple-500 text-white text-xs gap-1.5 h-8 shadow-sm shadow-purple-500/20"

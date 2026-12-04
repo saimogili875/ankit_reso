@@ -210,7 +210,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
   const handleEnrollOrPay = async () => {
     if (!data?.course) return;
     if (!isAuthenticated) {
-      window.location.href = `/sign-in?redirect=${encodeURIComponent(`/courses/${slug}`)}`;
+      window.location.href = `/sign-in?redirect_url=${encodeURIComponent(`/courses/${slug}`)}`;
       return;
     }
     const course = data.course;

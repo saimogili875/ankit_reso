@@ -87,9 +87,11 @@ export default function CBTAttemptPage() {
   const [questionStates, setQuestionStates] = useState<{ [qId: string]: PaletteState }>({});
 
   // Timer
+  const [durationSeconds, setDurationSeconds] = useState<number>(0);
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const questionTimeCounter = useRef<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
 
   // 1. Initialize Test Attempt
@@ -107,6 +109,7 @@ export default function CBTAttemptPage() {
 
       setAttemptId(res.attempt_id);
       setTestTitle(res.title);
+      setDurationSeconds((res.duration_minutes || 180) * 60);
       setWatermarkText(res.watermark_text || '');
       setSections(res.sections || []);
       setQuestions(res.questions || []);
@@ -329,15 +332,17 @@ export default function CBTAttemptPage() {
   const handleFinalSubmit = async (isAuto = false) => {
     if (!attemptId || isSubmitting) return;
     setIsSubmitting(true);
+    setSubmitError(null);
     setShowSubmitModal(false);
 
     try {
-      const totalTimeSpent = questions.length * 60 - timeLeft; // approximate
+      const baseDuration = durationSeconds > 0 ? durationSeconds : questions.length * 60;
+      const totalTimeSpent = Math.max(1, baseDuration - timeLeft);
       const res = await apiClient.post<{ attempt_id: string }>(
         `/tests/attempts/${attemptId}/submit/`,
         {
           answers,
-          time_taken_seconds: Math.max(1, totalTimeSpent),
+          time_taken_seconds: totalTimeSpent,
           is_auto: isAuto,
         }
       );
@@ -352,7 +357,7 @@ export default function CBTAttemptPage() {
       router.push(`/tests/${targetId}/result`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Submission failed. Please try again.';
-      alert(msg);
+      setSubmitError(msg);
       setIsSubmitting(false);
     }
   };
@@ -501,6 +506,18 @@ export default function CBTAttemptPage() {
       <div className="flex-1 flex flex-col lg:flex-row">
         {/* Left: Question & Answers Canvas */}
         <div className="flex-1 flex flex-col justify-between p-4 sm:p-6 lg:p-8 space-y-6">
+          {submitError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between gap-2">
+              <span>{submitError}</span>
+              <button
+                type="button"
+                onClick={() => handleFinalSubmit(false)}
+                className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold shrink-0"
+              >
+                Retry Submit
+              </button>
+            </div>
+          )}
           <div className="space-y-6 max-w-4xl">
             {/* Question Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
