@@ -591,9 +591,18 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         )
 
         res = self.client.delete(f'/api/admin-panel/tests/{test.id}/')
-        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Test.objects.filter(id=test.id).exists())
-        self.assertFalse(TestAttempt.objects.filter(id=attempt.id).exists())
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data.get('soft_deleted'))
+        test.refresh_from_db()
+        self.assertTrue(test.is_deleted)
+        self.assertFalse(test.is_published)
+        self.assertTrue(TestAttempt.objects.filter(id=attempt.id).exists())
+
+        # A test with no attempts is hard-deleted with 204
+        empty_test = Test.objects.create(title='Empty Test', total_marks=100, duration_minutes=60)
+        res_empty = self.client.delete(f'/api/admin-panel/tests/{empty_test.id}/')
+        self.assertEqual(res_empty.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Test.objects.filter(id=empty_test.id).exists())
 
     def test_delete_question_used_in_test_and_dpp_returns_204(self):
         self.client.force_authenticate(user=self.admin)
@@ -1601,6 +1610,101 @@ class CourseUploadCSRFTests(APITestCase):
             self.assertEqual(res_ok.status_code, status.HTTP_200_OK, f'Unexpected {res_ok.status_code}: {res_ok.data}')
             self.assertEqual(res_ok.data.get('image_url'), 'https://pub-r2.test/images/courses/csrf-ok.webp')
             self.assertTrue(mock_upload.called)
+
+    def test_admin_course_serializer_validates_price_discount_dates_and_active_enrolled_count(self):
+        from datetime import date, timedelta
+        from decimal import Decimal
+        from apps.academics.models import AcademicClass, Course, Enrollment
+        from apps.adminpanel.serializers import AdminCourseSerializer
+
+        cls11, _ = AcademicClass.objects.get_or_create(name='Class 11', defaults={'slug': 'class-11', 'code': '11'})
+        bad_price = AdminCourseSerializer(data={'title': 'Neg Price', 'price': '-10.00', 'classes': [cls11.id]})
+        self.assertFalse(bad_price.is_valid())
+        self.assertIn('price', bad_price.errors)
+
+        bad_orig = AdminCourseSerializer(data={
+            'title': 'Bad Discount',
+            'price': '500.00',
+            'original_price': '400.00',
+            'classes': [cls11.id],
+        })
+        self.assertFalse(bad_orig.is_valid())
+        self.assertIn('original_price', bad_orig.errors)
+
+        bad_dates = AdminCourseSerializer(data={
+            'title': 'Bad Dates',
+            'price': '500.00',
+            'start_date': date.today().isoformat(),
+            'end_date': (date.today() - timedelta(days=1)).isoformat(),
+            'classes': [cls11.id],
+        })
+        self.assertFalse(bad_dates.is_valid())
+        self.assertIn('end_date', bad_dates.errors)
+
+        course = Course.objects.create(title='Count Check Course', slug='count-check-course', price=Decimal('100.00'))
+        course.classes.add(cls11)
+        u1 = User.objects.create_user(email='active_e@example.com', username='active_e', password='Pass123!')
+        u2 = User.objects.create_user(email='inactive_e@example.com', username='inactive_e', password='Pass123!')
+        Enrollment.objects.create(user=u1, course=course, status='ACTIVE')
+        Enrollment.objects.create(user=u2, course=course, status='INACTIVE')
+        ser = AdminCourseSerializer(course)
+        self.assertEqual(ser.data['enrolled_count'], 1)
+
+    def test_admin_test_m2m_audience_and_question_option_image_validation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.academics.models import AcademicClass, Course, Exam
+        from apps.adminpanel.serializers import AdminTestSerializer, AdminQuestionSerializer
+        from apps.questions.models import Question
+
+        cls11, _ = AcademicClass.objects.get_or_create(name='Class 11', defaults={'slug': 'class-11', 'code': '11'})
+        exam = Exam.objects.create(name='JEE Main Reg', slug='jee-main-reg')
+        course = Course.objects.create(title='Test Audience Course', slug='test-audience-course', price=0)
+        course.classes.add(cls11)
+
+        # Creating Test with SELECTED_COURSES + audience_courses should succeed (not crash on M2M)
+        t_ser = AdminTestSerializer(data={
+            'title': 'Course Scoped Mock',
+            'exam': exam.id,
+            'test_type': 'MOCK',
+            'duration_minutes': 60,
+            'total_marks': 100,
+            'audience': 'SELECTED_COURSES',
+            'audience_courses': [course.id],
+            'audience_students': [],
+        })
+        self.assertTrue(t_ser.is_valid(), t_ser.errors)
+        test_obj = t_ser.save()
+        self.assertEqual(list(test_obj.audience_courses.values_list('id', flat=True)), [course.id])
+
+        # Updating Test with audience_courses should also succeed
+        u_ser = AdminTestSerializer(test_obj, data={'audience_courses': [course.id]}, partial=True)
+        self.assertTrue(u_ser.is_valid(), u_ser.errors)
+        u_ser.save()
+
+        # Invalid end_time <= start_time rejected
+        now = timezone.now()
+        bad_time = AdminTestSerializer(data={
+            'title': 'Bad Window',
+            'exam': exam.id,
+            'duration_minutes': 60,
+            'total_marks': 100,
+            'start_time': now.isoformat(),
+            'end_time': (now - timedelta(hours=1)).isoformat(),
+        })
+        self.assertFalse(bad_time.is_valid())
+        self.assertIn('end_time', bad_time.errors)
+
+        # Image-only MCQ option accepted
+        q_ser = AdminQuestionSerializer(data={
+            'question_text': 'Pick the correct graph',
+            'question_type': Question.QuestionType.SINGLE_CHOICE,
+            'options': [
+                {'option_text': '', 'image_url': 'https://cdn.example.com/a.webp', 'is_correct': True},
+                {'option_text': '', 'image_url': 'https://cdn.example.com/b.webp', 'is_correct': False},
+            ],
+        })
+        self.assertTrue(q_ser.is_valid(), q_ser.errors)
 
 
 

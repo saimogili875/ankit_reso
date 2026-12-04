@@ -250,7 +250,9 @@ export function HlsVideoPlayer({
       hlsRef.current = null;
     }
 
-    if (Hls.isSupported()) {
+    const isHlsStream = manifestUrl.includes('.m3u8');
+
+    if (isHlsStream && Hls.isSupported()) {
       const hls = new Hls({
         capLevelToPlayerSize: true, // Auto-cap bitrate to container size
         maxBufferLength: 20,       // 20s target buffer
@@ -308,8 +310,8 @@ export function HlsVideoPlayer({
           }
         }
       });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Native Safari iOS HLS playback
+    } else if (!isHlsStream || video.canPlayType('application/vnd.apple.mpegurl')) {
+      // Direct MP4/WebM presigned playback OR native Safari iOS HLS playback
       video.src = manifestUrl;
       video.addEventListener('loadedmetadata', () => {
         setIsLoading(false);
@@ -317,7 +319,11 @@ export function HlsVideoPlayer({
           video.currentTime = initialPositionSeconds;
           resumeInitializedRef.current = true;
         }
-      });
+      }, { once: true });
+      video.addEventListener('error', () => {
+        setErrorMsg('Failed to load video stream. Please check your connection or retry.');
+        setIsLoading(false);
+      }, { once: true });
     } else {
       setErrorMsg('Your browser does not support HLS video streaming.');
       setIsLoading(false);
@@ -627,8 +633,8 @@ export function HlsVideoPlayer({
   };
 
   // YouTube Fallback
-  if (youtubeVideoId) {
-    const ytId = youtubeVideoId.replace(/.*(v=|youtu\.be\/)/, '').split('&')[0];
+  if (youtubeVideoId && !manifestUrl) {
+    const ytId = youtubeVideoId.replace(/.*(v=|youtu\.be\/|embed\/|shorts\/)/, '').split(/[?&/]/)[0];
     return (
       <div
         onContextMenu={(e) => e.preventDefault()}
@@ -673,6 +679,8 @@ export function HlsVideoPlayer({
         ref={videoRef}
         poster={posterUrl}
         playsInline
+        controlsList="nodownload"
+        disablePictureInPicture
         onClick={togglePlay}
         className="w-full h-full object-contain cursor-pointer"
       />

@@ -235,10 +235,21 @@ export async function apiFetch<T = unknown>(endpoint: string, options: RequestIn
       defaultHeaders['Content-Type'] = 'application/json';
     }
 
-    // Attach Clerk Bearer session token if present
-    const clerkToken = await getClerkToken();
-    if (clerkToken) {
-      defaultHeaders['Authorization'] = `Bearer ${clerkToken}`;
+    // Attach Clerk Bearer session token if present (never on public auth endpoints like /auth/login)
+    const isPublicAuthEndpoint =
+      endpoint.includes('/auth/login') ||
+      endpoint.includes('/auth/signup') ||
+      endpoint.includes('/auth/logout') ||
+      endpoint.includes('/auth/forgot-password') ||
+      endpoint.includes('/auth/verify-reset-otp') ||
+      endpoint.includes('/auth/reset-password') ||
+      endpoint.includes('/auth/csrf');
+
+    if (!isPublicAuthEndpoint) {
+      const clerkToken = await getClerkToken();
+      if (clerkToken) {
+        defaultHeaders['Authorization'] = `Bearer ${clerkToken}`;
+      }
     }
 
     // Add CSRF token for mutating methods

@@ -171,7 +171,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
   const [activeDpp, setActiveDpp] = useState<DPPStudentItem | null>(null);
   const [dppQuestions, setDppQuestions] = useState<DPPQuestionItem[]>([]);
   const [dppWatermark, setDppWatermark] = useState<string>('');
-  const [dppAnswers, setDppAnswers] = useState<Record<string, string>>({});
+  const [dppAnswers, setDppAnswers] = useState<Record<string, string | string[]>>({});
   const [dppResult, setDppResult] = useState<DPPSubmitResult | null>(null);
   const [isLoadingDpp, setIsLoadingDpp] = useState(false);
   const [isSubmittingDpp, setIsSubmittingDpp] = useState(false);
@@ -187,8 +187,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
       if (classes.length > 0) {
         const firstCls = classes[0];
         setSelectedClassId((prev) => prev || firstCls.id);
-        const targetCls = classes.find((c) => c.id === selectedClassId) || firstCls;
-        const firstSubj = targetCls.subjects[0] || null;
+        const firstSubj = firstCls.subjects[0] || null;
         if (firstSubj) {
           setSelectedSubjectId((prev) => prev || firstSubj.id);
           const firstChap = firstSubj.chapters[0];
@@ -202,7 +201,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     } finally {
       setIsLoading(false);
     }
-  }, [slug, selectedClassId]);
+  }, [slug]);
 
   useEffect(() => {
     loadCourse();
@@ -216,7 +215,14 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     }
     const course = data.course;
     const isFree = Number(course.price) <= 0;
-    if (isFree && course.allow_self_enrollment) {
+    if (isFree) {
+      if (!course.allow_self_enrollment) {
+        setFeedback({
+          type: 'error',
+          message: 'Direct self-enrollment is disabled for this course. Please contact administration to enroll manually.',
+        });
+        return;
+      }
       setIsEnrollingFree(true);
       try {
         const res = await enroll(course.id);
@@ -230,6 +236,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
       } finally {
         setIsEnrollingFree(false);
       }
+      return;
     }
     setIsEnrollModalOpen(true);
   };
@@ -760,35 +767,73 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
 
                 {dppQuestions.map((q, idx) => {
                   const sol = dppResult?.solutions?.[q.id];
+                  const qType = q.question_type || 'SINGLE';
                   return (
                     <div key={q.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                       <div className="text-sm text-white font-medium">
                         <span className="text-brand-400 font-bold mr-1.5">Q{idx + 1}.</span>
+                        <span className="text-[10px] font-mono text-slate-400 mr-2">[{qType}]</span>
                         <MathText content={q.questionText || q.question_text || ''} imageUrl={q.question_image_url} />
                       </div>
-                      <div className="space-y-1.5">
-                        {q.options.map((opt) => {
-                          const selected = dppAnswers[q.id] === opt.id;
-                          const isRight = sol?.correctAnswerId === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={!!dppResult}
-                              onClick={() => setDppAnswers((prev) => ({ ...prev, [q.id]: opt.id }))}
-                              className={`w-full text-left p-2.5 rounded-lg border text-xs transition-all ${
-                                isRight
-                                  ? 'bg-emerald-500/15 border-emerald-500 text-emerald-200'
-                                  : selected
-                                    ? 'bg-brand-500/20 border-brand-500 text-white'
-                                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                              }`}
-                            >
-                              <MathText content={opt.text || opt.option_text || ''} imageUrl={opt.image_url} />
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {qType === 'NUMERICAL' ? (
+                        <div className="space-y-1.5 max-w-xs">
+                          <input
+                            type="number"
+                            step="any"
+                            disabled={!!dppResult}
+                            value={typeof dppAnswers[q.id] === 'string' ? (dppAnswers[q.id] as string) : ''}
+                            onChange={(e) => setDppAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                            placeholder="Enter integer or decimal answer..."
+                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-brand-500"
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {q.options.map((opt) => {
+                            const curr = dppAnswers[q.id];
+                            const selected = Array.isArray(curr) ? curr.includes(opt.id) : curr === opt.id;
+                            const isRight = sol?.correctAnswerId === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={!!dppResult}
+                                onClick={() => {
+                                  if (qType === 'MULTIPLE') {
+                                    setDppAnswers((prev) => {
+                                      const existing = Array.isArray(prev[q.id]) ? (prev[q.id] as string[]) : [];
+                                      const next = existing.includes(opt.id)
+                                        ? existing.filter((id) => id !== opt.id)
+                                        : [...existing, opt.id];
+                                      return { ...prev, [q.id]: next };
+                                    });
+                                  } else {
+                                    setDppAnswers((prev) => ({ ...prev, [q.id]: opt.id }));
+                                  }
+                                }}
+                                className={`w-full text-left p-2.5 rounded-lg border text-xs transition-all flex items-center gap-2 ${
+                                  isRight
+                                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-200'
+                                    : selected
+                                      ? 'bg-brand-500/20 border-brand-500 text-white'
+                                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                                }`}
+                              >
+                                <span
+                                  className={`w-4 h-4 shrink-0 border flex items-center justify-center text-[10px] ${
+                                    qType === 'MULTIPLE' ? 'rounded' : 'rounded-full'
+                                  } ${selected ? 'bg-brand-500 border-brand-400 text-white' : 'border-slate-600'}`}
+                                >
+                                  {selected ? '✓' : ''}
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  <MathText content={opt.text || opt.option_text || ''} imageUrl={opt.image_url} />
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       {sol?.explanation && (
                         <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300">
                           <span className="font-bold text-emerald-400 block mb-1">Solution:</span>

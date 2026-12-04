@@ -142,7 +142,7 @@ class BookOrderCreateView(APIView):
             base_amount = product.digital_price
 
         base_amount = Decimal(str(base_amount)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        gst_percent = Decimal(str(product.gst_percent or '18.00'))
+        gst_percent = Decimal(str(product.gst_percent if product.gst_percent is not None else '18.00'))
         gst_amount = (base_amount * (gst_percent / Decimal('100.00'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         total_amount = (base_amount + gst_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         total_amount_paise = int((total_amount * Decimal('100')).to_integral_value())

@@ -1121,17 +1121,36 @@ function AdminCoursesWorkspace() {
                             <Layers className="w-3.5 h-3.5 text-brand-400" />
                             <span>{cls.name}</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExpandedClasses((p) => ({ ...p, [cls.id]: true }));
-                              setAddingSubjForClass(addingSubjForClass === cls.id ? null : cls.id);
-                              setInlineSubjName('');
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-brand-500/15 text-brand-300 hover:bg-brand-500/25 border border-brand-500/30"
-                          >
-                            <Plus className="w-3 h-3" /> Subject
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedClasses((p) => ({ ...p, [cls.id]: true }));
+                                setAddingSubjForClass(addingSubjForClass === cls.id ? null : cls.id);
+                                setInlineSubjName('');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-brand-500/15 text-brand-300 hover:bg-brand-500/25 border border-brand-500/30"
+                            >
+                              <Plus className="w-3 h-3" /> Subject
+                            </button>
+                            <button
+                              type="button"
+                              title={`Delete ${cls.name}`}
+                              onClick={async () => {
+                                if (!window.confirm(`Delete class "${cls.name}"?`)) return;
+                                try {
+                                  await apiClient.delete(`/admin-panel/classes/${cls.id}/`);
+                                  await loadCourseTree(selectedCourse.id);
+                                  showFeedback('success', `Deleted class "${cls.name}".`);
+                                } catch (err) {
+                                  showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete class.');
+                                }
+                              }}
+                              className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
 
                         {clsOpen && (
@@ -1184,17 +1203,36 @@ function AdminCoursesWorkspace() {
                                       <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
                                       <span>{subj.name}</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setExpandedSubjects((p) => ({ ...p, [subj.id]: true }));
-                                        setAddingChapForSubj(addingChapForSubj === subj.id ? null : subj.id);
-                                        setInlineChapName('');
-                                      }}
-                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                                    >
-                                      <Plus className="w-3 h-3" /> Chapter
-                                    </button>
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setExpandedSubjects((p) => ({ ...p, [subj.id]: true }));
+                                          setAddingChapForSubj(addingChapForSubj === subj.id ? null : subj.id);
+                                          setInlineChapName('');
+                                        }}
+                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                                      >
+                                        <Plus className="w-3 h-3" /> Chapter
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title={`Delete ${subj.name}`}
+                                        onClick={async () => {
+                                          if (!window.confirm(`Delete subject "${subj.name}"?`)) return;
+                                          try {
+                                            await apiClient.delete(`/admin-panel/subjects/${subj.id}/`);
+                                            await loadCourseTree(selectedCourse.id);
+                                            showFeedback('success', `Deleted subject "${subj.name}".`);
+                                          } catch (err) {
+                                            showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete subject.');
+                                          }
+                                        }}
+                                        className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
                                   </div>
 
                                   {subjOpen && (
@@ -1227,37 +1265,56 @@ function AdminCoursesWorkspace() {
                                       {subj.chapters.map((ch) => {
                                         const isActive = selectedLoc?.chapterId === ch.id;
                                         return (
-                                          <button
-                                            key={ch.id}
-                                            type="button"
-                                            onClick={() =>
-                                              setSelectedLoc({
-                                                courseId: selectedCourse.id,
-                                                courseTitle: selectedCourse.title,
-                                                classId: cls.id,
-                                                className: cls.name,
-                                                subjectId: subj.id,
-                                                subjectName: subj.name,
-                                                chapterId: ch.id,
-                                                chapterName: ch.name,
-                                              })
-                                            }
-                                            className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-all ${
-                                              isActive
-                                                ? 'bg-brand-500/20 border border-brand-500/50 text-white font-semibold'
-                                                : 'bg-slate-950/60 border border-slate-800/60 text-slate-300 hover:text-white'
-                                            }`}
-                                          >
-                                            <span className="truncate">{ch.name}</span>
-                                            {ch.counts && (
-                                              <span className="text-[10px] text-slate-400 shrink-0 font-mono">
-                                                {ch.counts.modules +
-                                                  ch.counts.lectures +
-                                                  ch.counts.dpps +
-                                                  ch.counts.short_notes}
-                                              </span>
-                                            )}
-                                          </button>
+                                          <div key={ch.id} className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setSelectedLoc({
+                                                  courseId: selectedCourse.id,
+                                                  courseTitle: selectedCourse.title,
+                                                  classId: cls.id,
+                                                  className: cls.name,
+                                                  subjectId: subj.id,
+                                                  subjectName: subj.name,
+                                                  chapterId: ch.id,
+                                                  chapterName: ch.name,
+                                                })
+                                              }
+                                              className={`flex-1 min-w-0 px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-all ${
+                                                isActive
+                                                  ? 'bg-brand-500/20 border border-brand-500/50 text-white font-semibold'
+                                                  : 'bg-slate-950/60 border border-slate-800/60 text-slate-300 hover:text-white'
+                                              }`}
+                                            >
+                                              <span className="truncate">{ch.name}</span>
+                                              {ch.counts && (
+                                                <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                                                  {ch.counts.modules +
+                                                    ch.counts.lectures +
+                                                    ch.counts.dpps +
+                                                    ch.counts.short_notes}
+                                                </span>
+                                              )}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              title={`Delete ${ch.name}`}
+                                              onClick={async () => {
+                                                if (!window.confirm(`Delete chapter "${ch.name}"?`)) return;
+                                                try {
+                                                  await apiClient.delete(`/admin-panel/chapters/${ch.id}/`);
+                                                  if (selectedLoc?.chapterId === ch.id) setSelectedLoc(null);
+                                                  await loadCourseTree(selectedCourse.id);
+                                                  showFeedback('success', `Deleted chapter "${ch.name}".`);
+                                                } catch (err) {
+                                                  showFeedback('error', err instanceof ApiError ? err.message : 'Could not delete chapter.');
+                                                }
+                                              }}
+                                              className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 shrink-0"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                            </button>
+                                          </div>
                                         );
                                       })}
                                     </div>

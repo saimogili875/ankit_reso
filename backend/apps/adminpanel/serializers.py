@@ -62,6 +62,9 @@ class AdminQuestionOptionSerializer(serializers.ModelSerializer):
     class Meta:
         model = QuestionOption
         fields = ['id', 'option_text', 'image_url', 'option_image', 'is_correct']
+        extra_kwargs = {
+            'option_text': {'required': False, 'allow_blank': True},
+        }
 
 
 class AdminPYQSerializer(serializers.ModelSerializer):
@@ -153,8 +156,10 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
             correct_count = sum(1 for opt in options_data if opt.get('is_correct') is True)
 
             for opt in options_data:
-                if not str(opt.get('option_text', '')).strip():
-                    raise serializers.ValidationError({"options": "Option text cannot be empty."})
+                has_text = bool(str(opt.get('option_text', '')).strip())
+                has_img = bool(str(opt.get('image_url', '')).strip() or opt.get('option_image'))
+                if not has_text and not has_img:
+                    raise serializers.ValidationError({"options": "Each option must have text or an image."})
 
             if q_type == Question.QuestionType.SINGLE_CHOICE:
                 if len(options_data) < 2:
@@ -190,6 +195,13 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
             num_upper = data.get('numerical_upper_bound', getattr(self.instance, 'numerical_upper_bound', None))
             if num_lower is not None and num_upper is not None and num_lower > num_upper:
                 raise serializers.ValidationError({"numerical_upper_bound": "Upper bound must be greater than or equal to lower bound."})
+
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
 
         return data
 
@@ -354,6 +366,13 @@ class AdminChapterSerializer(serializers.ModelSerializer):
             if self.instance:
                 qs = qs.exclude(pk=self.instance.pk)
         data['slug'] = slug
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
 
@@ -419,6 +438,13 @@ class AdminLectureSerializer(serializers.ModelSerializer):
             if self.instance:
                 qs = qs.exclude(pk=self.instance.pk)
         data['slug'] = slug
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
 
@@ -671,6 +697,13 @@ class AdminVideoSerializer(serializers.ModelSerializer):
             if not (r2_key or orig_key or hls_key):
                 raise serializers.ValidationError({"r2_object_key": "Cloudflare R2 object key or video file is required for Cloud hosted videos."})
 
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
     def create(self, validated_data):
@@ -753,6 +786,13 @@ class AdminDPPSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"question_ids": f"Questions with IDs {missing} do not exist."}
                     )
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
     @transaction.atomic
@@ -938,6 +978,13 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
                     qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
 
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
 
@@ -1005,6 +1052,13 @@ class AdminSubjectSerializer(serializers.ModelSerializer):
                     qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
 
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
 
@@ -1059,6 +1113,13 @@ class AdminCategorySerializer(serializers.ModelSerializer):
                     qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
 
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
 
@@ -1104,6 +1165,13 @@ class AdminTopicSerializer(serializers.ModelSerializer):
                 if self.instance:
                     qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
+
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
 
         return data
 
@@ -1199,10 +1267,29 @@ class AdminCourseSerializer(serializers.ModelSerializer):
                         raise serializers.ValidationError({
                             "subjects": f"Subject '{subj.name}' ({subj.academic_class.name}) does not belong to any selected class for this course."
                         })
+        price = data.get('price', self.instance.price if self.instance else 0)
+        original_price = data.get('original_price', self.instance.original_price if self.instance else None)
+        if price is not None and price < 0:
+            raise serializers.ValidationError({"price": "Course price cannot be negative."})
+        if original_price is not None and price is not None and original_price < price:
+            raise serializers.ValidationError({"original_price": "Original price cannot be less than the selling price."})
+
+        start_date = data.get('start_date', self.instance.start_date if self.instance else None)
+        end_date = data.get('end_date', self.instance.end_date if self.instance else None)
+        if start_date and end_date and end_date < start_date:
+            raise serializers.ValidationError({"end_date": "Course end date cannot be earlier than start date."})
+
+        pyq_exam = data.get('pyq_exam')
+        pyq_year = data.get('pyq_year')
+        if pyq_exam and not pyq_year:
+            raise serializers.ValidationError({"pyq_year": "PYQ year is required when an exam is selected."})
+        if pyq_year and not pyq_exam and 'pyq_exam' in data:
+            raise serializers.ValidationError({"pyq_exam": "PYQ exam is required when a year is provided."})
+
         return data
 
     def get_enrolled_count(self, obj):
-        return obj.enrollments.count()
+        return obj.enrollments.filter(status='ACTIVE').count()
 
     def get_classes_names(self, obj):
         return [c.name for c in obj.classes.all()]
@@ -1360,12 +1447,48 @@ class AdminTestSerializer(serializers.ModelSerializer):
     def get_attempts_count(self, obj):
         return obj.attempts.count()
 
+    def validate(self, data):
+        duration = data.get('duration_minutes', getattr(self.instance, 'duration_minutes', None))
+        if duration is not None and duration <= 0:
+            raise serializers.ValidationError({"duration_minutes": "Duration must be greater than 0 minutes."})
+
+        total_marks = data.get('total_marks', getattr(self.instance, 'total_marks', None))
+        if total_marks is not None and total_marks < 0:
+            raise serializers.ValidationError({"total_marks": "Total marks cannot be negative."})
+
+        start_time = data.get('start_time', getattr(self.instance, 'start_time', None))
+        end_time = data.get('end_time', getattr(self.instance, 'end_time', None))
+        if start_time and end_time and end_time <= start_time:
+            raise serializers.ValidationError({"end_time": "Expiry / end time must be after start time."})
+
+        audience = data.get('audience', getattr(self.instance, 'audience', Test.Audience.ALL_LOGGED_IN))
+        if audience == Test.Audience.SELECTED_COURSES:
+            courses = data.get('audience_courses')
+            if courses is None and self.instance is not None:
+                courses = list(self.instance.audience_courses.all())
+            if not courses:
+                raise serializers.ValidationError({"audience_courses": "Select at least one course for Selected Courses audience."})
+        elif audience == Test.Audience.SELECTED_STUDENTS:
+            students = data.get('audience_students')
+            if students is None and self.instance is not None:
+                students = list(self.instance.audience_students.all())
+            if not students:
+                raise serializers.ValidationError({"audience_students": "Select at least one student for Selected Students audience."})
+
+        return data
+
     @transaction.atomic
     def create(self, validated_data):
         q_ids = validated_data.pop('question_ids', None)
         pos = validated_data.pop('positive_marks', 4.0)
         neg = validated_data.pop('negative_marks', 1.0)
+        audience_courses = validated_data.pop('audience_courses', None)
+        audience_students = validated_data.pop('audience_students', None)
         test = Test.objects.create(**validated_data)
+        if audience_courses is not None:
+            test.audience_courses.set(audience_courses)
+        if audience_students is not None:
+            test.audience_students.set(audience_students)
         if q_ids:
             for idx, qid in enumerate(q_ids):
                 TestQuestion.objects.create(
@@ -1380,10 +1503,16 @@ class AdminTestSerializer(serializers.ModelSerializer):
         q_ids = validated_data.pop('question_ids', None)
         pos = validated_data.pop('positive_marks', 4.0)
         neg = validated_data.pop('negative_marks', 1.0)
+        audience_courses = validated_data.pop('audience_courses', None)
+        audience_students = validated_data.pop('audience_students', None)
 
         for attr, val in validated_data.items():
             setattr(instance, attr, val)
         instance.save()
+        if audience_courses is not None:
+            instance.audience_courses.set(audience_courses)
+        if audience_students is not None:
+            instance.audience_students.set(audience_students)
 
         if has_q_ids:
             instance.test_questions.all().delete()

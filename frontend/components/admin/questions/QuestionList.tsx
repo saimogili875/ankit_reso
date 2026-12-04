@@ -252,8 +252,9 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                           {q.numerical_lower_bound !== undefined && q.numerical_lower_bound !== null
                             ? q.numerical_lower_bound
                             : q.options[0]?.option_text || 'N/A'}
-                          {q.numerical_upper_bound &&
-                            q.numerical_upper_bound !== q.numerical_lower_bound &&
+                          {q.numerical_upper_bound !== undefined &&
+                            q.numerical_upper_bound !== null &&
+                            String(q.numerical_upper_bound) !== String(q.numerical_lower_bound) &&
                             ` - ${q.numerical_upper_bound}`}
                         </span>
                       </div>
@@ -327,8 +328,18 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                     )}
                   </div>
 
-                  {/* Horizontal "..." Action Menu */}
+                  {/* Direct Delete + "..." Action Menu */}
                   <div className="relative flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Delete question"
+                      title="Delete Question"
+                      onClick={() => onDelete(q)}
+                      className="h-8 w-8 p-0 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"

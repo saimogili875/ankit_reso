@@ -148,7 +148,7 @@ class StudentCourseContentView(APIView):
         classes_qs = course.classes.all().order_by('order', 'name')
         course_subject_ids = set(course.subjects.values_list('id', flat=True))
         linked_chapters = list(
-            CourseChapter.objects.filter(course=course)
+            CourseChapter.objects.filter(course=course, is_published=True)
             .select_related('chapter__subject__academic_class')
             .order_by('order', 'chapter__order', 'chapter__name')
         )
@@ -156,15 +156,22 @@ class StudentCourseContentView(APIView):
         for cc in linked_chapters:
             linked_chapter_map.setdefault(cc.chapter.subject_id, []).append(cc.chapter)
 
-        subjects_qs = Subject.objects.filter(academic_class__in=classes_qs).select_related('academic_class').order_by('order', 'name')
         if course_subject_ids or linked_chapters:
-            subjects_qs = subjects_qs.filter(
-                models.Q(id__in=course_subject_ids) | models.Q(chapters__course_links__course=course)
-            ).distinct()
+            subjects_qs = Subject.objects.filter(
+                models.Q(id__in=course_subject_ids) |
+                models.Q(chapters__course_links__course=course, chapters__course_links__is_published=True)
+            ).select_related('academic_class').distinct().order_by('order', 'name')
+        else:
+            subjects_qs = Subject.objects.filter(academic_class__in=classes_qs).select_related('academic_class').order_by('order', 'name')
 
+        classes_list = list(classes_qs)
+        seen_class_ids = {c.id for c in classes_list}
         subjects_by_class = {}
         for subj in subjects_qs:
             subjects_by_class.setdefault(subj.academic_class_id, []).append(subj)
+            if subj.academic_class and subj.academic_class_id not in seen_class_ids:
+                classes_list.append(subj.academic_class)
+                seen_class_ids.add(subj.academic_class_id)
 
         chap_ids = [cc.chapter_id for cc in linked_chapters]
         if not chap_ids:
@@ -235,7 +242,7 @@ class StudentCourseContentView(APIView):
             })
 
         hierarchy_tree = []
-        for cls in classes_qs:
+        for cls in classes_list:
             cls_subjects = []
             for subj in subjects_by_class.get(cls.id, []):
                 chaps_list = []
@@ -363,7 +370,7 @@ class SecureItemPagesMetaView(APIView):
         student_code = (getattr(getattr(user, 'student_profile', None), 'student_code', '') or '') if user and user.is_authenticated else ''
         watermark_user = f"{student_name} • {student_code}" if student_code else student_name
 
-        return Response({
+        resp = Response({
             'item_id': str(item.id),
             'title': item.title,
             'viewer_mode': viewer_mode,
@@ -373,6 +380,9 @@ class SecureItemPagesMetaView(APIView):
             'pages': pages,
             'watermark_user': watermark_user,
         }, status=status.HTTP_200_OK)
+        resp['Cache-Control'] = 'private, no-store, no-cache, must-revalidate, max-age=0'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        return resp
 
 
 class SecurePageImageView(APIView):

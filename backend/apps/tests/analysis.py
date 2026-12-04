@@ -20,29 +20,33 @@ from apps.materials.models import StudyMaterial
 def recompute_test_ranks_and_percentiles(test: Test):
     """
     Recomputes rank and percentile for all submitted attempts of a test.
+    Uses a row-level lock on the Test inside transaction.atomic() so concurrent submissions stay consistent.
     Rank = 1-based index based on score (higher score = better rank, ties resolved by less time).
     Percentile = (students with score < student_score) / total_participants * 100.
     """
-    submitted_attempts = list(
-        TestAttempt.objects.filter(
-            test=test,
-            status__in=[TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED]
-        ).order_by('-score', 'time_taken_seconds')
-    )
+    from django.db import transaction
+    with transaction.atomic():
+        Test.objects.select_for_update().filter(id=test.id).first()
+        submitted_attempts = list(
+            TestAttempt.objects.filter(
+                test=test,
+                status__in=[TestAttempt.Status.SUBMITTED, TestAttempt.Status.AUTO_SUBMITTED]
+            ).order_by('-score', 'time_taken_seconds')
+        )
 
-    total_count = len(submitted_attempts)
-    if total_count == 0:
-        return
+        total_count = len(submitted_attempts)
+        if total_count == 0:
+            return
 
-    # Assign ranks and percentiles
-    for idx, att in enumerate(submitted_attempts):
-        rank = sum(1 for other in submitted_attempts if other.score > att.score) + 1
-        att.rank = rank
+        # Assign ranks and percentiles
+        for att in submitted_attempts:
+            rank = sum(1 for other in submitted_attempts if other.score > att.score) + 1
+            att.rank = rank
 
-        strictly_lower = sum(1 for other in submitted_attempts if other.score < att.score)
-        percentile = round((strictly_lower / total_count) * 100, 2)
-        att.percentile = Decimal(str(percentile))
-        att.save(update_fields=['rank', 'percentile'])
+            strictly_lower = sum(1 for other in submitted_attempts if other.score < att.score)
+            percentile = round((strictly_lower / total_count) * 100, 2)
+            att.percentile = Decimal(str(percentile))
+            att.save(update_fields=['rank', 'percentile'])
 
 
 def compute_test_attempt_analysis(attempt: TestAttempt) -> TestAttemptAnalysis:

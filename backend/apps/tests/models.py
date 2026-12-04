@@ -91,6 +91,8 @@ class Test(TimeStampedModel):
     priority = models.IntegerField(default=0, help_text="Priority ordering for exams listing")
     rank_board_enabled = models.BooleanField(default=True, help_text="Whether students can view the rank board / leaderboard")
     rank_publish_time = models.DateTimeField(null=True, blank=True, help_text="When rank board unlocks for students")
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-created_at']

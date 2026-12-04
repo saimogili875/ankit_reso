@@ -404,17 +404,6 @@ export default function CoursesCatalogPage() {
                         )}
                       </div>
 
-                      {/* Footer Pricing & CTA */}
-                      <div className="p-5 sm:p-6 pt-0 border-t border-[#E3E7EE] dark:border-slate-800/80 mt-4 flex items-center justify-between gap-4">
-                        <div>
-                          <div className="text-lg font-black text-[#101828] dark:text-white">
-                            {isFree ? 'FREE' : `₹${priceNum}`}
-                          </div>
-                          {originalPriceNum > 0 && (
-                            <div className="text-xs text-slate-400 line-through">₹{originalPriceNum}</div>
-                          )}
-                        </div>
-
                         {course.is_enrolled ? (
                           <Link
                             href="/learn"
@@ -448,7 +437,6 @@ export default function CoursesCatalogPage() {
                         ) : (
                           <span className="text-xs font-medium text-slate-400">Admin Managed</span>
                         )}
-                      </div>
                     </div>
                   </Card>
                       );

@@ -21,7 +21,12 @@ class StorageService:
 
     def get_secure_video_url(self, file_key: str, expiration_seconds: int = 3600) -> Optional[str]:
         """Generates a secure presigned URL for private video playback."""
-        full_key = file_key if file_key.startswith(self.PREFIX_VIDEOS) else f"{self.PREFIX_VIDEOS}{file_key}"
+        if not file_key:
+            return None
+        if file_key.startswith((self.PREFIX_VIDEOS, 'originals/')):
+            full_key = file_key
+        else:
+            full_key = f"{self.PREFIX_VIDEOS}{file_key}"
         return self.provider.generate_presigned_url(full_key, expiration=expiration_seconds)
 
     def get_material_download_url(self, file_key: str, expiration_seconds: int = 1800) -> Optional[str]:

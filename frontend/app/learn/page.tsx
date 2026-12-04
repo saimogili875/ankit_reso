@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useEnrollment } from '@/hooks/use-enrollment';
 import { useActiveCourse } from '@/hooks/use-active-course';
 import { CourseSwitcher } from '@/components/courses/CourseSwitcher';
-import { apiClient } from '@/lib/api-client';
+import { useAuth } from '@/hooks/use-auth';
+import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { HlsVideoPlayer } from '@/components/video/hls-player';
 import {
@@ -21,6 +22,13 @@ import {
   Lock,
   Loader2,
   AlertCircle,
+  ThumbsUp,
+  MessageSquare,
+  Send,
+  Trash2,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,6 +65,7 @@ interface ApiLecture {
 }
 
 export default function LearnPage() {
+  const { user } = useAuth();
   const { isEnrolled } = useEnrollment();
   const {
     enrolledCourses,
@@ -92,10 +101,48 @@ export default function LearnPage() {
     vtt_url?: string;
     poster_url?: string;
     youtube_video_id?: string;
+    status?: string;
+    error_message?: string;
     last_position_seconds?: number;
     duration_seconds?: number;
     completed?: boolean;
+    likes_count?: number;
+    user_liked?: boolean;
   } | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [playbackRetryKey, setPlaybackRetryKey] = useState(0);
+  const [theatreMode, setTheatreMode] = useState(false);
+
+  // Social: likes & comments
+  const [liked, setLiked] = useState(false);
+  const [likesCount, setLikesCount] = useState(0);
+  const [comments, setComments] = useState<Array<{
+    id: string;
+    author_name: string;
+    author_role: string;
+    body: string;
+    can_delete: boolean;
+    created_at: string;
+    replies: Array<{
+      id: string;
+      author_name: string;
+      author_role: string;
+      body: string;
+      can_delete: boolean;
+      created_at: string;
+    }>;
+  }>>([]);
+  const [commentInput, setCommentInput] = useState('');
+  const [replyToId, setReplyToId] = useState<string | null>(null);
+  const [isPostingComment, setIsPostingComment] = useState(false);
+
+  // Up next / Upcoming chapter + 5s autoplay countdown
+  const [upcomingChapter, setUpcomingChapter] = useState<{
+    chapter: ApiChapter;
+    firstLecture: ApiLecture | null;
+  } | null>(null);
+  const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
+
   const [completedLectures, setCompletedLectures] = useState<Record<string, boolean>>({});
 
   // Loading states
@@ -156,7 +203,8 @@ export default function LearnPage() {
 
     let isMounted = true;
     setIsLoadingChapters(true);
-    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/`)
+    const courseQuery = activeCourse?.id ? `?course=${activeCourse.id}` : '';
+    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/${courseQuery}`)
       .then((data) => {
         if (!isMounted) return;
         setChapters(asList<ApiChapter>(data));
@@ -172,7 +220,7 @@ export default function LearnPage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedSubject]);
+  }, [selectedSubject, activeCourse?.id]);
 
   // 3. Fetch Lectures when chapter selected
   useEffect(() => {
@@ -183,7 +231,8 @@ export default function LearnPage() {
 
     let isMounted = true;
     setIsLoadingLectures(true);
-    apiClient.get<ApiLecture[]>(`/academics/chapters/${selectedChapter.id}/lectures/`)
+    const courseQuery = activeCourse?.id ? `?course=${activeCourse.id}` : '';
+    apiClient.get<ApiLecture[]>(`/academics/chapters/${selectedChapter.id}/lectures/${courseQuery}`)
       .then((data) => {
         if (!isMounted) return;
         setLectures(asList<ApiLecture>(data));
@@ -199,49 +248,111 @@ export default function LearnPage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedChapter]);
+  }, [selectedChapter, activeCourse?.id]);
 
   // 4. Fetch Secure Playback data when lecture is active
   useEffect(() => {
     if (!activeLecture) {
       setPlaybackData(null);
+      setVideoError(null);
+      setComments([]);
+      setAutoPlayCountdown(null);
       return;
     }
 
     let isMounted = true;
     setIsLoadingVideo(true);
+    setVideoError(null);
+    setAutoPlayCountdown(null);
+
     apiClient.get<{
       video_id?: string;
       manifest_url?: string;
       vtt_url?: string;
       poster_url?: string;
       youtube_video_id?: string;
+      status?: string;
+      error_message?: string;
       last_position_seconds?: number;
       duration_seconds?: number;
       completed?: boolean;
+      likes_count?: number;
+      user_liked?: boolean;
     }>(`/content/lectures/${activeLecture.id}/playback/`)
       .then((data) => {
         if (!isMounted) return;
         setPlaybackData(data);
+        setLiked(Boolean(data.user_liked));
+        setLikesCount(data.likes_count || 0);
         if (data.completed) {
           setCompletedLectures((prev) => ({ ...prev, [activeLecture.id]: true }));
         }
+        if (data.status === 'FAILED') {
+          setVideoError(data.error_message || 'Video processing failed. Please contact support.');
+        } else if (data.status === 'PROCESSING' && !data.manifest_url && !data.youtube_video_id) {
+          setVideoError('This video is still processing. Please check back in a few minutes.');
+        } else if (!data.manifest_url && !data.youtube_video_id) {
+          setVideoError('No playable stream is linked to this lecture yet.');
+        }
+        const commentTarget = data.video_id || activeLecture.id;
+        apiClient.get<{ results?: typeof comments } | typeof comments>(`/content/videos/${commentTarget}/comments/`)
+          .then((cData) => {
+            if (!isMounted) return;
+            setComments(Array.isArray(cData) ? cData : (cData?.results || []));
+          })
+          .catch(() => {
+            if (isMounted) setComments([]);
+          });
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        const statusCode = err instanceof ApiError ? err.status : 0;
+        const apiMsg = err instanceof Error ? err.message : '';
+        if (statusCode === 403) {
+          if (isMounted) {
+            setPlaybackData(null);
+            setVideoError(apiMsg || 'You must be enrolled in this course to watch this lecture.');
+          }
+          return;
+        }
+        if (statusCode === 401) {
+          if (isMounted) {
+            setPlaybackData(null);
+            setVideoError('Please sign in to watch this lecture.');
+          }
+          return;
+        }
         // Fallback to legacy endpoint if playback not yet available
         apiClient.get<{ video_url?: string; r2_url?: string }>(`/content/lectures/${activeLecture.id}/video/`)
           .then((fallback) => {
             if (!isMounted) return;
             const url = fallback?.video_url || fallback?.r2_url || '';
             const isYt = url.includes('youtube.com') || url.includes('youtu.be');
+            if (!url) {
+              setPlaybackData(null);
+              setVideoError('No video has been uploaded for this lecture yet.');
+              return;
+            }
             setPlaybackData({
               video_id: activeLecture.id,
               manifest_url: isYt ? undefined : url,
               youtube_video_id: isYt ? url : undefined,
             });
           })
-          .catch(() => {
-            if (isMounted) setPlaybackData(null);
+          .catch((fallbackErr: unknown) => {
+            if (!isMounted) return;
+            setPlaybackData(null);
+            const fbStatus = fallbackErr instanceof ApiError ? fallbackErr.status : statusCode;
+            if (fbStatus === 403) {
+              setVideoError('You must be enrolled in this course to watch this lecture.');
+            } else if (fbStatus === 404) {
+              setVideoError('No video has been uploaded for this lecture yet.');
+            } else {
+              setVideoError(
+                (fallbackErr instanceof Error ? fallbackErr.message : '') ||
+                apiMsg ||
+                'Unable to load lecture video. Please retry.'
+              );
+            }
           });
       })
       .finally(() => {
@@ -251,7 +362,55 @@ export default function LearnPage() {
     return () => {
       isMounted = false;
     };
-  }, [activeLecture]);
+  }, [activeLecture, playbackRetryKey]);
+
+  // 4b. Compute Upcoming Chapter when on last lecture or all lectures in chapter are complete
+  useEffect(() => {
+    if (!selectedChapter || chapters.length === 0) {
+      setUpcomingChapter(null);
+      return;
+    }
+    const sortedChapters = [...chapters].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const chapIdx = sortedChapters.findIndex((c) => c.id === selectedChapter.id);
+    if (chapIdx < 0 || chapIdx >= sortedChapters.length - 1) {
+      setUpcomingChapter(null);
+      return;
+    }
+    const nextChap = sortedChapters[chapIdx + 1];
+    let active = true;
+    apiClient.get<ApiLecture[]>(`/academics/chapters/${nextChap.id}/lectures/`)
+      .then((res) => {
+        if (!active) return;
+        const list = asList<ApiLecture>(res);
+        setUpcomingChapter({ chapter: nextChap, firstLecture: list[0] || null });
+      })
+      .catch(() => {
+        if (active) setUpcomingChapter({ chapter: nextChap, firstLecture: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedChapter, chapters]);
+
+  // 4c. 5-second cancelable autoplay countdown
+  useEffect(() => {
+    if (autoPlayCountdown === null) return;
+    if (autoPlayCountdown <= 0) {
+      setAutoPlayCountdown(null);
+      const idx = lectures.findIndex((l) => l.id === activeLecture?.id);
+      if (idx >= 0 && idx < lectures.length - 1) {
+        setActiveLecture(lectures[idx + 1]);
+      } else if (upcomingChapter?.firstLecture) {
+        setSelectedChapter(upcomingChapter.chapter);
+        setActiveLecture(upcomingChapter.firstLecture);
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      setAutoPlayCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [autoPlayCountdown, lectures, activeLecture, upcomingChapter]);
 
   const toggleComplete = async (lectureId: string) => {
     const nextStatus = !completedLectures[lectureId];
@@ -270,6 +429,10 @@ export default function LearnPage() {
   const handleVideoEnded = async () => {
     if (!activeLecture) return;
     setCompletedLectures((prev) => ({ ...prev, [activeLecture.id]: true }));
+    const idx = lectures.findIndex((l) => l.id === activeLecture.id);
+    if ((idx >= 0 && idx < lectures.length - 1) || upcomingChapter?.firstLecture) {
+      setAutoPlayCountdown(5);
+    }
     try {
       await apiClient.post('/progress/video/', {
         lecture_id: activeLecture.id,
@@ -278,6 +441,70 @@ export default function LearnPage() {
       });
     } catch {
       // Non-blocking
+    }
+  };
+
+  const handleToggleLike = async () => {
+    const targetId = playbackData?.video_id || activeLecture?.id;
+    if (!targetId) return;
+    const prevLiked = liked;
+    const prevCount = likesCount;
+    setLiked(!prevLiked);
+    setLikesCount(prevLiked ? Math.max(0, prevCount - 1) : prevCount + 1);
+    try {
+      const res = await apiClient.post<{ liked: boolean; likes_count: number }>(`/content/videos/${targetId}/like/`, {});
+      setLiked(res.liked);
+      setLikesCount(res.likes_count);
+    } catch {
+      setLiked(prevLiked);
+      setLikesCount(prevCount);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = playbackData?.video_id || activeLecture?.id;
+    if (!targetId || !commentInput.trim()) return;
+    setIsPostingComment(true);
+    try {
+      const created = await apiClient.post<(typeof comments)[0]>(`/content/videos/${targetId}/comments/`, {
+        body: commentInput.trim(),
+        parent_id: replyToId,
+      });
+      if (replyToId) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === replyToId ? { ...c, replies: [...(c.replies || []), created] } : c
+          )
+        );
+      } else {
+        setComments((prev) => [created, ...prev]);
+      }
+      setCommentInput('');
+      setReplyToId(null);
+    } catch {
+      // ignore
+    } finally {
+      setIsPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string, parentId?: string) => {
+    try {
+      await apiClient.delete(`/content/comments/${commentId}/`);
+      if (parentId) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId
+              ? { ...c, replies: (c.replies || []).filter((r) => r.id !== commentId) }
+              : c
+          )
+        );
+      } else {
+        setComments((prev) => prev.filter((c) => c.id !== commentId));
+      }
+    } catch {
+      // ignore
     }
   };
 
@@ -410,102 +637,357 @@ export default function LearnPage() {
           </div>
         </div>
       ) : activeLecture && selectedChapter ? (
-        /* VIEW 6: VIDEO PLAYER VIEW */
-        <div className="space-y-6 max-w-5xl mx-auto">
-          <div className="w-full">
-            {isLoadingVideo ? (
-              <div className="rounded-2xl overflow-hidden bg-black border border-slate-800 shadow-2xl aspect-video flex flex-col items-center justify-center gap-2 text-slate-400">
-                <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-                <span className="text-xs">Connecting to secure video stream...</span>
+        /* VIEW 6: VIDEO PLAYER VIEW (Player + Likes/Comments + Right Sidebar Up Next) */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 max-w-7xl mx-auto">
+          <div className={theatreMode ? 'lg:col-span-12 space-y-5' : 'lg:col-span-8 space-y-5'}>
+            <div className="relative w-full">
+              {isLoadingVideo ? (
+                <div className="rounded-2xl overflow-hidden bg-black border border-slate-800 shadow-2xl aspect-video flex flex-col items-center justify-center gap-2 text-slate-400">
+                  <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+                  <span className="text-xs">Connecting to secure video stream...</span>
+                </div>
+              ) : !videoError && playbackData && (playbackData.manifest_url || playbackData.youtube_video_id) ? (
+                <HlsVideoPlayer
+                  videoId={playbackData.video_id}
+                  lectureId={activeLecture.id}
+                  title={activeLecture.title}
+                  manifestUrl={playbackData.manifest_url}
+                  youtubeVideoId={playbackData.youtube_video_id}
+                  posterUrl={playbackData.poster_url}
+                  vttUrl={playbackData.vtt_url}
+                  initialPositionSeconds={playbackData.last_position_seconds || 0}
+                  durationSeconds={playbackData.duration_seconds || activeLecture.duration_seconds}
+                  watermarkText={user?.student_profile?.student_code || user?.email || ''}
+                  onEnded={handleVideoEnded}
+                  onProgressUpdate={(watched, lastPos, pct) => {
+                    if (pct >= 90) {
+                      setCompletedLectures((prev) => ({ ...prev, [activeLecture.id]: true }));
+                    }
+                  }}
+                />
+              ) : (
+                <div className="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl aspect-video flex flex-col items-center justify-center text-center p-8 space-y-3">
+                  <AlertCircle className="w-9 h-9 text-amber-500 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-100">
+                    {videoError || 'No video media linked to this lecture yet'}
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-md">
+                    If you recently enrolled or this video was just uploaded, try refreshing the stream.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPlaybackRetryKey((k) => k + 1)}
+                    className="gap-1.5 text-xs border-slate-700 text-slate-200 hover:bg-slate-900"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Stream</span>
+                  </Button>
+                </div>
+              )}
+
+              {autoPlayCountdown !== null && (
+                <div className="mt-3 p-3 rounded-xl bg-blue-950/70 border border-blue-800/70 flex items-center justify-between gap-3 text-xs text-blue-100">
+                  <span>
+                    Up next starting in <strong>{autoPlayCountdown}s</strong>...
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setAutoPlayCountdown(null)}
+                      className="h-7 px-2.5 text-xs border-blue-700 text-blue-100 hover:bg-blue-900"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => setAutoPlayCountdown(0)}
+                      className="h-7 px-2.5 text-xs bg-blue-600 hover:bg-blue-500 text-white"
+                    >
+                      Play Now
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <Card className="space-y-4 bg-slate-900 border-slate-800 p-5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-800">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="blue">Lecture {activeLecture.lecture_number}</Badge>
+                    <span className="text-xs text-slate-400 font-mono">
+                      {formatDuration(activeLecture.duration_seconds)}
+                    </span>
+                  </div>
+                  <h2 className="text-xl font-extrabold text-white">{activeLecture.title}</h2>
+                  <p className="text-xs text-slate-400">{activeLecture.description || 'No description provided.'}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    variant={liked ? 'primary' : 'outline'}
+                    size="sm"
+                    onClick={handleToggleLike}
+                    className={`gap-1.5 text-xs font-semibold ${liked ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'border-slate-700 text-slate-200'}`}
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                    <span>{likesCount}</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setTheatreMode((t) => !t)}
+                    className="gap-1.5 text-xs border-slate-700 text-slate-200"
+                    title="Toggle Theatre Mode"
+                  >
+                    {theatreMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                    <span className="hidden sm:inline">{theatreMode ? 'Default' : 'Theatre'}</span>
+                  </Button>
+                  <Button
+                    variant={completedLectures[activeLecture.id] ? 'secondary' : 'primary'}
+                    size="sm"
+                    onClick={() => toggleComplete(activeLecture.id)}
+                    className="gap-1.5 text-xs font-semibold"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{completedLectures[activeLecture.id] ? 'Completed ✓' : 'Mark Completed'}</span>
+                  </Button>
+                </div>
               </div>
-            ) : playbackData && (playbackData.manifest_url || playbackData.youtube_video_id) ? (
-              <HlsVideoPlayer
-                videoId={playbackData.video_id}
-                lectureId={activeLecture.id}
-                title={activeLecture.title}
-                manifestUrl={playbackData.manifest_url}
-                youtubeVideoId={playbackData.youtube_video_id}
-                posterUrl={playbackData.poster_url}
-                vttUrl={playbackData.vtt_url}
-                initialPositionSeconds={playbackData.last_position_seconds || 0}
-                durationSeconds={playbackData.duration_seconds || activeLecture.duration_seconds}
-                onEnded={handleVideoEnded}
-                onProgressUpdate={(watched, lastPos, pct) => {
-                  if (pct >= 90) {
-                    setCompletedLectures((prev) => ({ ...prev, [activeLecture.id]: true }));
-                  }
-                }}
-              />
-            ) : (
-              <div className="rounded-2xl overflow-hidden bg-black border border-slate-800 shadow-2xl aspect-video flex flex-col items-center justify-center text-center p-8 space-y-2">
-                <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
-                <p className="text-sm font-semibold text-slate-200">No video media linked to this lecture yet</p>
-                <p className="text-xs text-slate-400">Content faculty will link the lecture video shortly.</p>
+
+              <div className="flex items-center justify-between pt-1 gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const idx = lectures.findIndex((l) => l.id === activeLecture.id);
+                    if (idx > 0) setActiveLecture(lectures[idx - 1]);
+                  }}
+                  disabled={lectures.findIndex((l) => l.id === activeLecture.id) <= 0}
+                  className="text-xs border-slate-800 text-slate-300"
+                >
+                  ← Previous
+                </Button>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedChapter(null)}
+                  className="text-xs border-slate-800 text-slate-300"
+                >
+                  Back to Chapters
+                </Button>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const idx = lectures.findIndex((l) => l.id === activeLecture.id);
+                    if (idx >= 0 && idx < lectures.length - 1) setActiveLecture(lectures[idx + 1]);
+                  }}
+                  disabled={lectures.findIndex((l) => l.id === activeLecture.id) >= lectures.length - 1}
+                  className="text-xs border-slate-800 text-slate-300"
+                >
+                  Next →
+                </Button>
               </div>
-            )}
+            </Card>
+
+            {/* Comments Section */}
+            <Card className="p-5 bg-slate-900 border-slate-800 space-y-4">
+              <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+                <MessageSquare className="w-4 h-4 text-blue-400" />
+                <h3 className="text-sm font-bold text-slate-100">
+                  Class Discussion ({comments.length})
+                </h3>
+              </div>
+
+              <form onSubmit={handlePostComment} className="space-y-2">
+                {replyToId && (
+                  <div className="flex items-center justify-between text-[11px] text-blue-300 bg-blue-950/50 px-2.5 py-1 rounded-lg">
+                    <span>Replying to comment</span>
+                    <button type="button" onClick={() => setReplyToId(null)} className="underline">
+                      Cancel
+                    </button>
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={commentInput}
+                    onChange={(e) => setCommentInput(e.target.value)}
+                    placeholder={replyToId ? 'Write a reply...' : 'Ask a question or leave a comment...'}
+                    maxLength={2000}
+                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isPostingComment || !commentInput.trim()}
+                    className="gap-1.5 text-xs bg-blue-600 hover:bg-blue-500 text-white"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Post</span>
+                  </Button>
+                </div>
+              </form>
+
+              {comments.length === 0 ? (
+                <p className="text-xs text-slate-500 py-2">No comments yet. Start the discussion!</p>
+              ) : (
+                <div className="space-y-3">
+                  {comments.map((comment) => (
+                    <div key={comment.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-200">{comment.author_name}</span>
+                          {comment.author_role === 'ADMIN' && (
+                            <Badge variant="blue" className="text-[10px] py-0 px-1.5">Faculty</Badge>
+                          )}
+                          <span className="text-[11px] text-slate-500">
+                            {new Date(comment.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyToId(comment.id)}
+                            className="text-[11px] text-blue-400 hover:underline"
+                          >
+                            Reply
+                          </button>
+                          {comment.can_delete && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteComment(comment.id)}
+                              className="text-slate-500 hover:text-rose-400"
+                              title="Delete comment"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{comment.body}</p>
+
+                      {comment.replies && comment.replies.length > 0 && (
+                        <div className="pl-3 border-l border-slate-800 space-y-2 pt-1">
+                          {comment.replies.map((reply) => (
+                            <div key={reply.id} className="text-xs space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-200">{reply.author_name}</span>
+                                {reply.can_delete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteComment(reply.id, comment.id)}
+                                    className="text-slate-500 hover:text-rose-400"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-slate-400">{reply.body}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
           </div>
 
-          <Card className="space-y-4 bg-slate-900">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Badge variant="blue">Lecture {activeLecture.lecture_number}</Badge>
-                  <span className="text-xs text-slate-400 font-mono">
-                    {formatDuration(activeLecture.duration_seconds)}
-                  </span>
+          {/* Right Sidebar: Up Next in Chapter + Upcoming Chapter */}
+          <div className={theatreMode ? 'lg:col-span-12 space-y-4' : 'lg:col-span-4 space-y-4'}>
+            <Card className="p-4 bg-slate-900 border-slate-800 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Up Next</h3>
+                  <p className="text-[11px] text-slate-500 truncate max-w-[240px]">{selectedChapter.name}</p>
                 </div>
-                <h2 className="text-xl font-extrabold text-white">{activeLecture.title}</h2>
-                <p className="text-xs text-slate-400">{activeLecture.description || 'No description provided.'}</p>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {lectures.filter((l) => completedLectures[l.id]).length}/{lectures.length} done
+                </span>
               </div>
 
-              <Button
-                variant={completedLectures[activeLecture.id] ? 'secondary' : 'primary'}
-                size="sm"
-                onClick={() => toggleComplete(activeLecture.id)}
-                className="gap-2 text-xs font-semibold shrink-0"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{completedLectures[activeLecture.id] ? 'Completed ✓' : 'Mark as Completed'}</span>
-              </Button>
-            </div>
+              <div className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto lg:max-h-[420px] pb-1">
+                {lectures.map((lec) => {
+                  const isCurrent = lec.id === activeLecture.id;
+                  const isDone = Boolean(completedLectures[lec.id]);
+                  return (
+                    <button
+                      key={lec.id}
+                      type="button"
+                      onClick={() => setActiveLecture(lec)}
+                      className={`min-w-[220px] lg:min-w-0 w-full text-left p-2.5 rounded-xl border transition-all flex items-start gap-2.5 ${isCurrent
+                        ? 'bg-blue-600/15 border-blue-500/50 text-white'
+                        : 'bg-slate-950/60 border-slate-800/80 text-slate-300 hover:border-slate-700'
+                        }`}
+                    >
+                      <div className="mt-0.5 shrink-0">
+                        {isDone ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        ) : (
+                          <PlayCircle className={`w-4 h-4 ${isCurrent ? 'text-blue-400' : 'text-slate-500'}`} />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-semibold line-clamp-2">
+                          {lec.lecture_number}. {lec.title}
+                        </p>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          {formatDuration(lec.duration_seconds)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const idx = lectures.findIndex((l) => l.id === activeLecture.id);
-                  if (idx > 0) setActiveLecture(lectures[idx - 1]);
-                }}
-                disabled={lectures.findIndex((l) => l.id === activeLecture.id) <= 0}
-                className="text-xs border-slate-800 text-slate-300"
-              >
-                ← Previous Lecture
-              </Button>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedChapter(null)}
-                className="text-xs border-slate-800 text-slate-300"
-              >
-                Back to Chapters
-              </Button>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const idx = lectures.findIndex((l) => l.id === activeLecture.id);
-                  if (idx >= 0 && idx < lectures.length - 1) setActiveLecture(lectures[idx + 1]);
-                }}
-                disabled={lectures.findIndex((l) => l.id === activeLecture.id) >= lectures.length - 1}
-                className="text-xs border-slate-800 text-slate-300"
-              >
-                Next Lecture →
-              </Button>
-            </div>
-          </Card>
+              {upcomingChapter && (
+                lectures.every((l) => completedLectures[l.id]) ||
+                lectures.findIndex((l) => l.id === activeLecture.id) === lectures.length - 1
+              ) && (
+                  <div className="pt-3 border-t border-slate-800 space-y-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                      Upcoming chapter: &ldquo;{upcomingChapter.chapter.name}&rdquo;
+                    </p>
+                    {upcomingChapter.firstLecture ? (
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <p className="text-xs font-semibold text-slate-200 line-clamp-1">
+                          {upcomingChapter.firstLecture.lecture_number}. {upcomingChapter.firstLecture.title}
+                        </p>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setSelectedChapter(upcomingChapter.chapter);
+                            setActiveLecture(upcomingChapter.firstLecture);
+                          }}
+                          className="w-full text-xs bg-blue-600 hover:bg-blue-500 text-white"
+                        >
+                          Start next chapter
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActiveLecture(null);
+                          setSelectedChapter(upcomingChapter.chapter);
+                        }}
+                        className="w-full text-xs border-slate-700 text-slate-200"
+                      >
+                        Open next chapter
+                      </Button>
+                    )}
+                  </div>
+                )}
+            </Card>
+          </div>
         </div>
       ) : selectedChapter ? (
         /* VIEW 5: LECTURES LIST IN CHAPTER */

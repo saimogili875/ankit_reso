@@ -96,14 +96,18 @@ function AdminQuestionsContent() {
   // Feedback Alerts
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // 1. Fetch Tree Hierarchy
+  // 1. Fetch Tree Hierarchy & Real Exams for PYQ Tagging
   const fetchTree = useCallback(async () => {
     setIsTreeLoading(true);
     try {
-      const data = await apiClient.get<TreeExam[]>('/admin-panel/questions/tree/');
-      const treeData = asList<TreeExam>(data);
+      const [treeRes, examsRes] = await Promise.all([
+        apiClient.get<TreeExam[]>('/admin-panel/questions/tree/'),
+        apiClient.get<Array<{ id: string; name: string }>>('/admin-panel/exams/').catch(() => []),
+      ]);
+      const treeData = asList<TreeExam>(treeRes);
+      const examsData = asList<{ id: string; name: string }>(examsRes);
       setTree(treeData);
-      setExamsLookup(treeData.map((e) => ({ id: e.id, name: e.name })));
+      setExamsLookup(examsData);
     } catch (err: unknown) {
       console.error('[AdminQuestions fetchTree error]', err);
     } finally {

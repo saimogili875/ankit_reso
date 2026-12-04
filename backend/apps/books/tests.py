@@ -895,4 +895,35 @@ class BookGuestCheckoutTests(TestCase):
         self.assertTrue(data['has_cover'])
         self.assertNotIn('X-Amz-Signature', data['cover_image'])
 
+    def test_zero_gst_book_charges_zero_gst(self):
+        from unittest.mock import patch, MagicMock
+        book = BookProduct.objects.create(
+            slug='zero-gst-book',
+            title='Zero GST Book',
+            digital_price=Decimal('500.00'),
+            hardcopy_price=Decimal('500.00'),
+            gst_percent=Decimal('0.00'),
+            pdf_key='books/pdfs/zero-gst.pdf',
+            is_published=True,
+        )
+        with patch('apps.books.views.get_razorpay_client') as mock_rzp:
+            mock_client = MagicMock()
+            mock_client.order.create.return_value = {'id': 'order_zero_gst'}
+            mock_rzp.return_value = mock_client
+            res = self.client.post(
+                '/api/books/orders/',
+                {
+                    'product_slug': book.slug,
+                    'format': 'DIGITAL',
+                    'buyer_name': 'Student Zero',
+                    'buyer_email': 'zero@example.com',
+                    'buyer_phone': '9999999999',
+                },
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        order = BookOrder.objects.get(razorpay_order_id='order_zero_gst')
+        self.assertEqual(order.gst_amount, Decimal('0.00'))
+        self.assertEqual(order.total_amount_paise, 50000)
+
 
