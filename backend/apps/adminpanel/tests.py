@@ -591,9 +591,18 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         )
 
         res = self.client.delete(f'/api/admin-panel/tests/{test.id}/')
-        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Test.objects.filter(id=test.id).exists())
-        self.assertFalse(TestAttempt.objects.filter(id=attempt.id).exists())
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data.get('soft_deleted'))
+        test.refresh_from_db()
+        self.assertTrue(test.is_deleted)
+        self.assertFalse(test.is_published)
+        self.assertTrue(TestAttempt.objects.filter(id=attempt.id).exists())
+
+        # A test with no attempts is hard-deleted with 204
+        empty_test = Test.objects.create(title='Empty Test', total_marks=100, duration_minutes=60)
+        res_empty = self.client.delete(f'/api/admin-panel/tests/{empty_test.id}/')
+        self.assertEqual(res_empty.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Test.objects.filter(id=empty_test.id).exists())
 
     def test_delete_question_used_in_test_and_dpp_returns_204(self):
         self.client.force_authenticate(user=self.admin)

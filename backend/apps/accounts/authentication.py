@@ -173,7 +173,10 @@ class ClerkJWTAuthentication(BaseAuthentication):
             iat = int(payload.get('iat') or 0)
             update_fields = []
             if user.active_session_key:
+                from importlib import import_module
                 from django.contrib.sessions.models import Session
+                SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
+                SessionStore(session_key=user.active_session_key).delete()
                 Session.objects.filter(session_key=user.active_session_key).delete()
                 cache.set(f"kicked_session_{user.active_session_key}", True, timeout=86400)
                 user.active_session_key = ''
@@ -200,7 +203,10 @@ class ClerkJWTAuthentication(BaseAuthentication):
             if update_fields:
                 user.save(update_fields=update_fields)
         elif user.active_session_key:
+            from importlib import import_module
             from django.contrib.sessions.models import Session
+            SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
+            SessionStore(session_key=user.active_session_key).delete()
             Session.objects.filter(session_key=user.active_session_key).delete()
             cache.set(f"kicked_session_{user.active_session_key}", True, timeout=86400)
             user.active_session_key = ''

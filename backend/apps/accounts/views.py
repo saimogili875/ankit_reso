@@ -235,6 +235,10 @@ class LoginView(APIView):
             # Single active login per student: invalidate previous Django session AND any active Clerk session
             if user.role == User.Role.STUDENT:
                 if prev_sid and prev_sid != cur_sid:
+                    from importlib import import_module
+                    from django.conf import settings as django_settings
+                    SessionStore = import_module(django_settings.SESSION_ENGINE).SessionStore
+                    SessionStore(session_key=prev_sid).delete()
                     Session.objects.filter(session_key=prev_sid).delete()
                     cache.set(f"kicked_session_{prev_sid}", True, timeout=86400)
                 if user.active_clerk_session_id:
@@ -407,14 +411,9 @@ class CurrentUserView(APIView):
         return [permissions.IsAuthenticated()]
 
     def get(self, request):
-        if request.user.is_authenticated:
-            if request.user.role == User.Role.STUDENT:
-                profile, _ = StudentProfile.objects.get_or_create(user=request.user)
-                request.user.student_profile = profile
-            serializer = UserSerializer(request.user, context={'request': request})
-            return Response({'authenticated': True, 'user': serializer.data}, status=status.HTTP_200_OK)
-
-        if getattr(request, '_session_kicked_elsewhere', False):
+        from apps.accounts.authentication import ClerkJWTAuthentication
+        is_clerk_auth = isinstance(getattr(request, 'successful_authenticator', None), ClerkJWTAuthentication)
+        if getattr(request, '_session_kicked_elsewhere', False) and not is_clerk_auth:
             request._clear_kicked_cookie = True
             return Response(
                 {
@@ -425,6 +424,14 @@ class CurrentUserView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
+
+        if request.user.is_authenticated:
+            if request.user.role == User.Role.STUDENT:
+                profile, _ = StudentProfile.objects.get_or_create(user=request.user)
+                request.user.student_profile = profile
+            serializer = UserSerializer(request.user, context={'request': request})
+            return Response({'authenticated': True, 'user': serializer.data}, status=status.HTTP_200_OK)
+
         return Response({'authenticated': False, 'user': None}, status=status.HTTP_200_OK)
 
     def patch(self, request):
