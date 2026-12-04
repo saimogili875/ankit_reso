@@ -129,17 +129,17 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
     name: string
   ) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete ${type.toLowerCase()} "${name}"? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${type.toLowerCase()} "${name}" and all its nested items? This cannot be undone.`)) return;
     const key = `${type}_${id}`;
     setDeletingKey(key);
     setInlineError('');
     try {
       const endpoint =
         type === 'CLASS'
-          ? `/admin-panel/classes/${id}/`
+          ? `/admin-panel/classes/${id}/?confirm=true`
           : type === 'SUBJECT'
-          ? `/admin-panel/subjects/${id}/`
-          : `/admin-panel/chapters/${id}/`;
+          ? `/admin-panel/subjects/${id}/?confirm=true`
+          : `/admin-panel/chapters/${id}/?confirm=true`;
       await apiClient.delete(endpoint);
       if (selection.level === type && String(selection.id) === String(id)) {
         onSelect({ level: 'ALL' });
