@@ -1133,9 +1133,9 @@ function AdminCoursesWorkspace() {
                               type="button"
                               title={`Delete ${cls.name}`}
                               onClick={async () => {
-                                if (!window.confirm(`Delete class "${cls.name}"?`)) return;
+                                if (!window.confirm(`Delete class "${cls.name}" and its nested subjects/chapters?`)) return;
                                 try {
-                                  await apiClient.delete(`/admin-panel/classes/${cls.id}/`);
+                                  await apiClient.delete(`/admin-panel/classes/${cls.id}/?confirm=true`);
                                   await loadCourseTree(selectedCourse.id);
                                   showFeedback('success', `Deleted class "${cls.name}".`);
                                 } catch (err) {
@@ -1215,9 +1215,9 @@ function AdminCoursesWorkspace() {
                                         type="button"
                                         title={`Delete ${subj.name}`}
                                         onClick={async () => {
-                                          if (!window.confirm(`Delete subject "${subj.name}"?`)) return;
+                                          if (!window.confirm(`Delete subject "${subj.name}" and its nested chapters?`)) return;
                                           try {
-                                            await apiClient.delete(`/admin-panel/subjects/${subj.id}/`);
+                                            await apiClient.delete(`/admin-panel/subjects/${subj.id}/?confirm=true`);
                                             await loadCourseTree(selectedCourse.id);
                                             showFeedback('success', `Deleted subject "${subj.name}".`);
                                           } catch (err) {
@@ -1295,9 +1295,9 @@ function AdminCoursesWorkspace() {
                                               type="button"
                                               title={`Delete ${ch.name}`}
                                               onClick={async () => {
-                                                if (!window.confirm(`Delete chapter "${ch.name}"?`)) return;
+                                                if (!window.confirm(`Delete chapter "${ch.name}" and its linked items?`)) return;
                                                 try {
-                                                  await apiClient.delete(`/admin-panel/chapters/${ch.id}/`);
+                                                  await apiClient.delete(`/admin-panel/chapters/${ch.id}/?confirm=true`);
                                                   if (selectedLoc?.chapterId === ch.id) setSelectedLoc(null);
                                                   await loadCourseTree(selectedCourse.id);
                                                   showFeedback('success', `Deleted chapter "${ch.name}".`);
