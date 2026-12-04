@@ -680,7 +680,9 @@ class CourseViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminRole]
     serializer_class = AdminCourseSerializer
     pagination_class = None
-    queryset = Course.objects.prefetch_related('classes', 'subjects', 'enrollments').all().order_by('-created_at')
+    queryset = Course.objects.prefetch_related('classes', 'subjects').annotate(
+        active_enrolled_count=Count('enrollments', filter=Q(enrollments__status='ACTIVE'), distinct=True)
+    ).all().order_by('-created_at')
     filter_backends = [filters.SearchFilter]
     search_fields = ['title', 'slug', 'subtitle', 'description']
 

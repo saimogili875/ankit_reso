@@ -816,11 +816,10 @@ function AdminCoursesWorkspace() {
       <div className="space-y-5 max-w-7xl mx-auto pb-16">
         {feedback && (
           <div
-            className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
-              feedback.type === 'success'
+            className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${feedback.type === 'success'
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-            }`}
+              }`}
           >
             {feedback.type === 'success' ? (
               <CheckCircle className="w-4 h-4 shrink-0" />
@@ -870,22 +869,20 @@ function AdminCoursesWorkspace() {
             <button
               type="button"
               onClick={() => setWorkspaceTab('overview')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                workspaceTab === 'overview'
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'overview'
                   ? 'bg-brand-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               Overview
             </button>
             <button
               type="button"
               onClick={() => setWorkspaceTab('content')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                workspaceTab === 'content'
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'content'
                   ? 'bg-brand-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               Content
             </button>
@@ -995,11 +992,10 @@ function AdminCoursesWorkspace() {
                     return (
                       <label
                         key={cls.id}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer flex items-center gap-2 transition-all ${
-                          checked
+                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer flex items-center gap-2 transition-all ${checked
                             ? 'bg-brand-500/15 border-brand-500/50 text-white'
                             : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
+                          }`}
                       >
                         <input
                           type="checkbox"
@@ -1280,11 +1276,10 @@ function AdminCoursesWorkspace() {
                                                   chapterName: ch.name,
                                                 })
                                               }
-                                              className={`flex-1 min-w-0 px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-all ${
-                                                isActive
+                                              className={`flex-1 min-w-0 px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-all ${isActive
                                                   ? 'bg-brand-500/20 border border-brand-500/50 text-white font-semibold'
                                                   : 'bg-slate-950/60 border border-slate-800/60 text-slate-300 hover:text-white'
-                                              }`}
+                                                }`}
                                             >
                                               <span className="truncate">{ch.name}</span>
                                               {ch.counts && (
@@ -1409,11 +1404,10 @@ function AdminCoursesWorkspace() {
                           key={tab.id}
                           type="button"
                           onClick={() => setActiveChapterTab(tab.id)}
-                          className={`flex-1 min-w-[120px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                            activeChapterTab === tab.id
+                          className={`flex-1 min-w-[120px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${activeChapterTab === tab.id
                               ? 'bg-brand-600 text-white shadow'
                               : 'text-slate-400 hover:text-white'
-                          }`}
+                            }`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                           <span>{tab.label}</span>
@@ -1658,15 +1652,14 @@ function AdminCoursesWorkspace() {
           title={
             changingFormLoc
               ? 'Change Target Location'
-              : `Select Location for ${
-                  pickerOpenFor === 'MODULES'
-                    ? 'Module'
-                    : pickerOpenFor === 'LECTURES'
-                      ? 'Lecture'
-                      : pickerOpenFor === 'DPP'
-                        ? 'Interactive DPP'
-                        : 'Short Note'
-                }`
+              : `Select Location for ${pickerOpenFor === 'MODULES'
+                ? 'Module'
+                : pickerOpenFor === 'LECTURES'
+                  ? 'Lecture'
+                  : pickerOpenFor === 'DPP'
+                    ? 'Interactive DPP'
+                    : 'Short Note'
+              }`
           }
           onSelect={(loc) => {
             if (changingFormLoc) {
@@ -1821,22 +1814,20 @@ function AdminCoursesWorkspace() {
                   <button
                     type="button"
                     onClick={() => setLectureForm({ ...lectureForm, videoMode: 'YOUTUBE' })}
-                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${
-                      lectureForm.videoMode === 'YOUTUBE'
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${lectureForm.videoMode === 'YOUTUBE'
                         ? 'bg-brand-500/20 border-brand-500 text-white'
                         : 'bg-slate-950 border-slate-800 text-slate-400'
-                    }`}
+                      }`}
                   >
                     YouTube URL / ID
                   </button>
                   <button
                     type="button"
                     onClick={() => setLectureForm({ ...lectureForm, videoMode: 'UPLOAD' })}
-                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${
-                      lectureForm.videoMode === 'UPLOAD'
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${lectureForm.videoMode === 'UPLOAD'
                         ? 'bg-brand-500/20 border-brand-500 text-white'
                         : 'bg-slate-950 border-slate-800 text-slate-400'
-                    }`}
+                      }`}
                   >
                     Upload Video to R2
                   </button>
@@ -2016,22 +2007,20 @@ function AdminCoursesWorkspace() {
                 <button
                   type="button"
                   onClick={() => setReuseMode('LINK')}
-                  className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                    reuseMode === 'LINK'
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${reuseMode === 'LINK'
                       ? 'bg-brand-500/20 border-brand-500 text-brand-300'
                       : 'bg-slate-950 border-slate-800 text-slate-400'
-                  }`}
+                    }`}
                 >
                   Link (syncs file/video, no duplicate)
                 </button>
                 <button
                   type="button"
                   onClick={() => setReuseMode('COPY')}
-                  className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                    reuseMode === 'COPY'
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${reuseMode === 'COPY'
                       ? 'bg-amber-500/20 border-amber-500 text-amber-300'
                       : 'bg-slate-950 border-slate-800 text-slate-400'
-                  }`}
+                    }`}
                 >
                   Copy (independent clone)
                 </button>
@@ -2109,11 +2098,10 @@ function AdminCoursesWorkspace() {
 
       {feedback && (
         <div
-          className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
-            feedback.type === 'success'
+          className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${feedback.type === 'success'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
               : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-          }`}
+            }`}
         >
           <span>{feedback.message}</span>
         </div>
@@ -2160,11 +2148,10 @@ function AdminCoursesWorkspace() {
                   <button
                     type="button"
                     onClick={() => handleTogglePublishCourse(course)}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 flex items-center gap-1 ${
-                      course.is_published
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 flex items-center gap-1 ${course.is_published
                         ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                         : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                    }`}
+                      }`}
                   >
                     {course.is_published ? <Unlock className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
                     {course.is_published ? 'Published' : 'Draft'}

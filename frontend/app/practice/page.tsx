@@ -216,7 +216,8 @@ export default function PracticePage() {
 
     let isMounted = true;
     setIsLoadingChapters(true);
-    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/`)
+    const courseQuery = activeCourse?.id ? `?course=${activeCourse.id}` : '';
+    apiClient.get<ApiChapter[]>(`/academics/subjects/${selectedSubject.id}/chapters/${courseQuery}`)
       .then((data) => {
         if (!isMounted) return;
         setChapters(asList<ApiChapter>(data));
@@ -232,7 +233,7 @@ export default function PracticePage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedSubject]);
+  }, [selectedSubject, activeCourse?.id]);
 
   // 3. Fetch DPPs when chapter selected
   useEffect(() => {
@@ -243,7 +244,8 @@ export default function PracticePage() {
 
     let isMounted = true;
     setIsLoadingDpps(true);
-    apiClient.get<ApiDPP[]>(`/questions/dpps/?chapter=${selectedChapter.id}`)
+    const courseQuery = activeCourse?.id ? `&course=${activeCourse.id}` : '';
+    apiClient.get<ApiDPP[]>(`/questions/dpps/?chapter=${selectedChapter.id}${courseQuery}`)
       .then((data) => {
         if (!isMounted) return;
         setDpps(asList<ApiDPP>(data));
@@ -259,7 +261,7 @@ export default function PracticePage() {
     return () => {
       isMounted = false;
     };
-  }, [selectedChapter]);
+  }, [selectedChapter, activeCourse?.id]);
 
   // 4. Select and Load DPP questions (starts/resumes server-side IN_PROGRESS attempt)
   const handleSelectDPP = (dppItem: ApiDPP) => {
