@@ -6,7 +6,6 @@ import {
   Award,
   BookOpen,
   CheckCircle,
-  Clock,
   CreditCard,
   Loader2,
   Plus,
@@ -35,17 +34,23 @@ const STUDENT_TABS_CONFIG: TabConfigItem[] = [
   { key: 'progress', label: 'Progress', endpointSuffix: '/progress/', icon: TrendingUp },
   { key: 'exams', label: 'Exams', endpointSuffix: '/exams/', icon: Award },
   { key: 'payments', label: 'Payments', endpointSuffix: '/payments/', icon: CreditCard },
-  { key: 'activity', label: 'Activity', endpointSuffix: '/activity/', icon: Activity },
+  { key: 'activity', label: 'Activity & Logins', endpointSuffix: '/activity/', icon: Activity },
 ];
 
 export interface StudentOverviewPayload {
   id: string;
   student_code: string;
+  username?: string;
   full_name: string;
   first_name: string;
   last_name: string;
+  email?: string;
   email_masked: string;
+  phone_number?: string;
   phone_masked: string;
+  auth_provider?: string;
+  is_email_verified?: boolean;
+  is_phone_verified?: boolean;
   is_active: boolean;
   is_verified: boolean;
   academic_class: string;
@@ -98,10 +103,79 @@ interface StudentCoursesPayload {
   }>;
 }
 
-interface ComingSoonPayload {
-  tab: string;
-  status: 'coming_soon';
-  message: string;
+interface StudentProgressPayload {
+  tab: 'progress';
+  status: string;
+  videos: Array<{
+    id: string;
+    title: string;
+    completion_percent: number;
+    watched_seconds: number;
+    completed: boolean;
+    updated_at: string;
+  }>;
+  dpps: Array<{
+    id: string;
+    title: string;
+    status: string;
+    score: number;
+    correct_count: number;
+    incorrect_count: number;
+    total_questions: number;
+    submitted_at: string;
+  }>;
+}
+
+interface StudentExamsPayload {
+  tab: 'exams';
+  status: string;
+  items: Array<{
+    id: string;
+    test_id: string;
+    test_title: string;
+    status: string;
+    score: number;
+    total_marks: number;
+    rank: number | null;
+    percentile: number | null;
+    accuracy_percentage: number;
+    time_taken_seconds: number;
+    started_at: string;
+    submitted_at: string | null;
+  }>;
+}
+
+interface StudentPaymentsPayload {
+  tab: 'payments';
+  status: string;
+  items: Array<{
+    id: string;
+    kind: string;
+    title: string;
+    amount_rupees: number;
+    status: string;
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    created_at: string;
+  }>;
+}
+
+interface StudentActivityPayload {
+  tab: 'activity';
+  status: string;
+  login_summary?: {
+    last_login: string | null;
+    date_joined: string;
+    has_active_session: boolean;
+    auth_provider: string;
+  };
+  items: Array<{
+    id: string;
+    type: string;
+    title: string;
+    detail: string;
+    timestamp: string;
+  }>;
 }
 
 interface StudentTabsProps {
@@ -120,7 +194,10 @@ export function StudentTabs({
   const [activeTab, setActiveTab] = useState<StudentTabKey>('overview');
   const [isLoadingTab, setIsLoadingTab] = useState(false);
   const [coursesData, setCoursesData] = useState<StudentCoursesPayload | null>(null);
-  const [comingSoonData, setComingSoonData] = useState<Record<string, ComingSoonPayload>>({});
+  const [progressData, setProgressData] = useState<StudentProgressPayload | null>(null);
+  const [examsData, setExamsData] = useState<StudentExamsPayload | null>(null);
+  const [paymentsData, setPaymentsData] = useState<StudentPaymentsPayload | null>(null);
+  const [activityData, setActivityData] = useState<StudentActivityPayload | null>(null);
   const [selectedEnrollCourseId, setSelectedEnrollCourseId] = useState('');
   const [isMutatingCourse, setIsMutatingCourse] = useState(false);
 
@@ -132,17 +209,21 @@ export function StudentTabs({
 
       setIsLoadingTab(true);
       try {
-        const res = await apiClient.get<StudentCoursesPayload | ComingSoonPayload>(
-          `/admin/students/${studentId}${cfg.endpointSuffix}`
-        );
+        const res = await apiClient.get<unknown>(`/admin/students/${studentId}${cfg.endpointSuffix}`);
         if (tab === 'courses') {
           const cData = res as StudentCoursesPayload;
           setCoursesData(cData);
           if (cData.available_courses?.length > 0 && !selectedEnrollCourseId) {
             setSelectedEnrollCourseId(cData.available_courses[0].id);
           }
-        } else {
-          setComingSoonData((prev) => ({ ...prev, [tab]: res as ComingSoonPayload }));
+        } else if (tab === 'progress') {
+          setProgressData(res as StudentProgressPayload);
+        } else if (tab === 'exams') {
+          setExamsData(res as StudentExamsPayload);
+        } else if (tab === 'payments') {
+          setPaymentsData(res as StudentPaymentsPayload);
+        } else if (tab === 'activity') {
+          setActivityData(res as StudentActivityPayload);
         }
       } catch (err) {
         onFeedback('error', err instanceof ApiError ? err.message : `Failed to load ${cfg.label} tab.`);
@@ -235,11 +316,13 @@ export function StudentTabs({
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400 block">Masked Contact</span>
-                <span className="text-white mt-0.5 block">{overview.email_masked || '—'}</span>
-                {overview.phone_masked && (
-                  <span className="text-slate-400 font-mono text-[11px] block">{overview.phone_masked}</span>
-                )}
+                <span className="text-slate-400 block">Contact Details</span>
+                <span className="text-white mt-0.5 block break-all">
+                  {overview.email || overview.email_masked || '—'}
+                </span>
+                <span className="text-slate-300 font-mono text-[11px] block mt-0.5">
+                  {overview.phone_number || overview.phone_masked || 'No phone number'}
+                </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
                 <span className="text-slate-400 block">Academic Profile</span>
@@ -248,9 +331,10 @@ export function StudentTabs({
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-slate-400 block">Session & Login</span>
+                <span className="text-slate-400 block">Session &amp; Login</span>
                 <span className="text-white mt-0.5 block">
-                  {overview.has_active_session ? 'Active session online' : 'No active session'}
+                  {overview.has_active_session ? 'Active session online' : 'No active session'} ·{' '}
+                  {overview.auth_provider || 'Email / Password'}
                 </span>
                 <span className="text-slate-400 text-[11px] block">
                   Last login: {overview.last_login ? new Date(overview.last_login).toLocaleString() : 'Never'}
@@ -378,13 +462,148 @@ export function StudentTabs({
             </div>
           )}
         </Card>
+      ) : activeTab === 'progress' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card className="p-5 bg-slate-900 border-slate-800 space-y-3">
+            <h3 className="text-sm font-bold text-white">Video Progress</h3>
+            {!progressData || progressData.videos.length === 0 ? (
+              <p className="text-xs text-slate-400 py-6 text-center">No videos watched yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                {progressData.videos.map((v) => (
+                  <div key={v.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-white truncate">{v.title}</p>
+                      <p className="text-[11px] text-slate-400">
+                        Watched {Math.round(v.watched_seconds / 60)}m · {new Date(v.updated_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <Badge variant={v.completed ? 'emerald' : 'slate'}>
+                      {v.completed ? 'Completed' : `${Math.round(v.completion_percent)}%`}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card className="p-5 bg-slate-900 border-slate-800 space-y-3">
+            <h3 className="text-sm font-bold text-white">DPP History</h3>
+            {!progressData || progressData.dpps.length === 0 ? (
+              <p className="text-xs text-slate-400 py-6 text-center">No DPP attempts yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                {progressData.dpps.map((d) => (
+                  <div key={d.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-white truncate">{d.title}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {d.correct_count} right · {d.incorrect_count} wrong · {new Date(d.submitted_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <Badge variant={d.status === 'SUBMITTED' ? 'emerald' : 'slate'}>
+                      Score {d.score}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : activeTab === 'exams' ? (
+        <Card className="p-5 bg-slate-900 border-slate-800 space-y-3">
+          <h3 className="text-sm font-bold text-white">Exam Attempts &amp; Rankings</h3>
+          {!examsData || examsData.items.length === 0 ? (
+            <p className="text-xs text-slate-400 py-8 text-center">No exam attempts recorded yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {examsData.items.map((ex) => (
+                <div key={ex.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-white">{ex.test_title}</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Started {new Date(ex.started_at).toLocaleString()}
+                      {ex.submitted_at ? ` · Submitted ${new Date(ex.submitted_at).toLocaleString()}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-emerald-300 font-bold">
+                      {ex.score} / {ex.total_marks}
+                    </span>
+                    {ex.rank !== null && <Badge variant="purple">Rank #{ex.rank}</Badge>}
+                    <Badge variant={ex.status === 'SUBMITTED' || ex.status === 'AUTO_SUBMITTED' ? 'emerald' : 'slate'}>
+                      {ex.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      ) : activeTab === 'payments' ? (
+        <Card className="p-5 bg-slate-900 border-slate-800 space-y-3">
+          <h3 className="text-sm font-bold text-white">Payment &amp; Order Ledger</h3>
+          {!paymentsData || paymentsData.items.length === 0 ? (
+            <p className="text-xs text-slate-400 py-8 text-center">No payments or orders recorded yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {paymentsData.items.map((p) => (
+                <div key={p.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-white">
+                      {p.title} <span className="text-[10px] text-slate-400 font-mono">[{p.kind}]</span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                      {p.razorpay_payment_id || p.razorpay_order_id || 'No gateway ID'} ·{' '}
+                      {new Date(p.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-white">₹{p.amount_rupees}</span>
+                    <Badge variant={p.status === 'PAID' ? 'emerald' : 'slate'}>{p.status}</Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       ) : (
-        <Card className="p-10 bg-slate-900 border-slate-800 text-center space-y-2">
-          <Clock className="w-8 h-8 text-slate-500 mx-auto" />
-          <h3 className="text-sm font-bold text-white capitalize">{activeTab} — Coming Soon</h3>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
-            {comingSoonData[activeTab]?.message || `Detailed ${activeTab} view for this student is coming soon.`}
-          </p>
+        <Card className="p-5 bg-slate-900 border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div>
+              <h3 className="text-sm font-bold text-white">Login &amp; Activity History</h3>
+              <p className="text-xs text-slate-400">
+                Auth: {activityData?.login_summary?.auth_provider || overview?.auth_provider || 'Email / Password'} ·
+                Last login:{' '}
+                {activityData?.login_summary?.last_login
+                  ? new Date(activityData.login_summary.last_login).toLocaleString()
+                  : 'Never'}
+              </p>
+            </div>
+            <Badge variant={activityData?.login_summary?.has_active_session ? 'emerald' : 'slate'}>
+              {activityData?.login_summary?.has_active_session ? 'Active Session Online' : 'Offline'}
+            </Badge>
+          </div>
+          {!activityData || activityData.items.length === 0 ? (
+            <p className="text-xs text-slate-400 py-8 text-center">No activity events recorded yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+              {activityData.items.map((ev) => (
+                <div key={ev.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="slate" className="text-[10px]">{ev.type}</Badge>
+                      <span className="font-semibold text-white">{ev.title}</span>
+                    </div>
+                    {ev.detail && <p className="text-[11px] text-slate-400 mt-1">{ev.detail}</p>}
+                  </div>
+                  <span className="text-[11px] text-slate-500 whitespace-nowrap font-mono">
+                    {new Date(ev.timestamp).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
     </div>

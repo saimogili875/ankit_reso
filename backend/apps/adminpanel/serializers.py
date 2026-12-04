@@ -1631,16 +1631,14 @@ class AdminStudentSerializer(serializers.ModelSerializer):
         return obj.full_name or f"{obj.first_name} {obj.last_name}".strip() or obj.username
 
     def get_email(self, obj):
-        from .student_services import mask_email
-        return mask_email(obj.email)
+        return obj.email or ''
 
     def get_email_masked(self, obj):
         from .student_services import mask_email
         return mask_email(obj.email)
 
     def get_phone_number(self, obj):
-        from .student_services import mask_phone
-        return mask_phone(obj.phone_number or obj.phone or '')
+        return obj.phone_number or obj.phone or ''
 
     def get_phone_masked(self, obj):
         from .student_services import mask_phone
