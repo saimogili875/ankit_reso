@@ -110,6 +110,8 @@ class R2StorageClient:
         params: Dict[str, Any] = {'Bucket': target_bucket, 'Key': object_key}
         if client_method == 'put_object' and content_type:
             params['ContentType'] = content_type
+        if client_method == 'get_object' and content_type:
+            params['ResponseContentType'] = content_type
         if client_method == 'get_object' and content_disposition:
             params['ResponseContentDisposition'] = content_disposition
         try:
