@@ -345,18 +345,19 @@ def transcode_video_hls_task(self, video_id: str):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-@shared_task
+@shared_task(queue='video')
 def reap_stuck_video_processing_jobs():
     """
-    Periodic safety worker to recover from worker crashes:
-    Finds videos stuck in PROCESSING status for more than 30 minutes, marks them QUEUED,
+    Periodic safety worker to recover from worker crashes or broker downtime:
+    Finds videos stuck in PROCESSING or QUEUED status for more than 30 minutes, marks them QUEUED,
     and re-enqueues transcoding task.
     """
     cutoff = timezone.now() - timedelta(minutes=30)
     stuck_videos = Video.objects.filter(
-        status=Video.Status.PROCESSING,
-        updated_at__lte=cutoff
-    )
+        status__in=[Video.Status.PROCESSING, Video.Status.QUEUED],
+        updated_at__lte=cutoff,
+        hls_manifest_key='',
+    ).exclude(original_key='')
 
     requeued_count = 0
     for vid in stuck_videos:

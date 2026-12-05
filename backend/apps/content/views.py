@@ -199,6 +199,7 @@ class LecturePlaybackView(APIView):
             'duration_seconds': video.duration_seconds,
             'video_source_type': video.video_source_type,
             'status': video.status,
+            'playback_state': stream_data.get('playback_state', 'ready'),
             'error_message': video.error_message,
             'youtube_video_id': video.youtube_video_id,
             'manifest_url': stream_data['manifest_url'],
@@ -388,6 +389,7 @@ class VideoMultipartCompleteInputSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=512)
     upload_id = serializers.CharField(max_length=255)
     parts = VideoMultipartPartItemSerializer(many=True, allow_empty=False)
+    lecture_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class VideoMultipartAbortInputSerializer(serializers.Serializer):
@@ -429,10 +431,6 @@ class VideoMultipartUploadInitiateView(APIView):
             )
 
         with transaction.atomic():
-            lecture = None
-            if lecture_id:
-                lecture = Lecture.objects.filter(id=lecture_id).first()
-
             video = Video.objects.create(
                 title=title,
                 video_source_type=Video.VideoSourceType.CLOUD,
@@ -442,9 +440,6 @@ class VideoMultipartUploadInitiateView(APIView):
                 file_size=file_size,
                 processing_progress=0,
             )
-            if lecture:
-                lecture.video = video
-                lecture.save(update_fields=['video'])
 
         PART_SIZE = 10 * 1024 * 1024 # 10 MB per part
         num_parts = max(1, math.ceil(file_size / PART_SIZE)) if file_size > 0 else 1
@@ -498,6 +493,7 @@ class VideoMultipartUploadCompleteView(APIView):
         key = serializer.validated_data['key'].strip()
         upload_id = serializer.validated_data['upload_id'].strip()
         parts = serializer.validated_data['parts']
+        lecture_id = serializer.validated_data.get('lecture_id')
 
         video = Video.objects.filter(id=video_id).first()
         if not video:
@@ -513,18 +509,33 @@ class VideoMultipartUploadCompleteView(APIView):
         if not res:
             return Response({'error': 'Failed to complete multipart upload on Cloudflare R2.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        video.status = Video.Status.QUEUED
-        video.save(update_fields=['status'])
+        with transaction.atomic():
+            video.status = Video.Status.QUEUED
+            video.save(update_fields=['status'])
+            if lecture_id:
+                lecture = Lecture.objects.filter(id=lecture_id).first()
+                if lecture:
+                    lecture.video = video
+                    lecture.save(update_fields=['video'])
 
         # Enqueue HLS transcode task on dedicated 'video' queue
-        from .tasks import transcode_video_hls_task
-        transcode_video_hls_task.delay(str(video.id))
+        warning_msg = None
+        try:
+            from .tasks import transcode_video_hls_task
+            transcode_video_hls_task.delay(str(video.id))
+        except Exception as exc:
+            logger.error("Failed to enqueue HLS transcoding task for video %s: %s", video.id, exc)
+            warning_msg = 'Video uploaded; processing will start when the worker is available.'
 
-        return Response({
+        payload = {
             'status': 'QUEUED',
             'message': 'Video successfully assembled on R2 and queued for HLS transcoding.',
-            'video_id': str(video.id)
-        }, status=status.HTTP_200_OK)
+            'video_id': str(video.id),
+        }
+        if warning_msg:
+            payload['warning'] = warning_msg
+
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class VideoMultipartUploadAbortView(APIView):

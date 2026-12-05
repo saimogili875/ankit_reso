@@ -109,6 +109,9 @@ interface LectureItem {
     video_source_type: string;
     youtube_video_id?: string;
     status?: string;
+    processing_progress?: number;
+    error_message?: string;
+    hls_ready?: boolean;
     used_in_courses_label?: string;
   } | null;
 }
@@ -246,7 +249,9 @@ function AdminCoursesWorkspace() {
     youtubeUrl: '',
   });
   const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
-  const { uploadState: videoUploadState, startUpload: startVideoUpload, resetUpload } = useVideoUpload();
+  const { uploadState: videoUploadState, startUpload: startVideoUpload, resetUpload } = useVideoUpload({
+    onError: (err) => showFeedback('error', err.message),
+  });
 
   // DPP Form Modal
   const [isDppModalOpen, setIsDppModalOpen] = useState(false);
@@ -725,13 +730,14 @@ function AdminCoursesWorkspace() {
         ? await apiClient.patch<LectureItem>(`/admin-panel/lectures/${editingLecture.id}/`, lecturePayload)
         : await apiClient.post<LectureItem>('/admin-panel/lectures/', lecturePayload);
 
+      let uploadWarning: string | undefined;
       if (lectureForm.videoMode === 'UPLOAD' && pendingVideoFile && savedLecture?.id) {
         const uploadRes = await startVideoUpload(pendingVideoFile, lectureForm.title.trim(), savedLecture.id);
         if (!uploadRes) {
           setEditingLecture(savedLecture);
-          showFeedback('error', 'Video upload failed. Please check the error above and retry.');
           return;
         }
+        uploadWarning = uploadRes.warning;
       }
 
       setIsLectureModalOpen(false);
@@ -739,7 +745,7 @@ function AdminCoursesWorkspace() {
         loadChapterContent(selectedCourse.id, pendingLoc.chapterId),
         loadCourseTree(selectedCourse.id),
       ]);
-      showFeedback('success', 'Lecture saved.');
+      showFeedback('success', uploadWarning || 'Lecture saved.');
     } catch (err) {
       showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save lecture.');
     } finally {
@@ -1530,6 +1536,54 @@ function AdminCoursesWorkspace() {
                                       {lec.video.used_in_courses_label}
                                     </Badge>
                                   )}
+                                  {lec.video?.status && lec.video.video_source_type === 'CLOUD' && (
+                                    <Badge
+                                      title={lec.video.status === 'FAILED' ? (lec.video.error_message || 'Processing failed') : undefined}
+                                      className={`text-[10px] border ${
+                                        lec.video.status === 'READY'
+                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          : lec.video.status === 'FAILED'
+                                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                            : lec.video.status === 'PROCESSING'
+                                              ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                                              : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      }`}
+                                    >
+                                      {lec.video.status === 'UPLOADED'
+                                        ? 'Uploaded'
+                                        : lec.video.status === 'QUEUED'
+                                          ? 'Queued'
+                                          : lec.video.status === 'PROCESSING'
+                                            ? `Processing ${lec.video.processing_progress ?? 0}%`
+                                            : lec.video.status === 'READY'
+                                              ? 'Ready'
+                                              : 'Failed'}
+                                    </Badge>
+                                  )}
+                                  {lec.video?.status === 'FAILED' && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={async () => {
+                                        try {
+                                          await apiClient.post(`/content/videos/${lec.video!.id}/reprocess/`, {});
+                                          showFeedback('success', 'Video re-queued for processing.');
+                                          if (selectedCourse && selectedLoc) {
+                                            await loadChapterContent(selectedCourse.id, selectedLoc.chapterId);
+                                          }
+                                        } catch (err) {
+                                          showFeedback(
+                                            'error',
+                                            err instanceof ApiError ? err.message : 'Failed to retry processing.'
+                                          );
+                                        }
+                                      }}
+                                      className="h-5 px-2 text-[10px] border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                                    >
+                                      Retry processing
+                                    </Button>
+                                  )}
                                 </div>
                                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                                   {lec.video
@@ -1552,7 +1606,7 @@ function AdminCoursesWorkspace() {
                                       description: lec.description || '',
                                       is_published: lec.is_published,
                                       videoMode:
-                                        lec.video?.video_source_type === 'R2_VIDEO' ? 'UPLOAD' : 'YOUTUBE',
+                                        lec.video?.video_source_type === 'CLOUD' ? 'UPLOAD' : 'YOUTUBE',
                                       youtubeUrl: lec.video?.youtube_video_id || '',
                                     });
                                     setIsLectureModalOpen(true);

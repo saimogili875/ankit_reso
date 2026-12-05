@@ -405,3 +405,121 @@ class StorageAuditBugTests(APITestCase):
                 r2_mod.R2StorageClient()
             self.assertEqual(len(cm.output), 1)
             self.assertIn('R2_PUBLIC_URL is empty while DEBUG=False', cm.output[0])
+
+    def test_video_links_on_complete_not_initiate_and_abort_preserves_previous(self):
+        from apps.academics.models import Course, AcademicClass, Subject, Chapter, Exam
+        from apps.content.models import Lecture
+        from apps.adminpanel.serializers import AdminLectureSerializer
+
+        exam = Exam.objects.create(name='JEE Task1', slug='jee-task1')
+        cls, _ = AcademicClass.objects.get_or_create(
+            name='Class 11',
+            defaults={'slug': 'class-11-t1', 'code': '11t1'},
+        )
+        subj = Subject.objects.create(academic_class=cls, name='Physics T1', slug='phy-t1')
+        chap = Chapter.objects.create(subject=subj, name='Kinematics T1', slug='kin-t1', order=1)
+        course = Course.objects.create(title='Course T1', slug='course-t1', exam=exam)
+        prev_vid = Video.objects.create(
+            title='Prev Ready',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            status=Video.Status.READY,
+            original_key='originals/prev.mp4',
+        )
+        lecture = Lecture.objects.create(
+            course=course,
+            chapter=chap,
+            title='Lec T1',
+            slug='lec-t1',
+            lecture_number=1,
+            video=prev_vid,
+        )
+
+        # 1. Initiate does NOT overwrite lecture.video
+        with patch.object(
+            storage_service,
+            'initiate_multipart_upload',
+            return_value=('up_t1_1', 'originals/new_t1.mp4'),
+        ):
+            r_init = self.client.post(
+                '/api/content/videos/upload/initiate/',
+                {
+                    'filename': 'new.mp4',
+                    'file_size': 1024,
+                    'title': 'New Vid',
+                    'lecture_id': str(lecture.id),
+                },
+                format='json',
+            )
+        self.assertEqual(r_init.status_code, status.HTTP_200_OK)
+        lecture.refresh_from_db()
+        self.assertEqual(lecture.video_id, prev_vid.id)
+
+        # 2. Abort deletes the UPLOADED video and leaves lecture pointing at prev_vid
+        new_vid_id = r_init.data['video_id']
+        with patch.object(storage_service, 'abort_multipart_upload', return_value=True):
+            r_abort = self.client.post(
+                '/api/content/videos/upload/abort/',
+                {'video_id': new_vid_id, 'key': 'originals/new_t1.mp4', 'upload_id': 'up_t1_1'},
+                format='json',
+            )
+        self.assertEqual(r_abort.status_code, status.HTTP_200_OK)
+        lecture.refresh_from_db()
+        self.assertEqual(lecture.video_id, prev_vid.id)
+        self.assertFalse(Video.objects.filter(id=new_vid_id).exists())
+
+        # 3. Initiate + Complete links lecture.video and handles broker failure gracefully
+        with patch.object(
+            storage_service,
+            'initiate_multipart_upload',
+            return_value=('up_t1_2', 'originals/new_t2.mp4'),
+        ):
+            r_init2 = self.client.post(
+                '/api/content/videos/upload/initiate/',
+                {'filename': 'new2.mp4', 'file_size': 1024, 'title': 'New Vid 2', 'lecture_id': str(lecture.id)},
+                format='json',
+            )
+        self.assertEqual(r_init2.status_code, status.HTTP_200_OK)
+        vid2_id = r_init2.data['video_id']
+
+        with (
+            patch.object(storage_service, 'complete_multipart_upload', return_value={'Key': 'originals/new_t2.mp4'}),
+            patch('apps.content.tasks.transcode_video_hls_task.delay', side_effect=RuntimeError('Broker down')),
+        ):
+            r_comp = self.client.post(
+                '/api/content/videos/upload/complete/',
+                {
+                    'video_id': vid2_id,
+                    'key': 'originals/new_t2.mp4',
+                    'upload_id': 'up_t1_2',
+                    'parts': [{'PartNumber': 1, 'ETag': 'etag1'}],
+                    'lecture_id': str(lecture.id),
+                },
+                format='json',
+            )
+        self.assertEqual(r_comp.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_comp.data['status'], 'QUEUED')
+        self.assertIn('warning', r_comp.data)
+        lecture.refresh_from_db()
+        self.assertEqual(str(lecture.video_id), vid2_id)
+
+        # 4. AdminLectureSerializer.get_video includes status, processing_progress, error_message, hls_ready
+        ser_video = AdminLectureSerializer(lecture).data['video']
+        self.assertEqual(ser_video['status'], Video.Status.QUEUED)
+        self.assertIn('processing_progress', ser_video)
+        self.assertIn('error_message', ser_video)
+        self.assertFalse(ser_video['hls_ready'])
+
+        # 5. Playback returns 'processing' when not READY, and 'streaming_not_configured' when HLS without domain
+        from apps.content.streaming import build_playback_urls
+        vid2 = Video.objects.get(id=vid2_id)
+        pb_proc = build_playback_urls(vid2, self.admin)
+        self.assertIsNone(pb_proc['manifest_url'])
+        self.assertEqual(pb_proc['playback_state'], 'processing')
+
+        vid2.status = Video.Status.READY
+        vid2.hls_manifest_key = f'videos/{vid2.id}/master.m3u8'
+        vid2.save()
+        with override_settings(VIDEO_STREAMING_DOMAIN=''):
+            pb_nocfg = build_playback_urls(vid2, self.admin)
+        self.assertIsNone(pb_nocfg['manifest_url'])
+        self.assertEqual(pb_nocfg['playback_state'], 'streaming_not_configured')

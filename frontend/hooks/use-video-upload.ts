@@ -21,6 +21,7 @@ export interface VideoUploadSuccessResult {
   videoId: string;
   key: string;
   title: string;
+  warning?: string;
 }
 
 export interface UseVideoUploadOptions {
@@ -175,17 +176,19 @@ export function useVideoUpload(options: UseVideoUploadOptions = {}) {
           statusText: 'Assembling chunks and queueing HLS transcode in Celery...',
         }));
 
-        await apiClient.post('/content/videos/upload/complete/', {
+        const completeRes = await apiClient.post<{ warning?: string }>('/content/videos/upload/complete/', {
           video_id: videoId,
           key: uniqueKey,
           upload_id: uploadId,
           parts: completedParts,
+          lecture_id: lectureId || undefined,
         });
 
         const successResult: VideoUploadSuccessResult = {
           videoId,
           key: uniqueKey,
           title: cleanTitle,
+          warning: completeRes?.warning,
         };
 
         setUploadState({

@@ -418,6 +418,10 @@ class AdminLectureSerializer(serializers.ModelSerializer):
             'youtube_video_id': v.youtube_video_id,
             'r2_object_key': v.r2_object_key,
             'duration_seconds': v.duration_seconds,
+            'status': v.status,
+            'processing_progress': v.processing_progress,
+            'error_message': v.error_message,
+            'hls_ready': bool(v.hls_manifest_key),
         }
 
     def validate(self, data):
