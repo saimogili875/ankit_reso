@@ -331,6 +331,29 @@ class StorageAuditBugTests(APITestCase):
         vid.refresh_from_db()
         self.assertEqual(vid.original_key, 'originals/expected.mp4')
 
+    def test_multipart_abort_cleans_up_r2_and_video(self):
+        self.client.force_authenticate(user=self.admin)
+        vid = Video.objects.create(
+            title='Abort Target',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            status=Video.Status.UPLOADED,
+            original_key='originals/abort_test.mp4',
+            multipart_upload_id='up_abort_1',
+        )
+        with patch.object(storage_service, 'abort_multipart_upload', return_value=True) as mock_abort:
+            res = self.client.post(
+                '/api/content/videos/upload/abort/',
+                {
+                    'video_id': str(vid.id),
+                    'key': 'originals/abort_test.mp4',
+                    'upload_id': 'up_abort_1',
+                },
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        mock_abort.assert_called_once_with('originals/abort_test.mp4', 'up_abort_1')
+        self.assertFalse(Video.objects.filter(id=vid.id).exists())
+
     def test_bug007_cleanup_orphan_uploads_aborts_and_removes_stale_uploaded_videos(self):
         old_vid = Video.objects.create(
             title='Abandoned 25h',

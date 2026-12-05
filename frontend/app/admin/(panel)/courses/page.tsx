@@ -726,7 +726,12 @@ function AdminCoursesWorkspace() {
         : await apiClient.post<LectureItem>('/admin-panel/lectures/', lecturePayload);
 
       if (lectureForm.videoMode === 'UPLOAD' && pendingVideoFile && savedLecture?.id) {
-        await startVideoUpload(pendingVideoFile, lectureForm.title.trim(), savedLecture.id);
+        const uploadRes = await startVideoUpload(pendingVideoFile, lectureForm.title.trim(), savedLecture.id);
+        if (!uploadRes) {
+          setEditingLecture(savedLecture);
+          showFeedback('error', 'Video upload failed. Please check the error above and retry.');
+          return;
+        }
       }
 
       setIsLectureModalOpen(false);
