@@ -674,6 +674,7 @@ class TestQuestionsReviewView(APIView):
                 'chapter_name': q.chapter.name if q.chapter else '',
                 'selected_answer': log.selected_answer,
                 'correct_answer': correct_ans,
+                'correct_answers': correct_opts,
                 'is_correct': log.is_correct,
                 'status': log.status,
                 'time_spent_seconds': log.time_spent_seconds,

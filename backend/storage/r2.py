@@ -5,6 +5,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 logger = logging.getLogger(__name__)
+_missing_public_url_logged = False
 
 class R2StorageClient:
     """
@@ -29,6 +30,17 @@ class R2StorageClient:
         self._public_bucket_name = public_bucket_name
         self._public_url = public_url
         self._endpoint_url = endpoint_url
+        self._log_missing_public_url_once()
+
+    def _log_missing_public_url_once(self) -> None:
+        global _missing_public_url_logged
+        if _missing_public_url_logged:
+            return
+        if not getattr(settings, 'DEBUG', True) and not getattr(settings, 'TESTING', False):
+            configured_url = (self._public_url if self._public_url is not None else getattr(settings, 'R2_PUBLIC_URL', '')) or ''
+            if not configured_url.strip():
+                _missing_public_url_logged = True
+                logger.error("R2_PUBLIC_URL is empty while DEBUG=False; public asset URLs cannot be generated.")
 
     @property
     def account_id(self) -> str:

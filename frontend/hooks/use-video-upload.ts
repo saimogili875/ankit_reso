@@ -143,12 +143,16 @@ export function useVideoUpload(options: UseVideoUploadOptions = {}) {
               const rawEtag = putRes.headers.get('ETag') || putRes.headers.get('etag') || '';
               partEtag = rawEtag.replace(/"/g, '').trim();
               if (!partEtag) {
-                partEtag = `part-${partNumber}`;
+                const corsErr = new Error(
+                  'Upload blocked by storage settings (CORS). The ETag header is not exposed.'
+                );
+                corsErr.name = 'CorsExposeHeaderError';
+                throw corsErr;
               }
               break;
             } catch (err: unknown) {
               lastError = err instanceof Error ? err : new Error('Chunk PUT failed');
-              if (attempt === 3) throw lastError;
+              if (lastError.name === 'CorsExposeHeaderError' || attempt === 3) throw lastError;
               await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
             }
           }

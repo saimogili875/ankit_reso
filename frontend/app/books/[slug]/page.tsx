@@ -412,12 +412,12 @@ export default function BookDetailPage() {
 
       <main className="max-w-6xl mx-auto px-4 py-8 sm:py-12">
         {/* Breadcrumb */}
-        <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-slate-400">
+        <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-xs text-slate-400">
           <Link href="/" className="hover:text-white">Home</Link>
-          <ChevronRight className="w-3 h-3 text-slate-600" />
+          <ChevronRight className="w-3 h-3 text-slate-600 shrink-0" />
           <Link href="/books" className="hover:text-white">Bookstore</Link>
-          <ChevronRight className="w-3 h-3 text-slate-600" />
-          <span className="text-slate-200 truncate max-w-xs">{currentBook.title}</span>
+          <ChevronRight className="w-3 h-3 text-slate-600 shrink-0" />
+          <span className="text-slate-200 min-w-0 break-words">{currentBook.title}</span>
         </nav>
 
         {/* Product Grid */}
@@ -704,9 +704,9 @@ export default function BookDetailPage() {
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
                   {currentBook.chapters.map((ch: string, idx: number) => (
-                    <div key={idx} className="flex items-center gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800/60">
+                    <div key={idx} className="flex items-start gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800/60 min-w-0">
                       <span className="text-amber-400 font-bold w-5 shrink-0">{String(idx + 1).padStart(2, '0')}.</span>
-                      <span className="truncate">{ch}</span>
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{ch}</span>
                     </div>
                   ))}
                 </div>

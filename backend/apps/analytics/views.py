@@ -316,7 +316,7 @@ class AnalyticsNotebookView(APIView):
                 }
                 for opt in q.options.all()
             ]
-            correct_opt = q.options.filter(is_correct=True).first()
+            correct_opts = [str(opt.id) for opt in q.options.all() if opt.is_correct]
 
             items.append({
                 'log_id': str(log.id),
@@ -331,7 +331,8 @@ class AnalyticsNotebookView(APIView):
                 'chapter_id': str(q.chapter_id) if q.chapter_id else None,
                 'chapter_name': q.chapter.name if q.chapter else '',
                 'selected_answer': log.selected_answer,
-                'correct_answer': str(correct_opt.id) if correct_opt else '',
+                'correct_answer': correct_opts[0] if correct_opts else '',
+                'correct_answers': correct_opts,
                 'is_correct': log.is_correct,
                 'solution_text': q.solution_text,
                 'student_reason_tag': log.student_reason_tag,

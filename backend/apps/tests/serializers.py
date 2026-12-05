@@ -101,6 +101,7 @@ class QuestionReviewSerializer(serializers.ModelSerializer):
     chapter_name = serializers.CharField(source='question.chapter.name', read_only=True)
     options = serializers.SerializerMethodField()
     correct_answer = serializers.SerializerMethodField()
+    correct_answers = serializers.SerializerMethodField()
 
     class Meta:
         model = QuestionAttemptLog
@@ -109,7 +110,7 @@ class QuestionReviewSerializer(serializers.ModelSerializer):
             'subject_name', 'chapter_name', 'selected_answer', 'is_correct',
             'status', 'time_spent_seconds', 'visit_count', 'answer_change_count',
             'marks_awarded', 'student_reason_tag', 'is_bookmarked', 'is_revised',
-            'options', 'correct_answer', 'solution_text', 'solution_image_url'
+            'options', 'correct_answer', 'correct_answers', 'solution_text', 'solution_image_url'
         ]
 
     def get_options(self, obj):
@@ -126,6 +127,9 @@ class QuestionReviewSerializer(serializers.ModelSerializer):
     def get_correct_answer(self, obj):
         correct_opts = [str(opt.id) for opt in obj.question.options.all() if opt.is_correct]
         return correct_opts[0] if correct_opts else ''
+
+    def get_correct_answers(self, obj):
+        return [str(opt.id) for opt in obj.question.options.all() if opt.is_correct]
 
 
 class TestAttemptAnalysisSerializer(serializers.ModelSerializer):

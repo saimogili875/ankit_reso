@@ -1455,6 +1455,11 @@ export default function TestResultPage() {
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400">
                   {activeModalQuestion.difficulty}
                 </span>
+                {activeModalQuestion.question_type === 'MULTIPLE' && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-700/60 text-indigo-300">
+                    Multiple correct
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -1473,28 +1478,41 @@ export default function TestResultPage() {
             {/* Options */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Answer Options</span>
-              {activeModalQuestion.options.map((opt) => {
-                const isSelected = activeModalQuestion.selected_answer === opt.id || activeModalQuestion.selected_answer === opt.option_text;
-                const isCorrect = opt.is_correct;
-                return (
-                  <div
-                    key={opt.id}
-                    className={`p-3 rounded-xl border text-xs flex justify-between items-center gap-3 ${
-                      isCorrect
-                        ? 'bg-emerald-950/40 border-emerald-600/80 text-emerald-300 font-bold'
-                        : isSelected
-                        ? 'bg-rose-950/40 border-rose-600/80 text-rose-300 font-bold'
-                        : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <MathText content={opt.option_text} imageUrl={opt.image_url} />
+              {(() => {
+                const selectedTokens = (activeModalQuestion.selected_answer || '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                return activeModalQuestion.options.map((opt) => {
+                  const isSelected = selectedTokens.includes(opt.id) || selectedTokens.includes(opt.option_text);
+                  const isCorrect = opt.is_correct;
+                  return (
+                    <div
+                      key={opt.id}
+                      className={`p-3 rounded-xl border text-xs flex justify-between items-center gap-3 ${
+                        isCorrect
+                          ? 'bg-emerald-950/40 border-emerald-600/80 text-emerald-300 font-bold'
+                          : isSelected
+                          ? 'bg-rose-950/40 border-rose-600/80 text-rose-300 font-bold'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <MathText content={opt.option_text} imageUrl={opt.image_url} />
+                      </div>
+                      {isCorrect && isSelected && (
+                        <span className="text-[10px] text-emerald-400 shrink-0">Correct Answer ✓</span>
+                      )}
+                      {isCorrect && !isSelected && (
+                        <span className="text-[10px] text-amber-300 shrink-0">Missed · Correct ✓</span>
+                      )}
+                      {isSelected && !isCorrect && (
+                        <span className="text-[10px] text-rose-400 shrink-0">Your Pick ✗</span>
+                      )}
                     </div>
-                    {isCorrect && <span className="text-[10px] text-emerald-400 shrink-0">Correct Answer ✓</span>}
-                    {isSelected && !isCorrect && <span className="text-[10px] text-rose-400 shrink-0">Your Pick ✗</span>}
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
 
             {/* Verified Faculty Solution with KaTeX Math & Image */}

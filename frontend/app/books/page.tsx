@@ -515,7 +515,7 @@ export default function BooksPage() {
                 id={`book-${shortAlias}`}
                 data-slug={bookSlug}
                 data-alias={shortAlias}
-                className={`group relative rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col justify-between overflow-hidden shadow-lg ${
+                className={`group relative rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
                   isHighlighted
                     ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
                     : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
@@ -560,7 +560,7 @@ export default function BooksPage() {
                       onClick={(e) => handleShareBook(e, book)}
                       title="Share this book"
                       aria-label={`Share ${book.title}`}
-                      className="absolute bottom-3 right-3 z-20 p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-700/80 hover:border-amber-400/60 transition-all backdrop-blur-md shadow-md flex items-center gap-1 cursor-pointer"
+                      className="absolute bottom-3 left-3 z-20 p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-700/80 hover:border-amber-400/60 transition-all backdrop-blur-md shadow-md flex items-center gap-1 cursor-pointer"
                     >
                       {copiedSlug === shortAlias ? (
                         <>
@@ -591,27 +591,27 @@ export default function BooksPage() {
                   </div>
 
                   {/* Body Content */}
-                  <div className="p-5 space-y-3">
+                  <div className="p-5 space-y-3 min-w-0">
                     {/* Title with Link */}
-                    <Link href={`/books/${book.slug || book.id}`} className="block">
-                      <h3 className="text-base font-bold text-white group-hover:text-amber-300 transition-colors leading-snug line-clamp-2">
+                    <Link href={`/books/${book.slug || book.id}`} className="block min-w-0">
+                      <h3 className="text-base font-bold text-white group-hover:text-amber-300 transition-colors leading-snug break-words [overflow-wrap:anywhere]">
                         {book.title}
                       </h3>
                     </Link>
 
                     {/* Author Credit */}
-                    <div className="text-xs text-slate-400 flex items-center gap-1">
-                      <GraduationCap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="truncate">By Ankit Kumar Sir (IIT Kharagpur)</span>
+                    <div className="text-xs text-slate-400 flex items-start gap-1 min-w-0">
+                      <GraduationCap className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <span className="min-w-0 break-words">By Ankit Kumar Sir (IIT Kharagpur)</span>
                     </div>
 
                     {/* Highlights */}
                     {book.highlights && book.highlights.length > 0 && (
-                      <ul className="space-y-1.5 pt-2 border-t border-slate-800/60">
+                      <ul className="space-y-1.5 pt-2 border-t border-slate-800/60 min-w-0">
                         {book.highlights.slice(0, 3).map((h, i) => (
-                          <li key={i} className="flex items-start gap-1.5 text-[11px] text-slate-300">
+                          <li key={i} className="flex items-start gap-1.5 text-[11px] text-slate-300 min-w-0">
                             <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" />
-                            <span className="line-clamp-1">{h}</span>
+                            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{h}</span>
                           </li>
                         ))}
                       </ul>
@@ -620,7 +620,7 @@ export default function BooksPage() {
                 </div>
 
                 {/* Footer / Pricing & Actions */}
-                <div className="p-5 pt-0 space-y-3">
+                <div className="p-5 pt-0 space-y-3 mt-auto min-w-0">
                   {/* Pricing Box (matching Testbook reference) */}
                   <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
                     <div className="flex items-baseline justify-between">
