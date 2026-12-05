@@ -133,12 +133,12 @@ export const BookCatalogSection: React.FC = () => {
           return (
             <div
               key={bookKey}
-              className="bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col justify-between"
+              className="bg-white dark:bg-slate-900 border border-[#E3E7EE] dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col min-w-0"
             >
-              <div>
+              <div className="min-w-0">
                 {/* Header Visual Banner with Cover Image + Gradient Fallback */}
                 <div
-                  className={`relative h-56 sm:h-64 bg-gradient-to-r ${book.coverColor || 'from-indigo-600 to-blue-700'} text-white overflow-hidden flex flex-col justify-end p-6`}
+                  className={`relative min-h-[14rem] sm:min-h-[16rem] bg-gradient-to-r ${book.coverColor || 'from-indigo-600 to-blue-700'} text-white overflow-hidden flex flex-col justify-end p-6`}
                 >
                   {resolvedCover && (
                     <Image
@@ -152,26 +152,26 @@ export const BookCatalogSection: React.FC = () => {
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/15 pointer-events-none" />
-                  <div className="relative z-10">
+                  <div className="relative z-10 min-w-0">
                     <div className="inline-block px-3 py-1 rounded-full bg-black/40 text-[11px] font-bold tracking-wide uppercase mb-2.5 backdrop-blur-sm border border-white/15">
                       {book.badge}
                     </div>
-                    <h3 className="text-lg sm:text-xl font-extrabold leading-snug drop-shadow-sm line-clamp-2">
+                    <h3 className="text-lg sm:text-xl font-extrabold leading-snug drop-shadow-sm break-words [overflow-wrap:anywhere]">
                       {book.title}
                     </h3>
-                    <p className="text-xs text-white/90 mt-1 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-white/90 mt-1 leading-relaxed break-words [overflow-wrap:anywhere]">
                       {book.subtitle}
                     </p>
                   </div>
                 </div>
 
                 {/* Highlights & Features */}
-                <div className="p-6 space-y-4">
-                  <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                <div className="p-6 space-y-4 min-w-0">
+                  <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
                     {(book.highlights || []).map((item, hIdx) => (
-                      <li key={hIdx} className="flex items-start gap-2">
+                      <li key={hIdx} className="flex items-start gap-2 min-w-0">
                         <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                        <span>{item}</span>
+                        <span className="min-w-0 break-words [overflow-wrap:anywhere]">{item}</span>
                       </li>
                     ))}
                   </ul>
@@ -212,7 +212,7 @@ export const BookCatalogSection: React.FC = () => {
               </div>
 
               {/* Action Buttons */}
-              <div className="p-6 pt-0 space-y-2.5">
+              <div className="p-6 pt-0 space-y-2.5 mt-auto min-w-0">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
