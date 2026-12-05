@@ -395,3 +395,13 @@ class StorageAuditBugTests(APITestCase):
             placeholder = storage_service.get_public_url('images/test.webp')
             self.assertNotIn('r2.cloudflarestorage.com', placeholder)
             self.assertEqual(placeholder, '/media/placeholder/images/test.webp')
+
+    def test_r2_client_logs_error_once_when_public_url_empty_in_prod(self):
+        import storage.r2 as r2_mod
+        r2_mod._missing_public_url_logged = False
+        with override_settings(DEBUG=False, TESTING=False, R2_PUBLIC_URL=''):
+            with self.assertLogs('storage.r2', level='ERROR') as cm:
+                r2_mod.R2StorageClient()
+                r2_mod.R2StorageClient()
+            self.assertEqual(len(cm.output), 1)
+            self.assertIn('R2_PUBLIC_URL is empty while DEBUG=False', cm.output[0])
