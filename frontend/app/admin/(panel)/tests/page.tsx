@@ -23,6 +23,7 @@ import {
   Calendar,
   Search,
 } from 'lucide-react';
+import { QuestionFormModal, QuestionItem as ModalQuestionItem } from '@/components/admin/questions';
 
 interface QuestionItem {
   id: string;
@@ -69,6 +70,8 @@ interface TestItem {
   test_type: 'MOCK' | 'PYQ' | 'CHAPTER' | 'SECTIONAL' | string;
   duration_minutes: number;
   total_marks: number;
+  positive_marks?: number;
+  negative_marks?: number;
   is_published: boolean;
   rank_board_enabled?: boolean;
   audience?: 'ALL_LOGGED_IN' | 'SELECTED_COURSES' | 'SELECTED_STUDENTS';
@@ -106,21 +109,27 @@ export default function AdminTestsPage() {
   const [editingTest, setEditingTest] = useState<Partial<TestItem> | null>(null);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const [qSearch, setQSearch] = useState('');
+  const [qTypeFilter, setQTypeFilter] = useState<'ALL' | 'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('ALL');
+  const [isQuickQModalOpen, setIsQuickQModalOpen] = useState(false);
+  const [isSavingQuickQ, setIsSavingQuickQ] = useState(false);
+  const [examsList, setExamsList] = useState<Array<{ id: string; name: string }>>([]);
   const [studentSearch, setStudentSearch] = useState('');
 
   const fetchTests = async () => {
     setIsLoading(true);
     try {
-      const [tRes, qRes, cRes, sRes] = await Promise.all([
+      const [tRes, qRes, cRes, sRes, eRes] = await Promise.all([
         apiClient.get<TestItem[]>('/admin-panel/tests/?page_size=100'),
         apiClient.get<{ results?: QuestionItem[] } | QuestionItem[]>('/admin-panel/questions/?page_size=100'),
         apiClient.get<CourseOption[]>('/admin-panel/courses/?page_size=100').catch(() => []),
         apiClient.get<StudentOption[]>('/admin-panel/students/?page_size=100').catch(() => []),
+        apiClient.get<Array<{ id: string; name: string }>>('/admin-panel/exams/').catch(() => []),
       ]);
       setTests(asList<TestItem>(tRes));
       setAllQuestions(asList<QuestionItem>(qRes));
       setCourses(asList<CourseOption>(cRes));
       setStudents(asList<StudentOption>(sRes));
+      setExamsList(asList<{ id: string; name: string }>(eRes));
     } catch (err: unknown) {
       const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Failed to fetch exams';
       setFeedback({ type: 'error', message: msg });
@@ -146,6 +155,8 @@ export default function AdminTestsPage() {
       test_type: 'MOCK',
       duration_minutes: 180,
       total_marks: 300,
+      positive_marks: 4,
+      negative_marks: 1,
       is_published: false,
       rank_board_enabled: true,
       audience: 'ALL_LOGGED_IN',
@@ -225,11 +236,19 @@ export default function AdminTestsPage() {
     try {
       const payload = {
         ...editingTest,
+        duration_minutes: Number(editingTest.duration_minutes) || 180,
+        total_marks: editingTest.total_marks !== undefined && editingTest.total_marks !== null ? Number(editingTest.total_marks) : 300,
+        positive_marks: editingTest.positive_marks !== undefined && editingTest.positive_marks !== null ? Number(editingTest.positive_marks) : 4,
+        negative_marks: editingTest.negative_marks !== undefined && editingTest.negative_marks !== null ? Number(editingTest.negative_marks) : 1,
         audience: editingTest.audience || 'ALL_LOGGED_IN',
         audience_courses: editingTest.audience === 'SELECTED_COURSES' ? editingTest.audience_courses || [] : [],
         audience_students: editingTest.audience === 'SELECTED_STUDENTS' ? editingTest.audience_students || [] : [],
-        start_time: editingTest.start_time ? new Date(editingTest.start_time).toISOString() : null,
-        end_time: editingTest.end_time ? new Date(editingTest.end_time).toISOString() : null,
+        start_time: editingTest.start_time && !Number.isNaN(Date.parse(editingTest.start_time))
+          ? new Date(editingTest.start_time).toISOString()
+          : null,
+        end_time: editingTest.end_time && !Number.isNaN(Date.parse(editingTest.end_time))
+          ? new Date(editingTest.end_time).toISOString()
+          : null,
         question_ids: selectedQuestionIds,
       };
 
@@ -286,11 +305,24 @@ export default function AdminTestsPage() {
     }
   };
 
-  const filteredQuestions = allQuestions.filter((q) =>
-    `${q.question_text} ${q.subject_label || ''} ${q.chapter_name || ''}`
+  const handleSaveQuickQuestion = async (payload: Partial<ModalQuestionItem>) => {
+    setIsSavingQuickQ(true);
+    try {
+      const created = await apiClient.post<QuestionItem>('/admin-panel/questions/', payload);
+      setAllQuestions((prev) => [created, ...prev]);
+      setSelectedQuestionIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]));
+      setIsQuickQModalOpen(false);
+    } finally {
+      setIsSavingQuickQ(false);
+    }
+  };
+
+  const filteredQuestions = allQuestions.filter((q) => {
+    if (qTypeFilter !== 'ALL' && q.question_type !== qTypeFilter) return false;
+    return `${q.question_text} ${q.subject_label || ''} ${q.chapter_name || ''}`
       .toLowerCase()
-      .includes(qSearch.trim().toLowerCase())
-  );
+      .includes(qSearch.trim().toLowerCase());
+  });
 
   const filteredStudents = students.filter((s) =>
     `${s.first_name || ''} ${s.last_name || ''} ${s.email} ${s.username}`
@@ -499,18 +531,73 @@ export default function AdminTestsPage() {
                   <label className="text-xs font-semibold text-slate-400">Duration (Minutes)</label>
                   <input
                     type="number"
-                    value={editingTest.duration_minutes ?? 180}
-                    onChange={(e) => setEditingTest({ ...editingTest, duration_minutes: parseInt(e.target.value, 10) || 180 })}
+                    min={1}
+                    value={editingTest.duration_minutes ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingTest({
+                        ...editingTest,
+                        duration_minutes: val === '' ? (undefined as unknown as number) : parseInt(val, 10),
+                      });
+                    }}
                     className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-400">Total Marks</label>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-400">Total Marks</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pos = Number(editingTest.positive_marks ?? 4);
+                        setEditingTest({ ...editingTest, total_marks: selectedQuestionIds.length * pos });
+                      }}
+                      className="text-[10px] text-indigo-400 hover:underline font-semibold"
+                    >
+                      Auto ({selectedQuestionIds.length}×{editingTest.positive_marks ?? 4})
+                    </button>
+                  </div>
                   <input
                     type="number"
-                    value={editingTest.total_marks ?? 300}
-                    onChange={(e) => setEditingTest({ ...editingTest, total_marks: parseInt(e.target.value, 10) || 300 })}
+                    min={0}
+                    value={editingTest.total_marks ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingTest({
+                        ...editingTest,
+                        total_marks: val === '' ? (undefined as unknown as number) : parseInt(val, 10),
+                      });
+                    }}
+                    className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-400">Positive Marks / Question (+)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={editingTest.positive_marks ?? 4}
+                    onChange={(e) =>
+                      setEditingTest({ ...editingTest, positive_marks: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-400">Negative Marks / Wrong (-)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.25"
+                    value={editingTest.negative_marks ?? 1}
+                    onChange={(e) =>
+                      setEditingTest({ ...editingTest, negative_marks: parseFloat(e.target.value) || 0 })
+                    }
                     className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
                   />
                 </div>
@@ -642,15 +729,75 @@ export default function AdminTestsPage() {
                   <label className="text-xs font-semibold text-slate-300">
                     Questions from Question Bank ({selectedQuestionIds.length} Selected)
                   </label>
-                  <div className="relative w-56">
-                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
-                    <input
-                      type="text"
-                      value={qSearch}
-                      onChange={(e) => setQSearch(e.target.value)}
-                      placeholder="Search questions..."
-                      className="w-full pl-8 pr-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
-                    />
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-48">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
+                      <input
+                        type="text"
+                        value={qSearch}
+                        onChange={(e) => setQSearch(e.target.value)}
+                        placeholder="Search questions..."
+                        className="w-full pl-8 pr-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIsQuickQModalOpen(true)}
+                      className="h-7 px-2.5 text-[11px] border-indigo-500/40 text-indigo-300 hover:bg-indigo-500/10 gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>New Question</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Question Type Filter + Bulk Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'ALL', label: 'All Types' },
+                        { id: 'SINGLE', label: 'Single Choice' },
+                        { id: 'MULTIPLE', label: 'Multiple Correct' },
+                        { id: 'NUMERICAL', label: 'Integer / Numerical' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setQTypeFilter(t.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                          qTypeFilter === t.id
+                            ? 'bg-indigo-600 text-white border-indigo-500'
+                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const filteredIds = filteredQuestions.map((q) => q.id);
+                        setSelectedQuestionIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+                      }}
+                      className="text-indigo-400 hover:underline font-semibold"
+                    >
+                      Select Filtered ({filteredQuestions.length})
+                    </button>
+                    {selectedQuestionIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedQuestionIds([])}
+                        className="text-rose-400 hover:underline font-semibold"
+                      >
+                        Clear All
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -661,7 +808,8 @@ export default function AdminTestsPage() {
                     </div>
                   ) : (
                     filteredQuestions.map((q) => {
-                      const isChecked = selectedQuestionIds.includes(q.id);
+                      const orderIdx = selectedQuestionIds.indexOf(q.id);
+                      const isChecked = orderIdx !== -1;
                       return (
                         <div
                           key={q.id}
@@ -672,11 +820,16 @@ export default function AdminTestsPage() {
                               : 'border-slate-800/80 bg-slate-900/50 hover:bg-slate-900 text-slate-300'
                           }`}
                         >
-                          <div className="pt-0.5 shrink-0">
+                          <div className="pt-0.5 shrink-0 flex items-center gap-1.5">
                             {isChecked ? (
                               <CheckSquare className="w-4 h-4 text-indigo-400" />
                             ) : (
                               <Square className="w-4 h-4 text-slate-600" />
+                            )}
+                            {isChecked && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-mono">
+                                #{orderIdx + 1}
+                              </span>
                             )}
                           </div>
                           <div className="space-y-1">
@@ -722,6 +875,18 @@ export default function AdminTestsPage() {
                 </label>
               </div>
 
+              {feedback && feedback.type === 'error' && (
+                <div className="p-3 rounded-xl text-xs flex items-center justify-between border bg-rose-500/10 border-rose-500/30 text-rose-300">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{feedback.message}</span>
+                  </div>
+                  <button type="button" onClick={() => setFeedback(null)} className="hover:opacity-75">
+                    ✕
+                  </button>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
                 <Button type="button" variant="outline" size="sm" onClick={() => setIsModalOpen(false)}>
                   Cancel
@@ -733,6 +898,19 @@ export default function AdminTestsPage() {
             </form>
           </Card>
         </div>
+      )}
+
+      {isQuickQModalOpen && (
+        <QuestionFormModal
+          isOpen={isQuickQModalOpen}
+          onClose={() => setIsQuickQModalOpen(false)}
+          onSave={handleSaveQuickQuestion}
+          editingQuestion={null}
+          treeSelection={{ level: 'ALL' }}
+          defaultType={qTypeFilter === 'ALL' ? 'SINGLE' : qTypeFilter}
+          exams={examsList}
+          isSaving={isSavingQuickQ}
+        />
       )}
     </div>
   );

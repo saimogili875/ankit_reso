@@ -479,3 +479,198 @@ class CBTTestSubmitC4Tests(TestCase):
         self.assertEqual(r_empty.data['incorrect_count'], 0)
         log_empty = QuestionAttemptLog.objects.get(attempt=att_empty, question=self.q_multi)
         self.assertEqual(log_empty.status, QuestionAttemptLog.Status.SKIPPED)
+
+    def test_exam_creation_conditions_and_student_visibility(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.academics.models import Course, Enrollment
+
+        admin = User.objects.create_user(
+            email='examadmin@adepteduverse.com',
+            username='examadmin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+        )
+        other_student = User.objects.create_user(
+            email='other.exam@adepteduverse.com',
+            username='otherexam',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        course = Course.objects.create(title='Exam Course', slug='exam-course', exam=self.exam, is_published=True)
+        Enrollment.objects.create(user=self.user, course=course, status='ACTIVE')
+
+        self.client.force_authenticate(user=admin)
+
+        # 1. ALL_LOGGED_IN published exam
+        r_all = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Exam All Students',
+                'test_type': 'MOCK',
+                'duration_minutes': 60,
+                'total_marks': 4,
+                'is_published': True,
+                'audience': 'ALL_LOGGED_IN',
+                'question_ids': [str(self.q_single.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(r_all.status_code, status.HTTP_201_CREATED)
+
+        # 2. SELECTED_COURSES published exam
+        r_course = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Exam Course Only',
+                'test_type': 'MOCK',
+                'duration_minutes': 60,
+                'total_marks': 4,
+                'is_published': True,
+                'audience': 'SELECTED_COURSES',
+                'audience_courses': [str(course.id)],
+                'question_ids': [str(self.q_single.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(r_course.status_code, status.HTTP_201_CREATED)
+
+        # 3. SELECTED_STUDENTS published exam (only self.user)
+        r_stud = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Exam Selected Student',
+                'test_type': 'MOCK',
+                'duration_minutes': 60,
+                'total_marks': 4,
+                'is_published': True,
+                'audience': 'SELECTED_STUDENTS',
+                'audience_students': [str(self.user.id)],
+                'question_ids': [str(self.q_single.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(r_stud.status_code, status.HTTP_201_CREATED)
+
+        # 4. Upcoming exam (future start_time)
+        future_start = (timezone.now() + timedelta(days=2)).isoformat()
+        r_up = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Exam Upcoming',
+                'test_type': 'MOCK',
+                'duration_minutes': 60,
+                'total_marks': 4,
+                'is_published': True,
+                'audience': 'ALL_LOGGED_IN',
+                'start_time': future_start,
+                'question_ids': [str(self.q_single.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(r_up.status_code, status.HTTP_201_CREATED)
+
+        # 5. Draft exam (is_published=False)
+        r_draft = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Exam Draft',
+                'test_type': 'MOCK',
+                'duration_minutes': 60,
+                'total_marks': 4,
+                'is_published': False,
+                'audience': 'ALL_LOGGED_IN',
+            },
+            format='json',
+        )
+        self.assertEqual(r_draft.status_code, status.HTTP_201_CREATED)
+
+        # Enrolled/targeted student sees All + Course + Selected, NOT Upcoming or Draft under available
+        self.client.force_authenticate(user=self.user)
+        r_avail = self.client.get('/api/tests/?status=available')
+        self.assertEqual(r_avail.status_code, status.HTTP_200_OK)
+        avail_titles = {t['title'] for t in (r_avail.data.get('results', r_avail.data) if isinstance(r_avail.data, dict) else r_avail.data)}
+        self.assertIn('Exam All Students', avail_titles)
+        self.assertIn('Exam Course Only', avail_titles)
+        self.assertIn('Exam Selected Student', avail_titles)
+        self.assertNotIn('Exam Upcoming', avail_titles)
+        self.assertNotIn('Exam Draft', avail_titles)
+
+        r_up_list = self.client.get('/api/tests/?status=upcoming')
+        up_titles = {t['title'] for t in (r_up_list.data.get('results', r_up_list.data) if isinstance(r_up_list.data, dict) else r_up_list.data)}
+        self.assertIn('Exam Upcoming', up_titles)
+
+        # Other student sees ONLY Exam All Students (cannot see or start Course Only or Selected Student)
+        self.client.force_authenticate(user=other_student)
+        r_other = self.client.get('/api/tests/?status=available')
+        other_titles = {t['title'] for t in (r_other.data.get('results', r_other.data) if isinstance(r_other.data, dict) else r_other.data)}
+        self.assertIn('Exam All Students', other_titles)
+        self.assertNotIn('Exam Course Only', other_titles)
+        self.assertNotIn('Exam Selected Student', other_titles)
+
+        r_start_forbidden = self.client.post(f"/api/tests/{r_course.data['id']}/start/")
+        self.assertEqual(r_start_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tough_mixed_exam_boundaries_and_invalid_question_ids(self):
+        import uuid as _uuid
+
+        admin = User.objects.create_user(
+            email='toughadmin@adepteduverse.com',
+            username='toughadmin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+        )
+        self.client.force_authenticate(user=admin)
+
+        # Invalid question_id returns 400 (never 500 IntegrityError)
+        r_bad_q = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Bad Q Exam',
+                'test_type': 'MOCK',
+                'duration_minutes': 30,
+                'total_marks': 4,
+                'question_ids': [str(_uuid.uuid4())],
+            },
+            format='json',
+        )
+        self.assertEqual(r_bad_q.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Numerical question with 0.0 lower bound and 10.5 upper bound + non-numeric answer test
+        self.q_num.numerical_lower_bound = Decimal('0.0')
+        self.q_num.numerical_upper_bound = Decimal('10.5')
+        self.q_num.save()
+
+        self.client.force_authenticate(user=self.user)
+        # Mixed submit: single correct (+4), num="0" exact boundary (+4), multi partial (-1) => score = 7.0
+        att1 = TestAttempt.objects.create(user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS)
+        r1 = self.client.post(
+            f'/api/tests/attempts/{att1.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_single.id): str(self.opt_single_correct.id),
+                    str(self.q_num.id): '0',
+                    str(self.q_multi.id): [str(self.opt_multi_1.id)],
+                },
+                'time_taken_seconds': 120,
+            },
+            format='json',
+        )
+        self.assertIn(r1.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r1.data['correct_count'], 2)
+        self.assertEqual(r1.data['incorrect_count'], 1)
+        self.assertEqual(r1.data['score'], 7.0)
+
+        # Non-numeric string for NUMERICAL does not crash and scores incorrect
+        att2 = TestAttempt.objects.create(user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS)
+        r2 = self.client.post(
+            f'/api/tests/attempts/{att2.id}/submit/',
+            {
+                'answers': {str(self.q_num.id): 'not-a-number'},
+                'time_taken_seconds': 10,
+            },
+            format='json',
+        )
+        self.assertIn(r2.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r2.data['correct_count'], 0)
+        self.assertEqual(r2.data['incorrect_count'], 1)

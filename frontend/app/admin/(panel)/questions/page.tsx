@@ -530,8 +530,8 @@ function AdminQuestionsContent() {
 
       {/* MAIN TWO-COLUMN WORKSPACE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* DESKTOP LEFT TREE COLUMN (3.5 / 12) */}
-        <div className="hidden lg:block lg:col-span-4 xl:col-span-3 sticky top-4 max-h-[calc(100vh-6rem)]">
+        {/* DESKTOP LEFT TREE COLUMN (4 / 12) */}
+        <div className="hidden lg:block lg:col-span-4 xl:col-span-4 sticky top-4 max-h-[calc(100vh-6rem)]">
           <QuestionTree
             tree={tree}
             selection={treeSelection}
@@ -567,8 +567,8 @@ function AdminQuestionsContent() {
           </div>
         )}
 
-        {/* RIGHT QUESTIONS LIST & TOOLBAR (8.5 / 12) */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+        {/* RIGHT QUESTIONS LIST & TOOLBAR (8 / 12) */}
+        <div className="lg:col-span-8 xl:col-span-8 space-y-4">
           {/* TOP STICKY TAB BAR */}
           <QuestionTypeTabs
             activeTab={activeTypeTab}

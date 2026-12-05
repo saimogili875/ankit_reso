@@ -1476,7 +1476,18 @@ class AdminTestSerializer(serializers.ModelSerializer):
         if audience_students is not None:
             test.audience_students.set(audience_students)
         if q_ids:
-            for idx, qid in enumerate(q_ids):
+            seen_q = set()
+            ordered_q_ids = []
+            for qid in q_ids:
+                sq = str(qid).strip()
+                if sq and sq not in seen_q:
+                    seen_q.add(sq)
+                    ordered_q_ids.append(sq)
+            existing_ids = set(str(x) for x in Question.objects.filter(id__in=ordered_q_ids).values_list('id', flat=True))
+            missing = [qid for qid in ordered_q_ids if qid not in existing_ids]
+            if missing:
+                raise serializers.ValidationError({'question_ids': f'Invalid question id(s): {", ".join(missing)}'})
+            for idx, qid in enumerate(ordered_q_ids):
                 TestQuestion.objects.create(
                     test=test, question_id=qid, order=idx + 1,
                     positive_marks=pos, negative_marks=neg
@@ -1501,13 +1512,24 @@ class AdminTestSerializer(serializers.ModelSerializer):
             instance.audience_students.set(audience_students)
 
         if has_q_ids:
+            seen_q = set()
+            ordered_q_ids = []
+            for qid in (q_ids or []):
+                sq = str(qid).strip()
+                if sq and sq not in seen_q:
+                    seen_q.add(sq)
+                    ordered_q_ids.append(sq)
+            if ordered_q_ids:
+                existing_ids = set(str(x) for x in Question.objects.filter(id__in=ordered_q_ids).values_list('id', flat=True))
+                missing = [qid for qid in ordered_q_ids if qid not in existing_ids]
+                if missing:
+                    raise serializers.ValidationError({'question_ids': f'Invalid question id(s): {", ".join(missing)}'})
             instance.test_questions.all().delete()
-            if q_ids:
-                for idx, qid in enumerate(q_ids):
-                    TestQuestion.objects.create(
-                        test=instance, question_id=qid, order=idx + 1,
-                        positive_marks=pos, negative_marks=neg
-                    )
+            for idx, qid in enumerate(ordered_q_ids):
+                TestQuestion.objects.create(
+                    test=instance, question_id=qid, order=idx + 1,
+                    positive_marks=pos, negative_marks=neg
+                )
         return instance
 
 
