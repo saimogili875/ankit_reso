@@ -268,6 +268,7 @@ export default function LearnPage() {
     apiClient.get<{
       video_id?: string;
       manifest_url?: string;
+      fallback_url?: string;
       vtt_url?: string;
       poster_url?: string;
       youtube_video_id?: string;
@@ -282,7 +283,11 @@ export default function LearnPage() {
     }>(`/content/lectures/${activeLecture.id}/playback/`)
       .then((data) => {
         if (!isMounted) return;
-        setPlaybackData(data);
+        const resolvedManifestUrl = data.manifest_url || data.fallback_url;
+        setPlaybackData({
+          ...data,
+          manifest_url: resolvedManifestUrl,
+        });
         setLiked(Boolean(data.user_liked));
         setLikesCount(data.likes_count || 0);
         if (data.completed) {
@@ -290,18 +295,18 @@ export default function LearnPage() {
         }
         if (data.status === 'FAILED' || data.playback_state === 'failed') {
           setVideoError(data.error_message || 'Video processing failed. Please contact support.');
-        } else if (data.playback_state === 'streaming_not_configured') {
+        } else if (data.playback_state === 'streaming_not_configured' && !resolvedManifestUrl) {
           setVideoError('Video streaming is not configured yet. Please contact support.');
         } else if (
           (data.playback_state === 'processing' ||
             data.status === 'QUEUED' ||
             data.status === 'UPLOADED' ||
             data.status === 'PROCESSING') &&
-          !data.manifest_url &&
+          !resolvedManifestUrl &&
           !data.youtube_video_id
         ) {
           setVideoError('This video is being processed. Please check back soon.');
-        } else if (!data.manifest_url && !data.youtube_video_id) {
+        } else if (!resolvedManifestUrl && !data.youtube_video_id) {
           setVideoError('No playable stream is linked to this lecture yet.');
         }
         const commentTarget = data.video_id || activeLecture.id;

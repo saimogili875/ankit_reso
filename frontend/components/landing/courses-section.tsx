@@ -61,9 +61,16 @@ export interface PricingCardData {
   name?: string;
   tagline: string;
   badge: string;
+  subtitle?: string;
+  access_label?: string;
+  highlight_title?: string;
+  highlight_price?: string;
+  image_url?: string;
   rotate_seconds: number;
   cta_label: string;
   cta_url: string;
+  secondary_cta_label?: string;
+  secondary_cta_url?: string;
   order: number;
   courses: CourseData[];
   features: FeatureData[];
@@ -665,7 +672,7 @@ export function CoursesSection() {
             >
               <div>
                 {schoolCard.badge && <div className="course-badge">{schoolCard.badge}</div>}
-                <div className="course-type">Foundation &amp; Olympiad</div>
+                <div className="course-type">{schoolCard.subtitle || 'Foundation & Olympiad'}</div>
                 <h3>{schoolCard.title}</h3>
                 <p className="course-desc">{schoolCard.tagline}</p>
 
@@ -768,8 +775,16 @@ export function CoursesSection() {
               </div>
 
               {/* Card Footer CTA */}
-              <div className="course-footer mt-6">
+              <div className="course-footer mt-6 space-y-2">
                 {renderPrimaryCta(schoolCard, 'Select Class (VI to X)', 'btn-primary', () => scrollToClassSelector('X'))}
+                {schoolCard.secondary_cta_label && schoolCard.secondary_cta_url && (
+                  <Link
+                    href={schoolCard.secondary_cta_url}
+                    className="landing-btn btn-glass btn-sm w-full text-center flex items-center justify-center gap-2"
+                  >
+                    <span>{schoolCard.secondary_cta_label}</span>
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -781,7 +796,7 @@ export function CoursesSection() {
             <div className="course-card featured flex flex-col justify-between">
               <div>
                 {seniorCard.badge && <div className="course-badge">{seniorCard.badge}</div>}
-                <div className="course-type">JEE Main &amp; Advanced Comprehensive</div>
+                <div className="course-type">{seniorCard.subtitle || 'JEE Main & Advanced Comprehensive'}</div>
                 <h3>{seniorCard.title}</h3>
                 <p className="course-desc">{seniorCard.tagline}</p>
 
@@ -790,24 +805,26 @@ export function CoursesSection() {
                   <Clock className="w-5 h-5 text-amber-400 shrink-0" />
                   <div className="schedule-text-group">
                     <span className="schedule-sub">Access Mode</span>
-                    <span className="schedule-main">Self-Paced 24/7 + WhatsApp Doubt Desk</span>
+                    <span className="schedule-main">{seniorCard.access_label || 'Self-Paced 24/7 + WhatsApp Doubt Desk'}</span>
                   </div>
                 </div>
 
                 {/* Fixed Image */}
                 <div className="relative w-full rounded-2xl overflow-hidden mt-4 border border-white/10 bg-slate-950/60 shadow-lg aspect-[16/10]">
                   <Image
-                    src={seniorCard.courses?.[0]?.image || '/images/ankit/ankit-teacher.webp'}
-                    alt="Class 11 and 12 Course"
+                    src={seniorCard.image_url || seniorCard.courses?.[0]?.image || '/images/ankit/ankit-teacher.webp'}
+                    alt={seniorCard.highlight_title || seniorCard.title || 'Class 11 and 12 Course'}
                     fill
                     className="object-cover"
                     sizes="(max-width: 768px) 100vw, 33vw"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/40 to-transparent" />
                   <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
-                    <span className="text-sm font-extrabold text-white drop-shadow">Class 11 &amp; 12 Masterclass</span>
+                    <span className="text-sm font-extrabold text-white drop-shadow">
+                      {seniorCard.highlight_title || 'Class 11 & 12 Masterclass'}
+                    </span>
                     <span className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-md">
-                      ₹5,500
+                      {seniorCard.highlight_price || '₹5,500'}
                     </span>
                   </div>
                 </div>
@@ -827,13 +844,13 @@ export function CoursesSection() {
               <div className="course-footer mt-6 space-y-2">
                 {renderPrimaryCta(seniorCard, 'View Class XI & XII Details', 'btn-gold', () => scrollToClassSelector('XI'))}
                 <a
-                  href="https://wa.me/919382557693?text=Hi%2C%20I%20want%20fee%20details%20and%20enrolment%20for%20the%20Class%2011%2F12%20course"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={seniorCard.secondary_cta_url || 'https://wa.me/919382557693?text=Hi%2C%20I%20want%20fee%20details%20and%20enrolment%20for%20the%20Class%2011%2F12%20course'}
+                  target={(seniorCard.secondary_cta_url || 'https://').startsWith('http') ? '_blank' : undefined}
+                  rel={(seniorCard.secondary_cta_url || 'https://').startsWith('http') ? 'noopener noreferrer' : undefined}
                   className="landing-btn btn-glass btn-sm w-full text-center flex items-center justify-center gap-2"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Ask on WhatsApp</span>
+                  <span>{seniorCard.secondary_cta_label || 'Ask on WhatsApp'}</span>
                 </a>
               </div>
             </div>
@@ -846,7 +863,7 @@ export function CoursesSection() {
             <div className="course-card flex flex-col justify-between">
               <div>
                 {dropperCard.badge && <div className="course-badge">{dropperCard.badge}</div>}
-                <div className="course-type">Full-Year Accelerator</div>
+                <div className="course-type">{dropperCard.subtitle || 'Full-Year Accelerator'}</div>
                 <h3>{dropperCard.title}</h3>
                 <p className="course-desc">{dropperCard.tagline}</p>
 
@@ -855,24 +872,26 @@ export function CoursesSection() {
                   <Clock className="w-5 h-5 text-amber-400 shrink-0" />
                   <div className="schedule-text-group">
                     <span className="schedule-sub">Access Mode</span>
-                    <span className="schedule-main">Self-Paced 24/7 + WhatsApp Doubt Desk</span>
+                    <span className="schedule-main">{dropperCard.access_label || 'Self-Paced 24/7 + WhatsApp Doubt Desk'}</span>
                   </div>
                 </div>
 
                 {/* Fixed Image */}
                 <div className="relative w-full rounded-2xl overflow-hidden mt-4 border border-white/10 bg-slate-950/60 shadow-lg aspect-[16/10]">
                   <Image
-                    src={dropperCard.courses?.[0]?.image || '/images/ankit/ankit-thumbsup.webp'}
-                    alt="Dropper Course"
+                    src={dropperCard.image_url || dropperCard.courses?.[0]?.image || '/images/ankit/ankit-thumbsup.webp'}
+                    alt={dropperCard.highlight_title || dropperCard.title || 'Dropper Course'}
                     fill
                     className="object-cover"
                     sizes="(max-width: 768px) 100vw, 33vw"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/40 to-transparent" />
                   <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
-                    <span className="text-sm font-extrabold text-white drop-shadow">Complete XI + XII Syllabus</span>
+                    <span className="text-sm font-extrabold text-white drop-shadow">
+                      {dropperCard.highlight_title || 'Complete XI + XII Syllabus'}
+                    </span>
                     <span className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-md">
-                      ₹9,999
+                      {dropperCard.highlight_price || '₹9,999'}
                     </span>
                   </div>
                 </div>
@@ -892,11 +911,11 @@ export function CoursesSection() {
               <div className="course-footer mt-6 space-y-2">
                 {renderPrimaryCta(dropperCard, 'Enroll via WhatsApp Desk', 'btn-primary')}
                 <Link
-                  href="/books"
+                  href={dropperCard.secondary_cta_url || '/books'}
                   className="landing-btn btn-glass btn-sm w-full text-center flex items-center justify-center gap-2"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>Browse Official Books</span>
+                  <span>{dropperCard.secondary_cta_label || 'Browse Official Books'}</span>
                 </Link>
               </div>
             </div>
@@ -909,9 +928,44 @@ export function CoursesSection() {
             <div key={card.id} className="course-card flex flex-col justify-between">
               <div>
                 {card.badge && <div className="course-badge">{card.badge}</div>}
-                {card.badge && <div className="course-type">{card.badge}</div>}
+                {(card.subtitle || card.badge) && <div className="course-type">{card.subtitle || card.badge}</div>}
                 <h3>{card.title}</h3>
                 <p className="course-desc">{card.tagline}</p>
+
+                {card.access_label && (
+                  <div className="course-schedule-chip mt-4">
+                    <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+                    <div className="schedule-text-group">
+                      <span className="schedule-sub">Access Mode</span>
+                      <span className="schedule-main">{card.access_label}</span>
+                    </div>
+                  </div>
+                )}
+
+                {(card.image_url || card.highlight_title || card.highlight_price) && (
+                  <div className="relative w-full rounded-2xl overflow-hidden mt-4 border border-white/10 bg-slate-950/60 shadow-lg aspect-[16/10]">
+                    {card.image_url && (
+                      <Image
+                        src={card.image_url}
+                        alt={card.highlight_title || card.title}
+                        fill
+                        className="object-cover"
+                        sizes="(max-width: 768px) 100vw, 33vw"
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/40 to-transparent" />
+                    <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
+                      <span className="text-sm font-extrabold text-white drop-shadow">
+                        {card.highlight_title || card.title}
+                      </span>
+                      {card.highlight_price && (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-md">
+                          {card.highlight_price}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <ul className="course-features mt-5 pt-4 border-t border-white/10">
                   {(card.features || []).map((feat, idx) => (
@@ -923,8 +977,16 @@ export function CoursesSection() {
                 </ul>
               </div>
 
-              <div className="course-footer mt-6">
+              <div className="course-footer mt-6 space-y-2">
                 {renderPrimaryCta(card, 'Explore Courses', 'btn-primary')}
+                {card.secondary_cta_label && card.secondary_cta_url && (
+                  <Link
+                    href={card.secondary_cta_url}
+                    className="landing-btn btn-glass btn-sm w-full text-center flex items-center justify-center gap-2"
+                  >
+                    <span>{card.secondary_cta_label}</span>
+                  </Link>
+                )}
               </div>
             </div>
           ))}

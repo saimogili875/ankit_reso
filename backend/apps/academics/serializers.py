@@ -136,8 +136,10 @@ class CourseCategoryPublicSerializer(serializers.ModelSerializer):
         model = CourseCategory
         fields = [
             'id', 'slug', 'name', 'tagline', 'badge',
-            'rotate_seconds', 'cta_label', 'cta_url', 'order',
-            'courses', 'features'
+            'subtitle', 'access_label', 'highlight_title', 'highlight_price', 'image_url',
+            'rotate_seconds', 'cta_label', 'cta_url',
+            'secondary_cta_label', 'secondary_cta_url',
+            'order', 'courses', 'features'
         ]
 
     def get_courses(self, obj):

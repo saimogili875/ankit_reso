@@ -191,6 +191,16 @@ class LecturePlaybackView(APIView):
         from .streaming import build_playback_urls
         stream_data = build_playback_urls(video, user)
 
+        fallback_url = None
+        if (
+            not stream_data.get('manifest_url')
+            and not video.youtube_video_id
+            and video.status != Video.Status.FAILED
+        ):
+            media_key = video.r2_object_key or video.original_key or ''
+            if media_key:
+                fallback_url = storage_service.get_secure_video_url(media_key)
+
         return Response({
             'video_id': str(video.id),
             'lecture_id': str(lecture.id) if lecture else None,
@@ -203,6 +213,7 @@ class LecturePlaybackView(APIView):
             'error_message': video.error_message,
             'youtube_video_id': video.youtube_video_id,
             'manifest_url': stream_data['manifest_url'],
+            'fallback_url': fallback_url,
             'vtt_url': stream_data['vtt_url'],
             'poster_url': stream_data['poster_url'],
             'token': stream_data['token'],
