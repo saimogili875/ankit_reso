@@ -160,13 +160,7 @@ export function HlsVideoPlayer({
         completed: pct >= 90.0,
       };
 
-      if (forceKeepalive && typeof navigator !== 'undefined' && navigator.sendBeacon) {
-        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-        const beaconUrl = `${API_BASE}/progress/video/`;
-        navigator.sendBeacon(beaconUrl, blob);
-      } else {
-        apiClient.post('/progress/video/', payload).catch(() => {});
-      }
+      apiClient.post('/progress/video/', payload).catch(() => {});
     },
     [videoId, lectureId, duration, onProgressUpdate]
   );
@@ -234,10 +228,21 @@ export function HlsVideoPlayer({
       .catch(() => {});
   }, [vttUrl]);
 
+  const [activeManifestUrl, setActiveManifestUrl] = useState<string | undefined>(manifestUrl);
+  const autoRetriedRef = useRef(false);
+
+  useEffect(() => {
+    setActiveManifestUrl(manifestUrl);
+    autoRetriedRef.current = false;
+  }, [manifestUrl]);
+
   // 6. Initialize HLS.js or Native Video
   const initPlayer = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !manifestUrl) return;
+    if (!video || !activeManifestUrl) return () => {};
+
+    const controller = new AbortController();
+    const { signal } = controller;
 
     setIsLoading(true);
     setErrorMsg(null);
@@ -250,7 +255,47 @@ export function HlsVideoPlayer({
       hlsRef.current = null;
     }
 
-    const isHlsStream = manifestUrl.includes('.m3u8');
+    const isHlsStream = activeManifestUrl.includes('.m3u8');
+
+    const attachNativeVideo = (urlToPlay: string) => {
+      video.src = urlToPlay;
+      video.load();
+      video.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (signal.aborted) return;
+          setIsLoading(false);
+          if (!resumeInitializedRef.current && initialPositionSeconds > 0) {
+            video.currentTime = initialPositionSeconds;
+            resumeInitializedRef.current = true;
+          }
+        },
+        { once: true, signal }
+      );
+      video.addEventListener(
+        'error',
+        async () => {
+          if (signal.aborted || !video.getAttribute('src')) return;
+          if (lectureId && !autoRetriedRef.current) {
+            autoRetriedRef.current = true;
+            try {
+              const refreshed = await apiClient.get<{ manifest_url?: string; fallback_url?: string }>(
+                `/content/lectures/${lectureId}/playback/`
+              );
+              const freshUrl = refreshed.manifest_url || refreshed.fallback_url;
+              if (freshUrl && freshUrl !== urlToPlay && !signal.aborted) {
+                setActiveManifestUrl(freshUrl);
+                return;
+              }
+            } catch {}
+          }
+          if (signal.aborted) return;
+          setErrorMsg('Failed to load video stream. Please check your connection or retry.');
+          setIsLoading(false);
+        },
+        { once: true, signal }
+      );
+    };
 
     if (isHlsStream && Hls.isSupported()) {
       const hls = new Hls({
@@ -263,7 +308,7 @@ export function HlsVideoPlayer({
       });
 
       hlsRef.current = hls;
-      hls.loadSource(manifestUrl);
+      hls.loadSource(activeManifestUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
@@ -296,6 +341,10 @@ export function HlsVideoPlayer({
             case Hls.ErrorTypes.NETWORK_ERROR:
               if (data.response && data.response.code === 403) {
                 setErrorMsg('Playback token expired. Please refresh the page to obtain a fresh token.');
+              } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                hls.destroy();
+                hlsRef.current = null;
+                attachNativeVideo(activeManifestUrl);
               } else {
                 hls.startLoad();
               }
@@ -305,54 +354,62 @@ export function HlsVideoPlayer({
               break;
             default:
               hls.destroy();
-              setErrorMsg('A fatal playback error occurred. Please try again.');
+              if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                hlsRef.current = null;
+                attachNativeVideo(activeManifestUrl);
+              } else {
+                setErrorMsg('A fatal playback error occurred. Please try again.');
+              }
               break;
           }
         }
       });
     } else if (!isHlsStream || video.canPlayType('application/vnd.apple.mpegurl')) {
       // Direct MP4/WebM presigned playback OR native Safari iOS HLS playback
-      video.src = manifestUrl;
-      video.addEventListener('loadedmetadata', () => {
-        setIsLoading(false);
-        if (!resumeInitializedRef.current && initialPositionSeconds > 0) {
-          video.currentTime = initialPositionSeconds;
-          resumeInitializedRef.current = true;
-        }
-      }, { once: true });
-      video.addEventListener('error', () => {
-        setErrorMsg('Failed to load video stream. Please check your connection or retry.');
-        setIsLoading(false);
-      }, { once: true });
+      attachNativeVideo(activeManifestUrl);
     } else {
       setErrorMsg('Your browser does not support HLS video streaming.');
       setIsLoading(false);
     }
-  }, [manifestUrl, initialPositionSeconds]);
 
-  const handleRetry = useCallback(async () => {
-    setErrorMsg(null);
-    if (lectureId) {
-      try {
-        const data = await apiClient.get<{ manifest_url?: string }>(`/content/lectures/${lectureId}/playback/`);
-        if (data.manifest_url && hlsRef.current) {
-          hlsRef.current.loadSource(data.manifest_url);
-          hlsRef.current.startLoad();
-          return;
-        }
-      } catch {}
-    }
-    initPlayer();
-  }, [lectureId, initPlayer]);
-
-  useEffect(() => {
-    initPlayer();
     return () => {
+      controller.abort();
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      video.removeAttribute('src');
     };
+  }, [activeManifestUrl, initialPositionSeconds, lectureId]);
+
+  const handleRetry = useCallback(async () => {
+    setErrorMsg(null);
+    autoRetriedRef.current = false;
+    if (lectureId) {
+      try {
+        const data = await apiClient.get<{ manifest_url?: string; fallback_url?: string }>(
+          `/content/lectures/${lectureId}/playback/`
+        );
+        const freshUrl = data.manifest_url || data.fallback_url;
+        if (freshUrl) {
+          if (freshUrl.includes('.m3u8') && hlsRef.current) {
+            hlsRef.current.loadSource(freshUrl);
+            hlsRef.current.startLoad();
+            return;
+          }
+          if (freshUrl !== activeManifestUrl) {
+            setActiveManifestUrl(freshUrl);
+            return;
+          }
+        }
+      } catch {}
+    }
+    initPlayer();
+  }, [lectureId, activeManifestUrl, initPlayer]);
+
+  useEffect(() => {
+    const cleanup = initPlayer();
+    return cleanup;
   }, [initPlayer]);
 
   // 7. Video DOM Event Listeners

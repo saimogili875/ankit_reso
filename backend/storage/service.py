@@ -27,7 +27,19 @@ class StorageService:
             full_key = file_key
         else:
             full_key = f"{self.PREFIX_VIDEOS}{file_key}"
-        return self.provider.generate_presigned_url(full_key, expiration=expiration_seconds)
+        lower_key = full_key.lower().split('?')[0]
+        content_type = None
+        if lower_key.endswith(('.mp4', '.m4v')):
+            content_type = 'video/mp4'
+        elif lower_key.endswith('.webm'):
+            content_type = 'video/webm'
+        elif lower_key.endswith('.mov'):
+            content_type = 'video/quicktime'
+        elif lower_key.endswith('.m3u8'):
+            content_type = 'application/vnd.apple.mpegurl'
+        return self.provider.generate_presigned_url(
+            full_key, expiration=expiration_seconds, content_type=content_type
+        )
 
     def get_material_download_url(self, file_key: str, expiration_seconds: int = 1800) -> Optional[str]:
         """Generates a secure presigned URL for downloading PDF study materials."""
