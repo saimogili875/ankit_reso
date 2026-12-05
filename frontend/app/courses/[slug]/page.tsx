@@ -112,6 +112,7 @@ interface CourseContentPayload {
 interface LecturePlaybackPayload {
   video_id?: string;
   manifest_url?: string;
+  fallback_url?: string;
   vtt_url?: string;
   poster_url?: string;
   youtube_video_id?: string;
@@ -282,7 +283,10 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     setIsLoadingPlayback(true);
     try {
       const res = await apiClient.get<LecturePlaybackPayload>(`/content/lectures/${lec.id}/playback/`);
-      setPlayback(res);
+      setPlayback({
+        ...res,
+        manifest_url: res.manifest_url || res.fallback_url,
+      });
     } catch (err) {
       setFeedback({ type: 'error', message: err instanceof ApiError ? err.message : 'Could not load video.' });
       setPlayingLecture(null);
