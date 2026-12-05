@@ -240,6 +240,45 @@ class TestStartView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+def _normalise_selected_options(ans_val) -> list:
+    """
+    Normalises ANY answer shape (list, dict with selected_options, comma string, empty)
+    into an ordered, de-duplicated list of option-id strings.
+    """
+    if ans_val is None:
+        return []
+    if isinstance(ans_val, dict):
+        if 'selected_options' in ans_val and ans_val['selected_options'] is not None:
+            raw_items = ans_val['selected_options']
+        else:
+            raw_items = ans_val.get('text_answer', '')
+    else:
+        raw_items = ans_val
+
+    tokens = []
+    if isinstance(raw_items, (list, tuple)):
+        for item in raw_items:
+            if item is None:
+                continue
+            for part in str(item).split(','):
+                s = part.strip()
+                if s:
+                    tokens.append(s)
+    else:
+        for part in str(raw_items).split(','):
+            s = part.strip()
+            if s:
+                tokens.append(s)
+
+    seen = set()
+    ordered = []
+    for tok in tokens:
+        if tok not in seen:
+            seen.add(tok)
+            ordered.append(tok)
+    return ordered
+
+
 class TestEventLogView(APIView):
     """
     Real-time interaction logger for the CBT interface:
@@ -257,7 +296,11 @@ class TestEventLogView(APIView):
 
         question_id = request.data.get('question_id')
         event_type = request.data.get('event_type') # 'visit', 'answer', 'clear', 'mark_review'
-        selected_answer = str(request.data.get('selected_answer', '') or '').strip()
+        raw_selected = request.data.get('selected_answer', '')
+        if isinstance(raw_selected, (list, dict)):
+            selected_answer = ','.join(_normalise_selected_options(raw_selected))
+        else:
+            selected_answer = str(raw_selected or '').strip()
         time_delta = max(0, int(request.data.get('time_spent_delta', 0)))
 
         if not question_id:
@@ -398,8 +441,13 @@ class TestSubmitView(APIView):
                     ans_val = final_answers[q.id]
                 else:
                     ans_val = ''
+                is_multiple = q.question_type == Question.QuestionType.MULTIPLE_CHOICE
                 sel_opts = []
-                if isinstance(ans_val, dict):
+                picked_ids = []
+                if is_multiple:
+                    picked_ids = _normalise_selected_options(ans_val)
+                    user_ans = ','.join(picked_ids)
+                elif isinstance(ans_val, dict):
                     sel_opts = ans_val.get('selected_options', [])
                     raw_text = ans_val.get('text_answer')
                     user_ans = str(sel_opts[0]) if sel_opts else ('' if raw_text is None else str(raw_text).strip())
@@ -426,7 +474,7 @@ class TestSubmitView(APIView):
                     if 'status' in ans_val and ans_val['status']:
                         log.status = ans_val['status']
 
-                if user_ans == '' and not sel_opts:
+                if (is_multiple and not picked_ids) or (not is_multiple and user_ans == '' and not sel_opts):
                     log.is_correct = False
                     log.marks_awarded = Decimal('0.0')
                     log.status = QuestionAttemptLog.Status.SKIPPED
@@ -447,10 +495,9 @@ class TestSubmitView(APIView):
                     except (ValueError, TypeError):
                         is_correct = False
 
-                elif q.question_type == Question.QuestionType.MULTIPLE_CHOICE:
+                elif is_multiple:
                     correct_ids = set(str(opt.id) for opt in q.options.all() if opt.is_correct)
-                    candidate_ids = set(str(x) for x in sel_opts) if sel_opts else ({user_ans} if user_ans else set())
-                    is_correct = bool(correct_ids and candidate_ids == correct_ids)
+                    is_correct = bool(correct_ids and set(picked_ids) == correct_ids)
 
                 else:
                     # Single choice MCQ
