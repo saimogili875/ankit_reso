@@ -85,8 +85,15 @@ interface CategoryOption {
   slug?: string;
   tagline?: string;
   badge?: string;
+  subtitle?: string;
+  access_label?: string;
+  highlight_title?: string;
+  highlight_price?: string;
+  image_url?: string;
   cta_label?: string;
   cta_url?: string;
+  secondary_cta_label?: string;
+  secondary_cta_url?: string;
   order?: number;
   is_published?: boolean;
   features?: CourseFeatureItem[];
@@ -2704,8 +2711,15 @@ function AdminCoursesWorkspace() {
                         slug: (editingCat.slug || editingCat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, ''),
                         tagline: editingCat.tagline || '',
                         badge: editingCat.badge || '',
+                        subtitle: editingCat.subtitle || '',
+                        access_label: editingCat.access_label || '',
+                        highlight_title: editingCat.highlight_title || '',
+                        highlight_price: editingCat.highlight_price || '',
+                        image_url: editingCat.image_url || '',
                         cta_label: editingCat.cta_label || '',
                         cta_url: editingCat.cta_url || '',
+                        secondary_cta_label: editingCat.secondary_cta_label || '',
+                        secondary_cta_url: editingCat.secondary_cta_url || '',
                         order: Number(editingCat.order || 0),
                         is_published: editingCat.is_published ?? true,
                       };
@@ -2769,12 +2783,22 @@ function AdminCoursesWorkspace() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">Top Badge</label>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Top Pill Badge</label>
                       <input
                         type="text"
                         value={editingCat.badge || ''}
                         onChange={(e) => setEditingCat({ ...editingCat, badge: e.target.value })}
-                        placeholder="e.g. FOUNDATION & OLYMPIAD"
+                        placeholder="e.g. SCHOOL FRIENDLY · FOUNDATION"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Blue Subtitle / Type Label</label>
+                      <input
+                        type="text"
+                        value={editingCat.subtitle || ''}
+                        onChange={(e) => setEditingCat({ ...editingCat, subtitle: e.target.value })}
+                        placeholder="e.g. FOUNDATION & OLYMPIAD or JEE MAIN & ADVANCED"
                         className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
                       />
                     </div>
@@ -3008,6 +3032,73 @@ function AdminCoursesWorkspace() {
                         </label>
                       </div>
                     </div>
+
+                    {/* Optional Card Chip, Image Caption & Secondary Button */}
+                    <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+                      <label className="block text-xs font-semibold text-slate-300">Access Mode, Card Image &amp; Secondary Button (Optional)</label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Access Mode Chip</label>
+                          <input
+                            type="text"
+                            value={editingCat.access_label || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, access_label: e.target.value })}
+                            placeholder="Self-Paced 24/7 + WhatsApp Doubt Desk"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Card Image URL</label>
+                          <input
+                            type="text"
+                            value={editingCat.image_url || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, image_url: e.target.value })}
+                            placeholder="/images/ankit/ankit-hero.webp"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Image Overlay Title</label>
+                          <input
+                            type="text"
+                            value={editingCat.highlight_title || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, highlight_title: e.target.value })}
+                            placeholder="e.g. Class 11 & 12 Masterclass"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Image Price Pill</label>
+                          <input
+                            type="text"
+                            value={editingCat.highlight_price || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, highlight_price: e.target.value })}
+                            placeholder="e.g. ₹5,500"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Secondary Button Text</label>
+                          <input
+                            type="text"
+                            value={editingCat.secondary_cta_label || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, secondary_cta_label: e.target.value })}
+                            placeholder="e.g. Ask on WhatsApp or Browse Official Books"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Secondary Button URL</label>
+                          <input
+                            type="text"
+                            value={editingCat.secondary_cta_url || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, secondary_cta_url: e.target.value })}
+                            placeholder="/books or https://wa.me/..."
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="flex justify-between items-center gap-2 pt-3 border-t border-slate-800">
@@ -3055,9 +3146,9 @@ function AdminCoursesWorkspace() {
                     )}
 
                     <div>
-                      {editingCat.badge && (
+                      {(editingCat.subtitle || editingCat.badge) && (
                         <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400 mb-1.5">
-                          {editingCat.badge}
+                          {editingCat.subtitle || editingCat.badge}
                         </div>
                       )}
                       <h4 className="text-xl font-extrabold text-white leading-snug">
@@ -3066,6 +3157,28 @@ function AdminCoursesWorkspace() {
                       <p className="text-xs text-slate-300 mt-2 leading-relaxed">
                         {editingCat.tagline || 'Your category tagline will appear here on the landing page.'}
                       </p>
+
+                      {editingCat.access_label && (
+                        <div className="mt-3 rounded-xl bg-slate-900/80 border border-white/10 px-3 py-2">
+                          <div className="text-[9px] uppercase tracking-wider text-slate-400">Access Mode</div>
+                          <div className="text-[11px] font-semibold text-white">{editingCat.access_label}</div>
+                        </div>
+                      )}
+
+                      {(editingCat.image_url || editingCat.highlight_title || editingCat.highlight_price) && (
+                        <div className="relative rounded-2xl overflow-hidden mt-3 border border-white/10 bg-slate-900 h-28 flex items-end p-3">
+                          <div className="relative z-10 w-full flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-white truncate">
+                              {editingCat.highlight_title || editingCat.name || 'Course Preview'}
+                            </span>
+                            {editingCat.highlight_price && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] shrink-0">
+                                {editingCat.highlight_price}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Preview Features */}
                       <ul className="mt-5 pt-4 border-t border-white/10 space-y-2.5">
@@ -3090,6 +3203,11 @@ function AdminCoursesWorkspace() {
                         <span>{editingCat.cta_label || 'Explore Courses'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </div>
+                      {editingCat.secondary_cta_label && (
+                        <div className="w-full py-2 px-4 rounded-full bg-white/5 border border-white/15 text-slate-200 text-[11px] font-semibold text-center">
+                          {editingCat.secondary_cta_label}
+                        </div>
+                      )}
                       <p className="text-[10px] text-slate-400 text-center truncate">
                         Redirects to: <span className="text-slate-300">{editingCat.cta_url || 'Not set'}</span>
                       </p>
