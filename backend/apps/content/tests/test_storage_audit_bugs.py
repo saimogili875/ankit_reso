@@ -574,12 +574,24 @@ class StorageAuditBugTests(APITestCase):
         r_out = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
         self.assertEqual(r_out.status_code, status.HTTP_403_FORBIDDEN)
 
-        # 2. Enrolled student sees processing state while QUEUED
+        # 2. Enrolled student sees processing state while QUEUED, plus direct R2 fallback_url
         self.client.force_authenticate(user=enrolled_student)
-        r_proc = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        with patch.object(
+            storage_service.provider,
+            'generate_presigned_url',
+            return_value='https://r2.example.com/originals/e2e_lec.mp4?response-content-type=video%2Fmp4',
+        ) as mock_presign:
+            r_proc = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
         self.assertEqual(r_proc.status_code, status.HTTP_200_OK)
         self.assertEqual(r_proc.data['playback_state'], 'processing')
         self.assertIsNone(r_proc.data['manifest_url'])
+        self.assertEqual(
+            r_proc.data['fallback_url'],
+            'https://r2.example.com/originals/e2e_lec.mp4?response-content-type=video%2Fmp4',
+        )
+        mock_presign.assert_called_once_with(
+            'originals/e2e_lec.mp4', expiration=3600, content_type='video/mp4'
+        )
 
         # 3. READY with HLS + VIDEO_STREAMING_DOMAIN -> ready + master.m3u8
         vid.status = Video.Status.READY
