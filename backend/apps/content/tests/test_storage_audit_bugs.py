@@ -610,3 +610,48 @@ class StorageAuditBugTests(APITestCase):
             )
         self.assertEqual(r_abort_ready.status_code, status.HTTP_200_OK)
         self.assertTrue(Video.objects.filter(id=vid.id).exists())
+
+    def test_long_r2_upload_id_over_255_chars_succeeds_end_to_end(self):
+        self.client.force_authenticate(user=self.admin)
+        long_upload_id = 'r2_' + ('A' * 360)
+
+        with patch.object(
+            storage_service,
+            'initiate_multipart_upload',
+            return_value=(long_upload_id, 'originals/long_uid.mp4'),
+        ):
+            r_init = self.client.post(
+                '/api/content/videos/upload/initiate/',
+                {'filename': 'long.mp4', 'file_size': 2048, 'title': 'Long UploadId'},
+                format='json',
+            )
+        self.assertEqual(r_init.status_code, status.HTTP_200_OK, r_init.data)
+        self.assertEqual(r_init.data['upload_id'], long_upload_id)
+
+        with patch.object(
+            storage_service,
+            'get_multipart_part_presigned_url',
+            return_value='https://r2.example.com/part1',
+        ):
+            r_part = self.client.post(
+                '/api/content/videos/upload/part-url/',
+                {'key': 'originals/long_uid.mp4', 'upload_id': long_upload_id, 'part_number': 1},
+                format='json',
+            )
+        self.assertEqual(r_part.status_code, status.HTTP_200_OK, r_part.data)
+
+        with (
+            patch.object(storage_service, 'complete_multipart_upload', return_value={'Key': 'originals/long_uid.mp4'}),
+            patch('apps.content.tasks.transcode_video_hls_task.delay'),
+        ):
+            r_comp = self.client.post(
+                '/api/content/videos/upload/complete/',
+                {
+                    'video_id': r_init.data['video_id'],
+                    'key': 'originals/long_uid.mp4',
+                    'upload_id': long_upload_id,
+                    'parts': [{'PartNumber': 1, 'ETag': 'etag_long'}],
+                },
+                format='json',
+            )
+        self.assertEqual(r_comp.status_code, status.HTTP_200_OK, r_comp.data)
