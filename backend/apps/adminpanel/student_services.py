@@ -219,10 +219,16 @@ def build_student_overview(student: User) -> dict:
         'id': str(student.id),
         'student_code': getattr(profile, 'student_code', '') or '',
         'full_name': student.full_name or f"{student.first_name} {student.last_name}".strip() or student.username,
+        'username': student.username,
         'first_name': student.first_name,
         'last_name': student.last_name,
+        'email': student.email or '',
         'email_masked': mask_email(student.email),
+        'phone_number': student.phone_number or student.phone or '',
         'phone_masked': mask_phone(student.phone_number or student.phone or ''),
+        'is_email_verified': bool(getattr(student, 'is_email_verified', False)),
+        'is_phone_verified': bool(getattr(student, 'is_phone_verified', False)),
+        'auth_provider': 'Google (Clerk)' if getattr(student, 'clerk_id', None) else 'Email / Password',
         'is_active': student.is_active,
         'is_verified': student.is_verified,
         'academic_class': getattr(profile, 'academic_class', '') or '',
@@ -314,6 +320,192 @@ def _revoke_student_sessions(student: User) -> dict:
         )
 
     return {'revoked_django': revoked_django, 'revoked_clerk': revoked_clerk}
+
+
+def build_student_progress(student: User) -> dict:
+    videos = list(
+        VideoProgress.objects.filter(user=student)
+        .select_related('lecture', 'video')
+        .order_by('-updated_at')[:50]
+    )
+    dpps = list(
+        DPPAttempt.objects.filter(user=student)
+        .select_related('dpp')
+        .order_by('-created_at')[:50]
+    )
+    return {
+        'tab': 'progress',
+        'student_id': str(student.id),
+        'status': 'ready',
+        'videos': [
+            {
+                'id': str(vp.id),
+                'title': (vp.lecture.title if vp.lecture else None) or (vp.video.title if vp.video else 'Video Lesson'),
+                'completion_percent': float(vp.completion_percent or 0),
+                'watched_seconds': vp.watched_seconds or 0,
+                'completed': vp.completed,
+                'updated_at': vp.updated_at,
+            }
+            for vp in videos
+        ],
+        'dpps': [
+            {
+                'id': str(da.id),
+                'title': da.dpp.title if da.dpp else 'DPP Practice',
+                'status': da.status,
+                'score': float(da.score or 0),
+                'correct_count': da.correct_count,
+                'incorrect_count': da.incorrect_count,
+                'total_questions': da.total_questions,
+                'submitted_at': da.submitted_at or da.created_at,
+            }
+            for da in dpps
+        ],
+    }
+
+
+def build_student_exams(student: User) -> dict:
+    attempts = list(
+        TestAttempt.objects.filter(user=student)
+        .select_related('test')
+        .order_by('-started_at', '-created_at')[:50]
+    )
+    return {
+        'tab': 'exams',
+        'student_id': str(student.id),
+        'status': 'ready',
+        'items': [
+            {
+                'id': str(a.id),
+                'test_id': str(a.test_id),
+                'test_title': a.test.title if a.test else 'Exam',
+                'status': a.status,
+                'score': float(a.score or 0),
+                'total_marks': a.test.total_marks if a.test else 0,
+                'rank': a.rank,
+                'percentile': float(a.percentile) if a.percentile is not None else None,
+                'accuracy_percentage': float(a.accuracy_percentage or 0),
+                'time_taken_seconds': a.time_taken_seconds or 0,
+                'started_at': a.started_at or a.created_at,
+                'submitted_at': a.submitted_at,
+            }
+            for a in attempts
+        ],
+    }
+
+
+def build_student_payments(student: User) -> dict:
+    from apps.payments.models import Payment
+    from apps.books.models import BookOrder
+    payments = list(
+        Payment.objects.filter(user=student)
+        .select_related('course')
+        .order_by('-created_at')[:50]
+    )
+    book_orders = list(
+        BookOrder.objects.filter(user=student)
+        .select_related('product')
+        .order_by('-created_at')[:50]
+    )
+    items = [
+        {
+            'id': str(p.id),
+            'kind': 'COURSE',
+            'title': p.course.title if p.course else 'Course Purchase',
+            'amount_rupees': round((p.amount_paise or 0) / 100.0, 2),
+            'status': p.status,
+            'razorpay_order_id': p.razorpay_order_id or '',
+            'razorpay_payment_id': p.razorpay_payment_id or '',
+            'created_at': p.created_at,
+        }
+        for p in payments
+    ] + [
+        {
+            'id': str(bo.id),
+            'kind': f'BOOK ({bo.format})',
+            'title': bo.product.title if bo.product else 'Book Order',
+            'amount_rupees': round((bo.total_amount_paise or 0) / 100.0, 2),
+            'status': bo.status,
+            'razorpay_order_id': bo.razorpay_order_id or '',
+            'razorpay_payment_id': bo.razorpay_payment_id or '',
+            'created_at': bo.created_at,
+        }
+        for bo in book_orders
+    ]
+    items.sort(key=lambda x: x['created_at'], reverse=True)
+    return {
+        'tab': 'payments',
+        'student_id': str(student.id),
+        'status': 'ready',
+        'items': items,
+    }
+
+
+def build_student_activity(student: User) -> dict:
+    from apps.accounts.models import ProfileAuditLog
+    events = []
+    if student.last_login:
+        events.append({
+            'id': f'last_login_{student.id}',
+            'type': 'LOGIN',
+            'title': 'Last Login',
+            'detail': f"Signed in via {'Google (Clerk)' if student.clerk_id else 'Email / Password'}"
+                      f"{' · Active session online' if (student.active_session_key or student.active_clerk_session_id) else ''}",
+            'timestamp': student.last_login,
+        })
+    if student.date_joined:
+        events.append({
+            'id': f'joined_{student.id}',
+            'type': 'ACCOUNT',
+            'title': 'Account Created',
+            'detail': f"Registered with {student.email}",
+            'timestamp': student.date_joined,
+        })
+    for pl in ProfileAuditLog.objects.filter(user=student).order_by('-timestamp')[:25]:
+        events.append({
+            'id': f'plog_{pl.id}',
+            'type': 'PROFILE',
+            'title': pl.action.replace('_', ' '),
+            'detail': f"Changed by {pl.changed_by}" if pl.changed_by else '',
+            'timestamp': pl.timestamp,
+        })
+    for al in AdminAuditLog.objects.filter(target_student=student).select_related('admin').order_by('-created_at')[:25]:
+        events.append({
+            'id': f'alog_{al.id}',
+            'type': 'ADMIN_ACTION',
+            'title': al.action.replace('_', ' '),
+            'detail': f"By {al.admin.email if al.admin else 'Admin'}",
+            'timestamp': al.created_at,
+        })
+    for enr in Enrollment.objects.filter(user=student).select_related('course').order_by('-enrolled_at')[:20]:
+        events.append({
+            'id': f'enr_{enr.id}',
+            'type': 'ENROLLMENT',
+            'title': f"Enrolled ({enr.status})",
+            'detail': enr.course.title if enr.course else '',
+            'timestamp': enr.enrolled_at,
+        })
+    for ta in TestAttempt.objects.filter(user=student).select_related('test').order_by('-started_at')[:20]:
+        events.append({
+            'id': f'test_{ta.id}',
+            'type': 'EXAM',
+            'title': f"Exam {ta.status.replace('_', ' ').title()}",
+            'detail': f"{ta.test.title if ta.test else 'Exam'} · Score {ta.score}",
+            'timestamp': ta.submitted_at or ta.started_at or ta.created_at,
+        })
+    events.sort(key=lambda e: e['timestamp'], reverse=True)
+    return {
+        'tab': 'activity',
+        'student_id': str(student.id),
+        'status': 'ready',
+        'login_summary': {
+            'last_login': student.last_login,
+            'date_joined': student.date_joined,
+            'has_active_session': bool(student.active_session_key or student.active_clerk_session_id),
+            'auth_provider': 'Google (Clerk)' if student.clerk_id else 'Email / Password',
+        },
+        'items': events[:60],
+    }
 
 
 @transaction.atomic

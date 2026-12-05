@@ -2299,46 +2299,26 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['get'], url_path='progress')
     def student_progress(self, request, pk=None):
         student = self.get_object()
-        return Response({
-            'tab': 'progress',
-            'student_id': str(student.id),
-            'status': 'coming_soon',
-            'message': 'Detailed student progress analytics coming soon.',
-            'items': [],
-        }, status=status.HTTP_200_OK)
+        from .student_services import build_student_progress
+        return Response(build_student_progress(student), status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'], url_path='exams')
     def student_exams(self, request, pk=None):
         student = self.get_object()
-        return Response({
-            'tab': 'exams',
-            'student_id': str(student.id),
-            'status': 'coming_soon',
-            'message': 'Student exam history & rank breakdown coming soon.',
-            'items': [],
-        }, status=status.HTTP_200_OK)
+        from .student_services import build_student_exams
+        return Response(build_student_exams(student), status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'], url_path='payments')
     def student_payments(self, request, pk=None):
         student = self.get_object()
-        return Response({
-            'tab': 'payments',
-            'student_id': str(student.id),
-            'status': 'coming_soon',
-            'message': 'Student payment & invoice ledger coming soon.',
-            'items': [],
-        }, status=status.HTTP_200_OK)
+        from .student_services import build_student_payments
+        return Response(build_student_payments(student), status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'], url_path='activity')
     def student_activity(self, request, pk=None):
         student = self.get_object()
-        return Response({
-            'tab': 'activity',
-            'student_id': str(student.id),
-            'status': 'coming_soon',
-            'message': 'Live student activity timeline coming soon.',
-            'items': [],
-        }, status=status.HTTP_200_OK)
+        from .student_services import build_student_activity
+        return Response(build_student_activity(student), status=status.HTTP_200_OK)
 
 
 class ScheduleEventViewSet(viewsets.ModelViewSet):

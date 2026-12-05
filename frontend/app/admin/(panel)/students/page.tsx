@@ -23,8 +23,11 @@ interface StudentRow {
   full_name: string;
   first_name: string;
   last_name: string;
+  email?: string;
   email_masked: string;
+  phone_number?: string;
   phone_masked: string;
+  last_login?: string | null;
   academic_class: string;
   is_active: boolean;
   date_joined: string;
@@ -228,8 +231,9 @@ export default function AdminStudentsDirectoryPage() {
                 <tr>
                   <th className="px-4 py-3 font-semibold">Student ID</th>
                   <th className="px-4 py-3 font-semibold">Name</th>
-                  <th className="px-4 py-3 font-semibold">Masked Contact</th>
+                  <th className="px-4 py-3 font-semibold">Contact (Email &amp; Phone)</th>
                   <th className="px-4 py-3 font-semibold">Courses</th>
+                  <th className="px-4 py-3 font-semibold">Last Login</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Workspace</th>
                 </tr>
@@ -248,10 +252,10 @@ export default function AdminStudentsDirectoryPage() {
                       {s.full_name}
                     </td>
                     <td className="px-4 py-3 text-slate-300">
-                      <div>{s.email_masked || '—'}</div>
-                      {s.phone_masked && (
-                        <div className="text-[11px] font-mono text-slate-500">{s.phone_masked}</div>
-                      )}
+                      <div className="font-medium text-slate-200">{s.email || s.email_masked || '—'}</div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        {s.phone_number || s.phone_masked || 'No phone'}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-300">
                       {s.enrolled_courses.length === 0 ? (
@@ -262,6 +266,9 @@ export default function AdminStudentsDirectoryPage() {
                           {s.enrolled_courses.length > 2 ? ` +${s.enrolled_courses.length - 2}` : ''}
                         </span>
                       )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
+                      {s.last_login ? new Date(s.last_login).toLocaleString() : 'Never'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge variant={s.is_active ? 'emerald' : 'rose'}>

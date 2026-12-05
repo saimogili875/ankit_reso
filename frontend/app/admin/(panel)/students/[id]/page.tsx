@@ -123,8 +123,12 @@ export default function AdminStudentDetailPage() {
               </Badge>
             </div>
             <p className="text-xs text-slate-400">
-              {overview.email_masked} {overview.phone_masked ? `· ${overview.phone_masked}` : ''} · Joined{' '}
-              {new Date(overview.date_joined).toLocaleDateString()}
+              {overview.email || overview.email_masked}{' '}
+              {(overview.phone_number || overview.phone_masked)
+                ? `· ${overview.phone_number || overview.phone_masked}`
+                : ''}{' '}
+              · Joined {new Date(overview.date_joined).toLocaleDateString()} · Last login:{' '}
+              {overview.last_login ? new Date(overview.last_login).toLocaleString() : 'Never'}
             </p>
           </div>
 

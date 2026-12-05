@@ -99,7 +99,8 @@ class AdminStudentWorkspacePhase6Tests(APITestCase):
         first_row = p1.data['results'][0]
         self.assertIn('@example.com', first_row['email_masked'])
         self.assertIn('*', first_row['email_masked'])
-        self.assertNotIn('arjun.student', first_row['email'])
+        self.assertIn('arjun.student', first_row['email'])
+        self.assertNotIn('arjun.student', first_row['email_masked'])
         self.assertTrue(first_row['phone_masked'].startswith('*'))
         for forbidden_key in ('password', 'active_session_key', 'active_clerk_session_id'):
             self.assertNotIn(forbidden_key, first_row)
@@ -194,6 +195,7 @@ class AdminStudentWorkspacePhase6Tests(APITestCase):
         ov = self.client.get(f'/api/admin/students/{student.id}/')
         self.assertEqual(ov.status_code, status.HTTP_200_OK)
         self.assertEqual(ov.data['student_code'], code)
+        self.assertEqual(ov.data['email'], student.email)
         self.assertGreaterEqual(len(ov.data['recent_audit_logs']), 5)
 
         courses_tab = self.client.get(f'/api/admin/students/{student.id}/courses/')
@@ -204,7 +206,7 @@ class AdminStudentWorkspacePhase6Tests(APITestCase):
             t_resp = self.client.get(f'/api/admin/students/{student.id}/{tab}/')
             self.assertEqual(t_resp.status_code, status.HTTP_200_OK)
             self.assertEqual(t_resp.data['tab'], tab)
-            self.assertEqual(t_resp.data['status'], 'coming_soon')
+            self.assertEqual(t_resp.data['status'], 'ready')
 
     def test_constant_query_count_for_student_list(self):
         self.client.force_authenticate(user=self.admin)
