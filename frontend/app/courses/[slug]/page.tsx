@@ -178,6 +178,17 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
   const [dppResult, setDppResult] = useState<DPPSubmitResult | null>(null);
   const [isLoadingDpp, setIsLoadingDpp] = useState(false);
   const [isSubmittingDpp, setIsSubmittingDpp] = useState(false);
+  const [courseExams, setCourseExams] = useState<
+    Array<{
+      id: string;
+      title: string;
+      test_type: string;
+      duration_minutes: number;
+      total_marks: number;
+      state: string;
+      attempt?: { id: string; score: number } | null;
+    }>
+  >([]);
 
   const loadCourse = useCallback(async () => {
     setIsLoading(true);
@@ -199,12 +210,29 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
           }
         }
       }
+      if (res.course?.id && isAuthenticated && res.course.is_enrolled) {
+        apiClient
+          .get<{ present?: typeof courseExams; upcoming?: typeof courseExams; completed?: typeof courseExams }>(
+            `/tests/exams/?course=${res.course.id}`
+          )
+          .then((exData) => {
+            const merged = [
+              ...(exData?.present || []),
+              ...(exData?.upcoming || []),
+              ...(exData?.completed || []),
+            ];
+            setCourseExams(merged);
+          })
+          .catch(() => setCourseExams([]));
+      } else {
+        setCourseExams([]);
+      }
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Failed to load course details.');
     } finally {
       setIsLoading(false);
     }
-  }, [slug]);
+  }, [slug, isAuthenticated]);
 
   useEffect(() => {
     loadCourse();
@@ -234,7 +262,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
           await loadCourse();
           return;
         }
-      } catch (err) {
+    } catch (err) {
         setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Enrollment failed.' });
       } finally {
         setIsEnrollingFree(false);
@@ -669,6 +697,45 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                 </>
               )}
             </Card>
+
+            {courseExams.length > 0 && (
+              <Card className="p-4 bg-slate-900/70 border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 text-indigo-400" />
+                    <span>Course Exams &amp; Tests ({courseExams.length})</span>
+                  </h3>
+                  <Link href="/exams" className="text-xs text-brand-400 hover:underline font-semibold">
+                    View All Exams &rarr;
+                  </Link>
+                </div>
+                <div className="space-y-2">
+                  {courseExams.map((ex) => (
+                    <div
+                      key={ex.id}
+                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">{ex.title}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {ex.test_type} &middot; {ex.duration_minutes} mins &middot; {ex.total_marks} marks
+                        </p>
+                      </div>
+                      <Link
+                        href={
+                          ex.state === 'View Result' && ex.attempt?.id
+                            ? `/tests/${ex.attempt.id}/result`
+                            : `/tests/${ex.id}/attempt`
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0"
+                      >
+                        {ex.state || 'Start'}
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
           </div>
         </div>
       )}
