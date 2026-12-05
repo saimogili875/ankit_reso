@@ -599,3 +599,14 @@ class StorageAuditBugTests(APITestCase):
         self.assertEqual(r_mp4.status_code, status.HTTP_200_OK)
         self.assertEqual(r_mp4.data['playback_state'], 'ready')
         self.assertEqual(r_mp4.data['manifest_url'], 'https://r2.example.com/signed.mp4')
+
+        # 5. Abort on READY video must NOT delete it
+        self.client.force_authenticate(user=self.admin)
+        with patch.object(storage_service, 'abort_multipart_upload', return_value=True):
+            r_abort_ready = self.client.post(
+                '/api/content/videos/upload/abort/',
+                {'video_id': str(vid.id), 'key': vid.original_key, 'upload_id': 'any'},
+                format='json',
+            )
+        self.assertEqual(r_abort_ready.status_code, status.HTTP_200_OK)
+        self.assertTrue(Video.objects.filter(id=vid.id).exists())

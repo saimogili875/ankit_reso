@@ -610,3 +610,67 @@ class CBTTestSubmitC4Tests(TestCase):
 
         r_start_forbidden = self.client.post(f"/api/tests/{r_course.data['id']}/start/")
         self.assertEqual(r_start_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_tough_mixed_exam_boundaries_and_invalid_question_ids(self):
+        import uuid as _uuid
+
+        admin = User.objects.create_user(
+            email='toughadmin@adepteduverse.com',
+            username='toughadmin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+        )
+        self.client.force_authenticate(user=admin)
+
+        # Invalid question_id returns 400 (never 500 IntegrityError)
+        r_bad_q = self.client.post(
+            '/api/admin-panel/tests/',
+            {
+                'title': 'Bad Q Exam',
+                'test_type': 'MOCK',
+                'duration_minutes': 30,
+                'total_marks': 4,
+                'question_ids': [str(_uuid.uuid4())],
+            },
+            format='json',
+        )
+        self.assertEqual(r_bad_q.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Numerical question with 0.0 lower bound and 10.5 upper bound + non-numeric answer test
+        self.q_num.numerical_lower_bound = Decimal('0.0')
+        self.q_num.numerical_upper_bound = Decimal('10.5')
+        self.q_num.save()
+
+        self.client.force_authenticate(user=self.user)
+        # Mixed submit: single correct (+4), num="0" exact boundary (+4), multi partial (-1) => score = 7.0
+        att1 = TestAttempt.objects.create(user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS)
+        r1 = self.client.post(
+            f'/api/tests/attempts/{att1.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_single.id): str(self.opt_single_correct.id),
+                    str(self.q_num.id): '0',
+                    str(self.q_multi.id): [str(self.opt_multi_1.id)],
+                },
+                'time_taken_seconds': 120,
+            },
+            format='json',
+        )
+        self.assertIn(r1.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r1.data['correct_count'], 2)
+        self.assertEqual(r1.data['incorrect_count'], 1)
+        self.assertEqual(r1.data['score'], 7.0)
+
+        # Non-numeric string for NUMERICAL does not crash and scores incorrect
+        att2 = TestAttempt.objects.create(user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS)
+        r2 = self.client.post(
+            f'/api/tests/attempts/{att2.id}/submit/',
+            {
+                'answers': {str(self.q_num.id): 'not-a-number'},
+                'time_taken_seconds': 10,
+            },
+            format='json',
+        )
+        self.assertIn(r2.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r2.data['correct_count'], 0)
+        self.assertEqual(r2.data['incorrect_count'], 1)
