@@ -23,7 +23,6 @@ import { fetchAllPages } from '@/lib/api-utils';
 import { useAuth } from '@/hooks/use-auth';
 import { useEnrollment } from '@/hooks/use-enrollment';
 import { EnrollmentModal } from '@/components/home/enrollment-modal';
-import { BookCatalogSection } from '@/components/books/BookCatalogSection';
 
 interface CourseData {
   id: string;
@@ -48,7 +47,7 @@ interface CourseData {
   subjects?: Array<{ id: number; name: string }>;
 }
 
-type FilterChip = 'all' | 'books' | 'enrolled' | 'free' | 'paid';
+type FilterChip = 'all' | 'enrolled' | 'free' | 'paid';
 
 export default function CoursesCatalogPage() {
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
@@ -203,7 +202,6 @@ export default function CoursesCatalogPage() {
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {[
           { key: 'all', label: 'All Programs' },
-          { key: 'books', label: '📚 Books & Question Banks' },
           { key: 'enrolled', label: 'My Courses' },
           { key: 'free', label: 'Free Courses' },
           { key: 'paid', label: 'Paid Programs' },
@@ -255,22 +253,16 @@ export default function CoursesCatalogPage() {
         </div>
       )}
 
-      {activeFilter === 'books' ? (
-        <BookCatalogSection />
-      ) : (
-        <>
-          {activeFilter === 'all' && <BookCatalogSection />}
-
-          {activeFilter === 'all' && (
-            <div className="pt-6 pb-2 border-b border-[#E3E7EE] dark:border-slate-800">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#101828] dark:text-white tracking-tight">
-                Academic Video Courses & Programs
-              </h2>
-              <p className="text-xs sm:text-sm text-[#5B6475] dark:text-slate-400 mt-1">
-                Full-year live immersion & recorded lecture programs for JEE preparation.
-              </p>
-            </div>
-          )}
+      {activeFilter === 'all' && (
+        <div className="pt-6 pb-2 border-b border-[#E3E7EE] dark:border-slate-800">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-[#101828] dark:text-white tracking-tight">
+            Academic Video Courses & Programs
+          </h2>
+          <p className="text-xs sm:text-sm text-[#5B6475] dark:text-slate-400 mt-1">
+            Full-year live immersion & recorded lecture programs for JEE preparation.
+          </p>
+        </div>
+      )}
 
           {isLoading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 pt-4">
@@ -443,9 +435,6 @@ export default function CoursesCatalogPage() {
               })}
                     </div>
           )}
-                  </>
-                )
-              }
 
       {/* Enrollment Modal */ }
       { enrollModalTarget && (
