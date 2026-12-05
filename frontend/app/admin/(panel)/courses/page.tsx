@@ -26,6 +26,10 @@ import {
   Save,
   X,
   Upload,
+  MessageCircle,
+  Globe,
+  ArrowRight,
+  Check,
 } from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
@@ -85,6 +89,7 @@ interface CategoryOption {
   cta_url?: string;
   order?: number;
   is_published?: boolean;
+  features?: CourseFeatureItem[];
 }
 
 interface CourseFeatureItem {
@@ -192,6 +197,67 @@ function AdminCoursesWorkspace() {
   const [categoriesFull, setCategoriesFull] = useState<CategoryOption[]>([]);
   const [editingCat, setEditingCat] = useState<CategoryOption | null>(null);
   const [isSavingCat, setIsSavingCat] = useState(false);
+  const [catFeaturesDraft, setCatFeaturesDraft] = useState<CourseFeatureItem[]>([]);
+  const [catOriginalFeatureIds, setCatOriginalFeatureIds] = useState<string[]>([]);
+  const [catRedirectMode, setCatRedirectMode] = useState<'course' | 'whatsapp' | 'custom'>('custom');
+  const [catWaPhone, setCatWaPhone] = useState('919382557693');
+  const [catWaText, setCatWaText] = useState('Hi, I want fee details and enrolment for this course');
+  const [deleteCatTarget, setDeleteCatTarget] = useState<CategoryOption | null>(null);
+  const [isDeletingCat, setIsDeletingCat] = useState(false);
+
+  const openCategoryEditor = (cat: CategoryOption | null) => {
+    const target: CategoryOption = cat || {
+      id: '',
+      name: '',
+      badge: '',
+      tagline: '',
+      cta_label: 'Explore Courses',
+      cta_url: '',
+      order: categoriesFull.length + 1,
+      is_published: true,
+      features: [],
+    };
+    setEditingCat(target);
+    const feats = (target.features || []).map((f, idx) => ({
+      id: f.id,
+      text: f.text,
+      order: f.order ?? idx + 1,
+    }));
+    setCatFeaturesDraft(feats);
+    setCatOriginalFeatureIds(feats.map((f) => f.id).filter((id): id is string => Boolean(id)));
+
+    const url = target.cta_url || '';
+    if (url.includes('wa.me/')) {
+      setCatRedirectMode('whatsapp');
+      const match = url.match(/wa\.me\/(\d+)(?:\?text=(.*))?/);
+      setCatWaPhone(match?.[1] || '919382557693');
+      setCatWaText(match?.[2] ? decodeURIComponent(match[2]) : 'Hi, I want fee details and enrolment for this course');
+    } else if (url.startsWith('/courses/')) {
+      setCatRedirectMode('course');
+    } else {
+      setCatRedirectMode('custom');
+    }
+  };
+
+  const handleDeleteCategory = async () => {
+    if (!deleteCatTarget) return;
+    setIsDeletingCat(true);
+    try {
+      await apiClient.delete(`/admin-panel/course-categories/${deleteCatTarget.id}/`);
+      const res = await apiClient.get<{ results?: CategoryOption[] } | CategoryOption[]>(
+        '/admin-panel/course-categories/'
+      );
+      const list = asList<CategoryOption>(res);
+      setCategoriesFull(list);
+      setCategoryOptions(list);
+      setDeleteCatTarget(null);
+      showFeedback('success', 'Homepage category removed.');
+    } catch (err) {
+      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to remove category.');
+    } finally {
+      setIsDeletingCat(false);
+    }
+  };
 
   // Course Features & Add-ons (Modules / Optional Add-ons)
   const [courseFeatures, setCourseFeatures] = useState<CourseFeatureItem[]>([]);
@@ -2605,17 +2671,20 @@ function AdminCoursesWorkspace() {
       {/* HOMEPAGE COURSE CATEGORIES MODAL */}
       {isCategoriesModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <Card className="w-full max-w-2xl max-h-[88vh] overflow-y-auto bg-slate-900 border-slate-800 p-6 space-y-4">
+          <Card className={`w-full ${editingCat ? 'max-w-5xl' : 'max-w-2xl'} max-h-[92vh] overflow-y-auto bg-slate-900 border-slate-800 p-6 space-y-4`}>
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-white">Homepage Course Categories</h3>
                 <p className="text-[11px] text-slate-400">
-                  Edit the 3 showcase category cards on the landing page (Foundation &amp; Olympiad, JEE Main &amp; Advanced, Dropper)
+                  Create, edit, or remove homepage category cards with live preview and WhatsApp / Course redirect options
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsCategoriesModalOpen(false)}
+                onClick={() => {
+                  setEditingCat(null);
+                  setIsCategoriesModalOpen(false);
+                }}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
@@ -2623,107 +2692,418 @@ function AdminCoursesWorkspace() {
             </div>
 
             {editingCat ? (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setIsSavingCat(true);
-                  try {
-                    const payload = {
-                      name: editingCat.name.trim(),
-                      slug: (editingCat.slug || editingCat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, ''),
-                      tagline: editingCat.tagline || '',
-                      badge: editingCat.badge || '',
-                      cta_label: editingCat.cta_label || '',
-                      cta_url: editingCat.cta_url || '',
-                      order: Number(editingCat.order || 0),
-                      is_published: editingCat.is_published ?? true,
-                    };
-                    if (editingCat.id) {
-                      await apiClient.patch(`/admin-panel/course-categories/${editingCat.id}/`, payload);
-                    } else {
-                      await apiClient.post('/admin-panel/course-categories/', payload);
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                {/* LEFT: CATEGORY EDITOR FORM */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setIsSavingCat(true);
+                    try {
+                      const payload = {
+                        name: editingCat.name.trim(),
+                        slug: (editingCat.slug || editingCat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, ''),
+                        tagline: editingCat.tagline || '',
+                        badge: editingCat.badge || '',
+                        cta_label: editingCat.cta_label || '',
+                        cta_url: editingCat.cta_url || '',
+                        order: Number(editingCat.order || 0),
+                        is_published: editingCat.is_published ?? true,
+                      };
+                      let savedCat: CategoryOption;
+                      if (editingCat.id) {
+                        savedCat = await apiClient.patch<CategoryOption>(`/admin-panel/course-categories/${editingCat.id}/`, payload);
+                      } else {
+                        savedCat = await apiClient.post<CategoryOption>('/admin-panel/course-categories/', payload);
+                      }
+
+                      // Sync category bullet features
+                      const cleanedFeatures = catFeaturesDraft
+                        .map((f, idx) => ({ id: f.id, text: f.text.trim(), order: idx + 1 }))
+                        .filter((f) => f.text.length > 0);
+                      const keptIds = new Set(cleanedFeatures.map((f) => f.id).filter((id): id is string => Boolean(id)));
+                      const removedIds = catOriginalFeatureIds.filter((id) => !keptIds.has(id));
+
+                      await Promise.all([
+                        ...removedIds.map((fid) => apiClient.delete(`/admin-panel/course-features/${fid}/`)),
+                        ...cleanedFeatures.map((feat) =>
+                          feat.id
+                            ? apiClient.patch(`/admin-panel/course-features/${feat.id}/`, {
+                                category: savedCat.id,
+                                text: feat.text,
+                                order: feat.order,
+                              })
+                            : apiClient.post('/admin-panel/course-features/', {
+                                category: savedCat.id,
+                                text: feat.text,
+                                order: feat.order,
+                              })
+                        ),
+                      ]);
+
+                      const res = await apiClient.get<{ results?: CategoryOption[] } | CategoryOption[]>(
+                        '/admin-panel/course-categories/'
+                      );
+                      const list = asList<CategoryOption>(res);
+                      setCategoriesFull(list);
+                      setCategoryOptions(list);
+                      setEditingCat(null);
+                      showFeedback('success', 'Homepage category saved.');
+                    } catch (err) {
+                      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save category.');
+                    } finally {
+                      setIsSavingCat(false);
                     }
-                    const res = await apiClient.get<{ results?: CategoryOption[] } | CategoryOption[]>(
-                      '/admin-panel/course-categories/'
-                    );
-                    const list = asList<CategoryOption>(res);
-                    setCategoriesFull(list);
-                    setCategoryOptions(list);
-                    setEditingCat(null);
-                    showFeedback('success', 'Homepage category saved.');
-                  } catch (err) {
-                    showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save category.');
-                  } finally {
-                    setIsSavingCat(false);
-                  }
-                }}
-                className="space-y-3 p-4 rounded-xl bg-slate-950 border border-slate-800"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Category Title *</label>
-                    <input
-                      type="text"
-                      required
-                      value={editingCat.name}
-                      onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
-                    />
+                  }}
+                  className="space-y-3.5 p-4 rounded-xl bg-slate-950 border border-slate-800"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Category Title *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editingCat.name}
+                        onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
+                        placeholder="e.g. Dropper Immersion"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Top Badge</label>
+                      <input
+                        type="text"
+                        value={editingCat.badge || ''}
+                        onChange={(e) => setEditingCat({ ...editingCat, badge: e.target.value })}
+                        placeholder="e.g. FOUNDATION & OLYMPIAD"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Tagline / Description</label>
+                      <textarea
+                        rows={2}
+                        value={editingCat.tagline || ''}
+                        onChange={(e) => setEditingCat({ ...editingCat, tagline: e.target.value })}
+                        placeholder="Short description shown under the title"
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Top Badge</label>
-                    <input
-                      type="text"
-                      value={editingCat.badge || ''}
-                      onChange={(e) => setEditingCat({ ...editingCat, badge: e.target.value })}
-                      placeholder="e.g. FOUNDATION & OLYMPIAD"
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
-                    />
+
+                  {/* Bullet Highlights */}
+                  <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-300">Card Bullet Points</label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCatFeaturesDraft((prev) => [
+                            ...prev,
+                            { text: '', order: prev.length + 1 },
+                          ])
+                        }
+                        className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" /> Add Bullet
+                      </button>
+                    </div>
+                    {catFeaturesDraft.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">No bullet points added yet.</p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {catFeaturesDraft.map((feat, idx) => (
+                          <div key={feat.id || `new-${idx}`} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={feat.text}
+                              onChange={(e) =>
+                                setCatFeaturesDraft((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item))
+                                )
+                              }
+                              placeholder={`Feature ${idx + 1}`}
+                              className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCatFeaturesDraft((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                              title="Remove bullet"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Tagline / Description</label>
-                    <input
-                      type="text"
-                      value={editingCat.tagline || ''}
-                      onChange={(e) => setEditingCat({ ...editingCat, tagline: e.target.value })}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
-                    />
+
+                  {/* Redirect / CTA Option */}
+                  <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+                    <label className="block text-xs font-semibold text-slate-300">Button Redirect Destination</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatRedirectMode('course');
+                          if (courses.length > 0 && !(editingCat.cta_url || '').startsWith('/courses/')) {
+                            const first = courses[0];
+                            setEditingCat({
+                              ...editingCat,
+                              cta_url: `/courses/${first.slug}`,
+                              cta_label: editingCat.cta_label || `View ${first.title}`,
+                            });
+                          }
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center justify-center gap-1.5 ${
+                          catRedirectMode === 'course'
+                            ? 'bg-brand-600/20 border-brand-500 text-brand-300'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <BookOpen className="w-3.5 h-3.5" /> Course
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatRedirectMode('whatsapp');
+                          const waUrl = `https://wa.me/${catWaPhone.replace(/\D/g, '')}?text=${encodeURIComponent(catWaText)}`;
+                          setEditingCat({
+                            ...editingCat,
+                            cta_url: waUrl,
+                            cta_label: editingCat.cta_label || 'Enroll via WhatsApp Desk',
+                          });
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center justify-center gap-1.5 ${
+                          catRedirectMode === 'whatsapp'
+                            ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCatRedirectMode('custom')}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center justify-center gap-1.5 ${
+                          catRedirectMode === 'custom'
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Globe className="w-3.5 h-3.5" /> Custom URL
+                      </button>
+                    </div>
+
+                    {catRedirectMode === 'course' && (
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">Select Website Course</label>
+                        <select
+                          value={(editingCat.cta_url || '').replace('/courses/', '')}
+                          onChange={(e) => {
+                            const slug = e.target.value;
+                            const chosen = courses.find((c) => c.slug === slug);
+                            setEditingCat({
+                              ...editingCat,
+                              cta_url: slug ? `/courses/${slug}` : '',
+                              cta_label:
+                                !editingCat.cta_label || editingCat.cta_label.startsWith('View ')
+                                  ? chosen
+                                    ? `View ${chosen.title}`
+                                    : editingCat.cta_label
+                                  : editingCat.cta_label,
+                            });
+                          }}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        >
+                          <option value="">-- Choose a course --</option>
+                          {courses.map((c) => (
+                            <option key={c.id} value={c.slug}>
+                              {c.title} (/courses/{c.slug})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {catRedirectMode === 'whatsapp' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">WhatsApp Number</label>
+                          <input
+                            type="text"
+                            value={catWaPhone}
+                            onChange={(e) => {
+                              const phone = e.target.value;
+                              setCatWaPhone(phone);
+                              setEditingCat({
+                                ...editingCat,
+                                cta_url: `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(catWaText)}`,
+                              });
+                            }}
+                            placeholder="919382557693"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Prefilled Message</label>
+                          <input
+                            type="text"
+                            value={catWaText}
+                            onChange={(e) => {
+                              const text = e.target.value;
+                              setCatWaText(text);
+                              setEditingCat({
+                                ...editingCat,
+                                cta_url: `https://wa.me/${catWaPhone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`,
+                              });
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">CTA Button Text</label>
+                        <input
+                          type="text"
+                          value={editingCat.cta_label || ''}
+                          onChange={(e) => setEditingCat({ ...editingCat, cta_label: e.target.value })}
+                          placeholder="e.g. Select Class (VI to X)"
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Resolved CTA URL</label>
+                        <input
+                          type="text"
+                          value={editingCat.cta_url || ''}
+                          onChange={(e) => setEditingCat({ ...editingCat, cta_url: e.target.value })}
+                          placeholder="/courses/... or https://wa.me/..."
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Display Order</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={editingCat.order ?? 0}
+                          onChange={(e) => setEditingCat({ ...editingCat, order: Number(e.target.value) })}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        />
+                      </div>
+                      <div className="flex items-end pb-1.5">
+                        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingCat.is_published ?? true}
+                            onChange={(e) => setEditingCat({ ...editingCat, is_published: e.target.checked })}
+                          />
+                          Visible on Homepage
+                        </label>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">CTA Button Text</label>
-                    <input
-                      type="text"
-                      value={editingCat.cta_label || ''}
-                      onChange={(e) => setEditingCat({ ...editingCat, cta_label: e.target.value })}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
-                    />
+
+                  <div className="flex justify-between items-center gap-2 pt-3 border-t border-slate-800">
+                    {editingCat.id ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDeleteCatTarget(editingCat)}
+                        className="border-rose-500/40 text-rose-400 hover:bg-rose-500/10 gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove Card
+                      </Button>
+                    ) : (
+                      <div />
+                    )}
+                    <div className="flex gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => setEditingCat(null)}>
+                        Back
+                      </Button>
+                      <Button type="submit" size="sm" disabled={isSavingCat} className="bg-brand-600 text-white">
+                        {isSavingCat ? 'Saving...' : 'Save Category'}
+                      </Button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">CTA URL</label>
-                    <input
-                      type="text"
-                      value={editingCat.cta_url || ''}
-                      onChange={(e) => setEditingCat({ ...editingCat, cta_url: e.target.value })}
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
-                    />
+                </form>
+
+                {/* RIGHT: LIVE PARALLEL CARD PREVIEW */}
+                <div className="space-y-2.5 lg:sticky lg:top-0">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span className="font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5" /> Live Homepage Card Preview
+                    </span>
+                    {!(editingCat.is_published ?? true) && (
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Hidden Draft</span>
+                    )}
+                  </div>
+
+                  <div className="relative rounded-3xl bg-[#0B1426] border border-slate-700/80 p-6 pt-8 shadow-2xl flex flex-col justify-between min-h-[420px]">
+                    {/* Top Floating Pill */}
+                    {editingCat.badge && (
+                      <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-md whitespace-nowrap">
+                        {editingCat.badge}
+                      </div>
+                    )}
+
+                    <div>
+                      {editingCat.badge && (
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400 mb-1.5">
+                          {editingCat.badge}
+                        </div>
+                      )}
+                      <h4 className="text-xl font-extrabold text-white leading-snug">
+                        {editingCat.name || 'Category Title'}
+                      </h4>
+                      <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+                        {editingCat.tagline || 'Your category tagline will appear here on the landing page.'}
+                      </p>
+
+                      {/* Preview Features */}
+                      <ul className="mt-5 pt-4 border-t border-white/10 space-y-2.5">
+                        {(catFeaturesDraft.filter((f) => f.text.trim()).length > 0
+                          ? catFeaturesDraft.filter((f) => f.text.trim())
+                          : [{ text: 'Add bullet points on the left to preview them here' }]
+                        ).map((feat, idx) => (
+                          <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-200">
+                            <span className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                              <Check className="w-2.5 h-2.5" />
+                            </span>
+                            <span>{feat.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* Preview CTA Footer */}
+                    <div className="mt-6 pt-4 border-t border-white/10 space-y-2">
+                      <div className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-rose-600 to-pink-600 text-white text-xs font-bold text-center flex items-center justify-center gap-2 shadow-lg">
+                        {catRedirectMode === 'whatsapp' && <MessageCircle className="w-3.5 h-3.5" />}
+                        <span>{editingCat.cta_label || 'Explore Courses'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </div>
+                      <p className="text-[10px] text-slate-400 text-center truncate">
+                        Redirects to: <span className="text-slate-300">{editingCat.cta_url || 'Not set'}</span>
+                      </p>
+                    </div>
                   </div>
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setEditingCat(null)}>
-                    Back
-                  </Button>
-                  <Button type="submit" size="sm" disabled={isSavingCat} className="bg-brand-600 text-white">
-                    {isSavingCat ? 'Saving...' : 'Save Category'}
-                  </Button>
-                </div>
-              </form>
+              </div>
             ) : (
               <div className="space-y-2">
                 <div className="flex justify-end">
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => setEditingCat({ id: '', name: '', badge: '', tagline: '', order: categoriesFull.length + 1, is_published: true })}
+                    onClick={() => openCategoryEditor(null)}
                     className="bg-brand-600 text-white gap-1 text-xs"
                   >
                     <Plus className="w-3.5 h-3.5" /> New Category
@@ -2738,20 +3118,36 @@ function AdminCoursesWorkspace() {
                       className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate">{cat.name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-xs font-bold text-white truncate">{cat.name}</p>
+                          {cat.is_published === false && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-400">Hidden</span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-400 truncate">
                           {cat.badge ? `${cat.badge} · ` : ''}{cat.tagline || 'No tagline'}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setEditingCat(cat)}
-                        className="h-7 px-2.5 text-xs border-slate-700 text-slate-200"
-                      >
-                        <Edit2 className="w-3 h-3 mr-1" /> Edit
-                      </Button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openCategoryEditor(cat)}
+                          className="h-7 px-2.5 text-xs border-slate-700 text-slate-200"
+                        >
+                          <Edit2 className="w-3 h-3 mr-1" /> Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDeleteCatTarget(cat)}
+                          className="h-7 px-2.5 text-xs border-rose-500/40 text-rose-400 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-3 h-3 mr-1" /> Remove
+                        </Button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -2760,6 +3156,20 @@ function AdminCoursesWorkspace() {
           </Card>
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!deleteCatTarget}
+        onClose={() => setDeleteCatTarget(null)}
+        title="Remove Homepage Category"
+        description={`Are you sure you want to remove "${deleteCatTarget?.name}" from the homepage?`}
+        confirmText="Remove"
+        variant="danger"
+        isLoading={isDeletingCat}
+        onConfirm={() => {
+          setEditingCat(null);
+          handleDeleteCategory();
+        }}
+      />
     </div>
   );
 }

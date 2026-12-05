@@ -56,7 +56,9 @@ export interface CourseData {
 export interface PricingCardData {
   id: string;
   key: string;
+  slug?: string;
   title: string;
+  name?: string;
   tagline: string;
   badge: string;
   rotate_seconds: number;
@@ -383,6 +385,7 @@ const DEFAULT_PRICING_CARDS: PricingCardData[] = [
 
 export function CoursesSection() {
   const [cards, setCards] = useState<PricingCardData[]>(DEFAULT_PRICING_CARDS);
+  const [hasApiData, setHasApiData] = useState(false);
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [selectedRoman, setSelectedRoman] = useState<string>('X'); // Default to Class X
@@ -407,8 +410,16 @@ export function CoursesSection() {
     fetch(buildApiUrl('/api/pricing/categories/'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data: PricingCardData[] | null) => {
-        if (isMounted && Array.isArray(data) && data.length > 0) {
-          setCards(data);
+        if (isMounted && Array.isArray(data)) {
+          const normalized = data.map((c) => ({
+            ...c,
+            key: c.key || c.slug || c.id,
+            title: c.title || c.name || '',
+            courses: c.courses || [],
+            features: c.features || [],
+          }));
+          setCards(normalized);
+          setHasApiData(true);
         }
       })
       .catch(() => {
@@ -420,12 +431,77 @@ export function CoursesSection() {
     };
   }, []);
 
-  const schoolCard = cards.find((c) => c.key === 'school') || DEFAULT_PRICING_CARDS[0];
-  const seniorCard = cards.find((c) => c.key === 'senior') || DEFAULT_PRICING_CARDS[1];
-  const dropperCard = cards.find((c) => c.key === 'dropper') || DEFAULT_PRICING_CARDS[2];
+  const schoolCard = hasApiData
+    ? cards.find((c) => c.key === 'school')
+    : cards.find((c) => c.key === 'school') || DEFAULT_PRICING_CARDS[0];
+  const seniorCard = hasApiData
+    ? cards.find((c) => c.key === 'senior')
+    : cards.find((c) => c.key === 'senior') || DEFAULT_PRICING_CARDS[1];
+  const dropperCard = hasApiData
+    ? cards.find((c) => c.key === 'dropper')
+    : cards.find((c) => c.key === 'dropper') || DEFAULT_PRICING_CARDS[2];
+  const extraCards = hasApiData
+    ? cards.filter((c) => !['school', 'senior', 'dropper'].includes(c.key))
+    : [];
 
   const schoolCourses = schoolCard?.courses?.length ? schoolCard.courses : DEFAULT_PRICING_CARDS[0].courses;
   const seniorCourses = seniorCard?.courses?.length ? seniorCard.courses : DEFAULT_PRICING_CARDS[1].courses;
+
+  const renderPrimaryCta = (
+    card: PricingCardData,
+    fallbackLabel: string,
+    btnClass: string,
+    onHashClick?: () => void
+  ) => {
+    const label = card.cta_label || fallbackLabel;
+    const url = (card.cta_url || '').trim();
+    const isWa = url.includes('wa.me') || url.includes('whatsapp');
+
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`landing-btn ${btnClass} w-full text-center flex items-center justify-center gap-2`}
+        >
+          {isWa ? <MessageCircle className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+          <span>{label}</span>
+        </a>
+      );
+    }
+
+    if (url && !url.startsWith('#')) {
+      return (
+        <Link
+          href={url}
+          className={`landing-btn ${btnClass} w-full text-center flex items-center justify-center gap-2`}
+        >
+          <span>{label}</span>
+          <ArrowRight className="w-4 h-4" />
+        </Link>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (onHashClick) {
+            onHashClick();
+          } else if (url.startsWith('#')) {
+            document.getElementById(url.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+          } else {
+            scrollToClassSelector('X');
+          }
+        }}
+        className={`landing-btn ${btnClass} w-full text-center flex items-center justify-center gap-2 cursor-pointer`}
+      >
+        <span>{label}</span>
+        <ArrowRight className="w-4 h-4" />
+      </button>
+    );
+  };
 
   // Compile unified 7-class courses map: 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'
   const allCoursesMap: Record<string, CourseData> = {};
@@ -693,14 +769,7 @@ export function CoursesSection() {
 
               {/* Card Footer CTA */}
               <div className="course-footer mt-6">
-                <button
-                  type="button"
-                  onClick={() => scrollToClassSelector('X')}
-                  className="landing-btn btn-primary w-full text-center flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <span>Select Class (VI to X)</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {renderPrimaryCta(schoolCard, 'Select Class (VI to X)', 'btn-primary', () => scrollToClassSelector('X'))}
               </div>
             </div>
           )}
@@ -756,14 +825,7 @@ export function CoursesSection() {
 
               {/* Card Footer CTA */}
               <div className="course-footer mt-6 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => scrollToClassSelector('XI')}
-                  className="landing-btn btn-gold w-full text-center flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <ArrowRight className="w-4 h-4" />
-                  <span>View Class XI &amp; XII Details</span>
-                </button>
+                {renderPrimaryCta(seniorCard, 'View Class XI & XII Details', 'btn-gold', () => scrollToClassSelector('XI'))}
                 <a
                   href="https://wa.me/919382557693?text=Hi%2C%20I%20want%20fee%20details%20and%20enrolment%20for%20the%20Class%2011%2F12%20course"
                   target="_blank"
@@ -828,15 +890,7 @@ export function CoursesSection() {
 
               {/* Card Footer CTA */}
               <div className="course-footer mt-6 space-y-2">
-                <a
-                  href="https://wa.me/919382557693?text=Hi%2C%20I%20want%20fee%20details%20and%20enrolment%20for%20the%20Dropper%20course"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="landing-btn btn-primary w-full text-center flex items-center justify-center gap-2"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Enroll via WhatsApp Desk</span>
-                </a>
+                {renderPrimaryCta(dropperCard, 'Enroll via WhatsApp Desk', 'btn-primary')}
                 <Link
                   href="/books"
                   className="landing-btn btn-glass btn-sm w-full text-center flex items-center justify-center gap-2"
@@ -847,6 +901,33 @@ export function CoursesSection() {
               </div>
             </div>
           )}
+
+          {/* =================================================================
+              ADDITIONAL ADMIN-CREATED CATEGORY CARDS
+              ================================================================= */}
+          {extraCards.map((card) => (
+            <div key={card.id} className="course-card flex flex-col justify-between">
+              <div>
+                {card.badge && <div className="course-badge">{card.badge}</div>}
+                {card.badge && <div className="course-type">{card.badge}</div>}
+                <h3>{card.title}</h3>
+                <p className="course-desc">{card.tagline}</p>
+
+                <ul className="course-features mt-5 pt-4 border-t border-white/10">
+                  {(card.features || []).map((feat, idx) => (
+                    <li key={feat.id || idx}>
+                      <span className="check-icon">✓</span>
+                      <span>{feat.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="course-footer mt-6">
+                {renderPrimaryCta(card, 'Explore Courses', 'btn-primary')}
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* ====================================================================
