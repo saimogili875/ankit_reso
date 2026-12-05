@@ -576,73 +576,75 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                           classId: cls.id,
                         })
                       }
-                      className="flex items-center gap-1.5 truncate cursor-pointer flex-1"
+                      className="flex items-center gap-1.5 min-w-0 cursor-pointer flex-1"
                     >
                       <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                      <span className="truncate">{cls.name}</span>
+                      <span className="min-w-0 break-words leading-snug">{cls.name}</span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreatingUnder({
-                          type: 'SUBJECT',
-                          parentId: cls.id,
-                          parentName: cls.name,
-                        });
-                        setNewItemName('');
-                        setInlineError('');
-                      }}
-                      title={`Add Subject under ${cls.name}`}
-                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-opacity"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRenamingNode({
-                          type: 'CLASS',
-                          id: cls.id,
-                          originalName: cls.name,
-                          siblingNames: tree.filter((c) => c.id !== cls.id).map((c) => c.name),
-                        });
-                        setRenameValue(cls.name);
-                        setInlineError('');
-                      }}
-                      title={`Rename ${cls.name}`}
-                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-opacity"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                    </button>
-                    {tree.length > 1 && (
+                    <div className="hidden group-hover:flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreatingUnder({
+                            type: 'SUBJECT',
+                            parentId: cls.id,
+                            parentName: cls.name,
+                          });
+                          setNewItemName('');
+                          setInlineError('');
+                        }}
+                        title={`Add Subject under ${cls.name}`}
+                        className="text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-colors"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setMergeSource(cls);
-                          setMergeTargetId('');
-                          setMergePreview(null);
-                          setMergeError('');
+                          setRenamingNode({
+                            type: 'CLASS',
+                            id: cls.id,
+                            originalName: cls.name,
+                            siblingNames: tree.filter((c) => c.id !== cls.id).map((c) => c.name),
+                          });
+                          setRenameValue(cls.name);
+                          setInlineError('');
                         }}
-                        title={`Merge ${cls.name} into...`}
-                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-indigo-300 p-1 rounded hover:bg-slate-800 transition-opacity"
+                        title={`Rename ${cls.name}`}
+                        className="text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-colors"
                       >
-                        <GitMerge className="w-3 h-3" />
+                        <Edit2 className="w-3 h-3" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteNode(e, 'CLASS', cls.id, cls.name, cls)}
-                      disabled={deletingKey === `CLASS_${cls.id}`}
-                      title={`Delete ${cls.name}`}
-                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-opacity"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                      {tree.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMergeSource(cls);
+                            setMergeTargetId('');
+                            setMergePreview(null);
+                            setMergeError('');
+                          }}
+                          title={`Merge ${cls.name} into...`}
+                          className="text-slate-400 hover:text-indigo-300 p-1 rounded hover:bg-slate-800 transition-colors"
+                        >
+                          <GitMerge className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteNode(e, 'CLASS', cls.id, cls.name, cls)}
+                        disabled={deletingKey === `CLASS_${cls.id}`}
+                        title={`Delete ${cls.name}`}
+                        className="text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono">
                       {cls.questions_count}
                     </span>
@@ -688,60 +690,62 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                                     subjectId: String(subj.id),
                                   })
                                 }
-                                className="flex items-center gap-1.5 truncate cursor-pointer flex-1"
+                                className="flex items-center gap-1.5 min-w-0 cursor-pointer flex-1"
                               >
                                 <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                <span className="truncate">{subj.name}</span>
+                                <span className="min-w-0 break-words leading-snug">{subj.name}</span>
                               </div>
                             </div>
 
                             <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCreatingUnder({
-                                    type: 'CHAPTER',
-                                    parentId: subj.id,
-                                    parentName: `${cls.name} · ${subj.name}`,
-                                  });
-                                  setNewItemName('');
-                                  setInlineError('');
-                                }}
-                                title={`Add Chapter under ${subj.name}`}
-                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-opacity"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRenamingNode({
-                                    type: 'SUBJECT',
-                                    id: subj.id,
-                                    originalName: subj.name,
-                                    siblingNames: (cls.subjects || [])
-                                      .filter((s) => s.id !== subj.id)
-                                      .map((s) => s.name),
-                                    classId: cls.id,
-                                  });
-                                  setRenameValue(subj.name);
-                                  setInlineError('');
-                                }}
-                                title={`Rename ${subj.name}`}
-                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-opacity"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => handleDeleteNode(e, 'SUBJECT', subj.id, subj.name)}
-                                disabled={deletingKey === `SUBJECT_${subj.id}`}
-                                title={`Delete ${subj.name}`}
-                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-opacity"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
+                              <div className="hidden group-hover:flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCreatingUnder({
+                                      type: 'CHAPTER',
+                                      parentId: subj.id,
+                                      parentName: `${cls.name} · ${subj.name}`,
+                                    });
+                                    setNewItemName('');
+                                    setInlineError('');
+                                  }}
+                                  title={`Add Chapter under ${subj.name}`}
+                                  className="text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-slate-800 transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRenamingNode({
+                                      type: 'SUBJECT',
+                                      id: subj.id,
+                                      originalName: subj.name,
+                                      siblingNames: (cls.subjects || [])
+                                        .filter((s) => s.id !== subj.id)
+                                        .map((s) => s.name),
+                                      classId: cls.id,
+                                    });
+                                    setRenameValue(subj.name);
+                                    setInlineError('');
+                                  }}
+                                  title={`Rename ${subj.name}`}
+                                  className="text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-colors"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteNode(e, 'SUBJECT', subj.id, subj.name)}
+                                  disabled={deletingKey === `SUBJECT_${subj.id}`}
+                                  title={`Delete ${subj.name}`}
+                                  className="text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
                               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono">
                                 {subj.questions_count}
                               </span>
@@ -772,39 +776,41 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
                                       }`}
                                   >
-                                    <span className="truncate pr-1">{chap.name}</span>
+                                    <span className="min-w-0 break-words leading-snug pr-1">{chap.name}</span>
                                     <div className="flex items-center gap-0.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setRenamingNode({
-                                            type: 'CHAPTER',
-                                            id: chap.id,
-                                            originalName: chap.name,
-                                            siblingNames: (subj.chapters || [])
-                                              .filter((ch) => ch.id !== chap.id)
-                                              .map((ch) => ch.name),
-                                            classId: cls.id,
-                                            subjectId: String(subj.id),
-                                          });
-                                          setRenameValue(chap.name);
-                                          setInlineError('');
-                                        }}
-                                        title={`Rename ${chap.name}`}
-                                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-0.5 rounded hover:bg-slate-800 transition-opacity"
-                                      >
-                                        <Edit2 className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => handleDeleteNode(e, 'CHAPTER', chap.id, chap.name)}
-                                        disabled={deletingKey === `CHAPTER_${chap.id}`}
-                                        title={`Delete ${chap.name}`}
-                                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-0.5 rounded hover:bg-slate-800 transition-opacity"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                      </button>
+                                      <div className="hidden group-hover:flex items-center gap-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setRenamingNode({
+                                              type: 'CHAPTER',
+                                              id: chap.id,
+                                              originalName: chap.name,
+                                              siblingNames: (subj.chapters || [])
+                                                .filter((ch) => ch.id !== chap.id)
+                                                .map((ch) => ch.name),
+                                              classId: cls.id,
+                                              subjectId: String(subj.id),
+                                            });
+                                            setRenameValue(chap.name);
+                                            setInlineError('');
+                                          }}
+                                          title={`Rename ${chap.name}`}
+                                          className="text-slate-400 hover:text-amber-300 p-0.5 rounded hover:bg-slate-800 transition-colors"
+                                        >
+                                          <Edit2 className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleDeleteNode(e, 'CHAPTER', chap.id, chap.name)}
+                                          disabled={deletingKey === `CHAPTER_${chap.id}`}
+                                          title={`Delete ${chap.name}`}
+                                          className="text-slate-400 hover:text-rose-400 p-0.5 rounded hover:bg-slate-800 transition-colors"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
                                       <span className="text-[10px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-500 font-mono shrink-0">
                                         {chap.questions_count}
                                       </span>
