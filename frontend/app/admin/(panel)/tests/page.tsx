@@ -225,11 +225,17 @@ export default function AdminTestsPage() {
     try {
       const payload = {
         ...editingTest,
+        duration_minutes: Number(editingTest.duration_minutes) || 180,
+        total_marks: editingTest.total_marks !== undefined && editingTest.total_marks !== null ? Number(editingTest.total_marks) : 300,
         audience: editingTest.audience || 'ALL_LOGGED_IN',
         audience_courses: editingTest.audience === 'SELECTED_COURSES' ? editingTest.audience_courses || [] : [],
         audience_students: editingTest.audience === 'SELECTED_STUDENTS' ? editingTest.audience_students || [] : [],
-        start_time: editingTest.start_time ? new Date(editingTest.start_time).toISOString() : null,
-        end_time: editingTest.end_time ? new Date(editingTest.end_time).toISOString() : null,
+        start_time: editingTest.start_time && !Number.isNaN(Date.parse(editingTest.start_time))
+          ? new Date(editingTest.start_time).toISOString()
+          : null,
+        end_time: editingTest.end_time && !Number.isNaN(Date.parse(editingTest.end_time))
+          ? new Date(editingTest.end_time).toISOString()
+          : null,
         question_ids: selectedQuestionIds,
       };
 
@@ -499,8 +505,15 @@ export default function AdminTestsPage() {
                   <label className="text-xs font-semibold text-slate-400">Duration (Minutes)</label>
                   <input
                     type="number"
-                    value={editingTest.duration_minutes ?? 180}
-                    onChange={(e) => setEditingTest({ ...editingTest, duration_minutes: parseInt(e.target.value, 10) || 180 })}
+                    min={1}
+                    value={editingTest.duration_minutes ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingTest({
+                        ...editingTest,
+                        duration_minutes: val === '' ? (undefined as unknown as number) : parseInt(val, 10),
+                      });
+                    }}
                     className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
                   />
                 </div>
@@ -509,8 +522,15 @@ export default function AdminTestsPage() {
                   <label className="text-xs font-semibold text-slate-400">Total Marks</label>
                   <input
                     type="number"
-                    value={editingTest.total_marks ?? 300}
-                    onChange={(e) => setEditingTest({ ...editingTest, total_marks: parseInt(e.target.value, 10) || 300 })}
+                    min={0}
+                    value={editingTest.total_marks ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingTest({
+                        ...editingTest,
+                        total_marks: val === '' ? (undefined as unknown as number) : parseInt(val, 10),
+                      });
+                    }}
                     className="w-full mt-1 p-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white"
                   />
                 </div>
@@ -721,6 +741,18 @@ export default function AdminTestsPage() {
                   <span>Enable Rank Board</span>
                 </label>
               </div>
+
+              {feedback && feedback.type === 'error' && (
+                <div className="p-3 rounded-xl text-xs flex items-center justify-between border bg-rose-500/10 border-rose-500/30 text-rose-300">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{feedback.message}</span>
+                  </div>
+                  <button type="button" onClick={() => setFeedback(null)} className="hover:opacity-75">
+                    ✕
+                  </button>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
                 <Button type="button" variant="outline" size="sm" onClick={() => setIsModalOpen(false)}>
