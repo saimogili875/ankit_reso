@@ -1918,6 +1918,12 @@ function AdminCoursesWorkspace() {
                         <span>Uploading... {videoUploadState.progressPercent}%</span>
                       </div>
                     )}
+                    {videoUploadState.error && (
+                      <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                        <span>{videoUploadState.error}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 

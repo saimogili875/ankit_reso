@@ -261,7 +261,8 @@ export async function apiFetch<T = unknown>(endpoint: string, options: RequestIn
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000); // 15-second timeout
+    const requestTimeoutMs = endpoint.includes('/content/videos/upload/') ? 60000 : 15000;
+    const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
     const config: RequestInit = {
       ...options,
