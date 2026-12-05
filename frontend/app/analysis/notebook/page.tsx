@@ -29,6 +29,7 @@ interface NotebookItem {
   chapter_name: string;
   selected_answer: string;
   correct_answer: string;
+  correct_answers?: string[];
   is_correct: boolean;
   solution_text: string;
   student_reason_tag: string;
@@ -49,7 +50,7 @@ export default function NotebookPage() {
   const [reasonFilter, setReasonFilter] = useState<string>('all');
 
   // Interactive re-attempt state
-  const [selectedPicks, setSelectedPicks] = useState<{ [qId: string]: string }>({});
+  const [selectedPicks, setSelectedPicks] = useState<{ [qId: string]: string[] }>({});
   const [revealedSolutions, setRevealedSolutions] = useState<{ [qId: string]: boolean }>({});
 
   const loadItems = useCallback(async () => {
@@ -193,7 +194,16 @@ export default function NotebookPage() {
         <div className="space-y-5">
           {items.map((item, idx) => {
             const isRevealed = revealedSolutions[item.question_id];
-            const currentPick = selectedPicks[item.question_id];
+            const currentPicks = selectedPicks[item.question_id] || [];
+            const isMultiple = item.question_type === 'MULTIPLE';
+            const correctIdSet = new Set(
+              item.correct_answers && item.correct_answers.length > 0
+                ? item.correct_answers
+                : item.options.filter((o) => o.is_correct).map((o) => o.id)
+            );
+            const allCorrectSelected =
+              currentPicks.length === correctIdSet.size &&
+              currentPicks.every((id) => correctIdSet.has(id));
 
             return (
               <div
@@ -233,11 +243,16 @@ export default function NotebookPage() {
                 </p>
 
                 {/* Interactive Re-Attempt Options */}
+                {isMultiple && (
+                  <p className="text-[11px] font-semibold text-indigo-300">
+                    Select all that apply
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   {item.options.map((opt, oIdx) => {
                     const letter = String.fromCharCode(65 + oIdx);
-                    const isSelected = currentPick === opt.id || currentPick === opt.text;
-                    const isCorrectAnswer = opt.is_correct;
+                    const isSelected = currentPicks.includes(opt.id) || currentPicks.includes(opt.text);
+                    const isCorrectAnswer = opt.is_correct || correctIdSet.has(opt.id);
 
                     let optClass = 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700';
 
@@ -255,17 +270,48 @@ export default function NotebookPage() {
                       <div
                         key={opt.id}
                         onClick={() =>
-                          setSelectedPicks((prev) => ({ ...prev, [item.question_id]: opt.id }))
+                          setSelectedPicks((prev) => {
+                            if (!isMultiple) {
+                              return { ...prev, [item.question_id]: [opt.id] };
+                            }
+                            const existing = prev[item.question_id] || [];
+                            const next = existing.includes(opt.id)
+                              ? existing.filter((id) => id !== opt.id)
+                              : [...existing, opt.id];
+                            return { ...prev, [item.question_id]: next };
+                          })
                         }
                         className={`p-3 rounded-xl border flex items-center gap-3 text-xs cursor-pointer transition-colors ${optClass}`}
                       >
-                        <span className="w-5 h-5 rounded flex items-center justify-center font-bold bg-white/10 shrink-0">
-                          {letter}
-                        </span>
+                        {isMultiple ? (
+                          <span
+                            className={`w-5 h-5 rounded border flex items-center justify-center font-bold shrink-0 text-[11px] ${
+                              isSelected
+                                ? 'bg-blue-500 border-blue-400 text-white'
+                                : 'bg-white/5 border-slate-600 text-slate-400'
+                            }`}
+                          >
+                            {isSelected ? '✓' : letter}
+                          </span>
+                        ) : (
+                          <span className="w-5 h-5 rounded-full flex items-center justify-center font-bold bg-white/10 shrink-0">
+                            {letter}
+                          </span>
+                        )}
                         <span className="flex-1">{opt.text}</span>
-                        {isRevealed && isCorrectAnswer && (
+                        {isRevealed && isCorrectAnswer && isSelected && (
                           <span className="text-[10px] text-emerald-400 font-extrabold uppercase">
                             Correct
+                          </span>
+                        )}
+                        {isRevealed && isCorrectAnswer && !isSelected && (
+                          <span className="text-[10px] text-amber-300 font-extrabold uppercase">
+                            Missed
+                          </span>
+                        )}
+                        {isRevealed && !isCorrectAnswer && isSelected && (
+                          <span className="text-[10px] text-rose-400 font-extrabold uppercase">
+                            Wrong
                           </span>
                         )}
                       </div>
@@ -289,6 +335,17 @@ export default function NotebookPage() {
                       <span>{isRevealed ? 'Hide Solution' : 'Check Solution'}</span>
                       {isRevealed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                     </button>
+                    {isRevealed && currentPicks.length > 0 && (
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded ${
+                          allCorrectSelected
+                            ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/60'
+                            : 'bg-rose-950/60 text-rose-300 border border-rose-700/60'
+                        }`}
+                      >
+                        {allCorrectSelected ? 'All Correct ✓' : 'Try Again'}
+                      </span>
+                    )}
                   </div>
 
                   {/* Reason Tag Selector */}

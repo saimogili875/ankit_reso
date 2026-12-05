@@ -266,3 +266,114 @@ class CBTTestSubmitC4Tests(TestCase):
         self.assertIn(res_neg.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
         self.assertEqual(res_neg.data['incorrect_count'], 1)
         self.assertLess(res_neg.data['score'], 0)
+
+    def test_multiple_choice_grading_exact_set(self):
+        # 1. All correct selected -> correct
+        res_all = self.client.post(
+            f'/api/tests/attempts/{self.attempt.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_multi.id): {
+                        'selected_options': [str(self.opt_multi_1.id), str(self.opt_multi_2.id)]
+                    },
+                },
+                'time_taken_seconds': 30,
+            },
+            format='json',
+        )
+        self.assertIn(res_all.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(res_all.data['correct_count'], 1)
+        self.assertEqual(res_all.data['incorrect_count'], 0)
+
+        # 2. One missing -> incorrect
+        attempt_missing = TestAttempt.objects.create(
+            user=self.user,
+            test=self.test,
+            status=TestAttempt.Status.IN_PROGRESS,
+        )
+        res_missing = self.client.post(
+            f'/api/tests/attempts/{attempt_missing.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_multi.id): {
+                        'selected_options': [str(self.opt_multi_1.id)]
+                    },
+                },
+                'time_taken_seconds': 30,
+            },
+            format='json',
+        )
+        self.assertIn(res_missing.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(res_missing.data['correct_count'], 0)
+        self.assertEqual(res_missing.data['incorrect_count'], 1)
+
+        # 3. Extra wrong -> incorrect
+        attempt_extra = TestAttempt.objects.create(
+            user=self.user,
+            test=self.test,
+            status=TestAttempt.Status.IN_PROGRESS,
+        )
+        res_extra = self.client.post(
+            f'/api/tests/attempts/{attempt_extra.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_multi.id): {
+                        'selected_options': [
+                            str(self.opt_multi_1.id),
+                            str(self.opt_multi_2.id),
+                            str(self.opt_multi_3.id),
+                        ]
+                    },
+                },
+                'time_taken_seconds': 30,
+            },
+            format='json',
+        )
+        self.assertIn(res_extra.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(res_extra.data['correct_count'], 0)
+        self.assertEqual(res_extra.data['incorrect_count'], 1)
+
+    def test_multiple_choice_review_and_notebook_return_correct_answers(self):
+        from apps.tests.serializers import QuestionReviewSerializer
+        from apps.tests.models import QuestionAttemptLog
+
+        # Submit with partial selection so it is wrong and also appears in notebook
+        res_sub = self.client.post(
+            f'/api/tests/attempts/{self.attempt.id}/submit/',
+            {
+                'answers': {
+                    str(self.q_multi.id): {
+                        'selected_options': [str(self.opt_multi_1.id)]
+                    },
+                },
+                'time_taken_seconds': 25,
+            },
+            format='json',
+        )
+        self.assertIn(res_sub.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+
+        expected_ids = {str(self.opt_multi_1.id), str(self.opt_multi_2.id)}
+
+        # 1. QuestionReviewSerializer
+        log = QuestionAttemptLog.objects.get(attempt=self.attempt, question=self.q_multi)
+        ser_data = QuestionReviewSerializer(log).data
+        self.assertEqual(ser_data['correct_answer'], str(self.opt_multi_1.id))
+        self.assertEqual(set(ser_data['correct_answers']), expected_ids)
+
+        # 2. TestQuestionsReviewView
+        res_review = self.client.get(f'/api/tests/attempts/{self.attempt.id}/questions/')
+        self.assertEqual(res_review.status_code, status.HTTP_200_OK)
+        review_list = res_review.data.get('questions', res_review.data)
+        multi_items = [q for q in review_list if q['question_id'] == str(self.q_multi.id)]
+        self.assertEqual(len(multi_items), 1)
+        self.assertEqual(set(multi_items[0]['correct_answers']), expected_ids)
+        self.assertTrue(multi_items[0]['correct_answer'])
+
+        # 3. NotebookListView (AnalyticsNotebookView)
+        res_nb = self.client.get('/api/analytics/notebook/')
+        self.assertEqual(res_nb.status_code, status.HTTP_200_OK)
+        nb_list = res_nb.data.get('items', res_nb.data) if isinstance(res_nb.data, dict) else res_nb.data
+        nb_items = [q for q in nb_list if q['question_id'] == str(self.q_multi.id)]
+        self.assertEqual(len(nb_items), 1)
+        self.assertEqual(set(nb_items[0]['correct_answers']), expected_ids)
+        self.assertTrue(nb_items[0]['correct_answer'])

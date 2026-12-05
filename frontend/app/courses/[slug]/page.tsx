@@ -138,7 +138,7 @@ interface DPPSubmitResult {
   total_marks: number;
   correct: number;
   wrong: number;
-  solutions?: Record<string, { correctAnswerId?: string; explanation?: string }>;
+  solutions?: Record<string, { correctAnswerId?: string; correctOptions?: string[]; explanation?: string }>;
 }
 
 type ChapterTab = 'MODULES' | 'LECTURES' | 'DPP' | 'SHORT_NOTES';
@@ -792,7 +792,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                           {q.options.map((opt) => {
                             const curr = dppAnswers[q.id];
                             const selected = Array.isArray(curr) ? curr.includes(opt.id) : curr === opt.id;
-                            const isRight = sol?.correctAnswerId === opt.id;
+                            const isRight = Boolean(sol?.correctOptions?.includes(opt.id) || sol?.correctAnswerId === opt.id);
                             return (
                               <button
                                 key={opt.id}
