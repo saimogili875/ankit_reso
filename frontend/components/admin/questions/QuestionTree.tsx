@@ -13,6 +13,8 @@ import {
   Loader2,
   Library,
   Trash2,
+  Edit2,
+  GitMerge,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { Badge } from '@/components/ui/badge';
@@ -48,6 +50,43 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
   const [inlineError, setInlineError] = useState('');
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
+  // Inline rename state
+  const [renamingNode, setRenamingNode] = useState<{
+    type: 'CLASS' | 'SUBJECT' | 'CHAPTER';
+    id: string | number;
+    originalName: string;
+    siblingNames: string[];
+    classId?: string;
+    subjectId?: string;
+  } | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [isRenaming, setIsRenaming] = useState(false);
+
+  // Merge class modal state
+  const [mergeSource, setMergeSource] = useState<TreeClass | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState('');
+  const [mergePreview, setMergePreview] = useState<{
+    counts: {
+      subjects: number;
+      chapters: number;
+      questions: number;
+      lectures: number;
+      content_items: number;
+      tests: number;
+      courses: number;
+    };
+    collisions: Array<{ source_subject: string; target_subject: string }>;
+  } | null>(null);
+  const [isLoadingMergePreview, setIsLoadingMergePreview] = useState(false);
+  const [isMerging, setIsMerging] = useState(false);
+  const [mergeError, setMergeError] = useState('');
+
+  const QUICK_CLASS_NAMES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
+  const existingClassNamesLower = new Set(tree.map((c) => c.name.trim().toLowerCase()));
+  const availableQuickClasses = QUICK_CLASS_NAMES.filter(
+    (clsName) => !existingClassNamesLower.has(clsName.toLowerCase())
+  );
+
   const toggleExpand = (key: string) => {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -60,24 +99,73 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
       .replace(/[\s_-]+/g, '-')
       .replace(/^-+|-+$/g, '');
 
+  const extractApiError = (err: unknown, fallback: string) => {
+    let msg = fallback;
+    if (err && typeof err === 'object') {
+      const errorObj = err as Record<string, unknown>;
+      if (typeof errorObj.message === 'string' && errorObj.message) {
+        msg = errorObj.message;
+      }
+      if (errorObj.data && typeof errorObj.data === 'object') {
+        const fieldErrors = Object.entries(errorObj.data as Record<string, unknown>)
+          .map(([field, errVal]) => {
+            const strVal = Array.isArray(errVal) ? errVal.join(' ') : String(errVal);
+            return `${field}: ${strVal}`;
+          })
+          .join(' | ');
+        if (fieldErrors) {
+          msg = fieldErrors;
+        }
+      }
+    } else if (err instanceof Error) {
+      msg = err.message;
+    }
+    return msg;
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!creatingUnder || !newItemName.trim()) return;
+    if (!creatingUnder) return;
+
+    const name = newItemName.replace(/\s+/g, ' ').trim();
+    if (!name) {
+      setInlineError('Name cannot be empty.');
+      return;
+    }
+    if (creatingUnder.type === 'CLASS') {
+      if (name.length > 50) {
+        setInlineError('Class name must be 50 characters or fewer.');
+        return;
+      }
+      if (existingClassNamesLower.has(name.toLowerCase())) {
+        setInlineError(`Class "${name}" already exists.`);
+        return;
+      }
+    }
 
     setIsSubmitting(true);
     setInlineError('');
 
     try {
-      const name = newItemName.trim();
       const slug = slugify(name);
-      const code = slug.replace(/-/g, '').slice(0, 20);
 
       if (creatingUnder.type === 'CLASS') {
-        await apiClient.post('/admin-panel/classes/', {
+        const created = await apiClient.post<{ id: string; name: string }>('/admin-panel/classes/', {
           name,
-          slug,
-          code,
         });
+        setCreatingUnder(null);
+        setNewItemName('');
+        await onRefreshTree();
+        if (created?.id) {
+          setExpanded((prev) => ({ ...prev, [`class_${created.id}`]: true }));
+          onSelect({
+            level: 'CLASS',
+            id: created.id,
+            name: created.name || name,
+            classId: created.id,
+          });
+        }
+        return;
       } else if (creatingUnder.type === 'SUBJECT') {
         await apiClient.post('/admin-panel/subjects/', {
           academic_class: creatingUnder.parentId,
@@ -96,29 +184,114 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
       setNewItemName('');
       await onRefreshTree();
     } catch (err: unknown) {
-      let msg = 'Failed to create item.';
-      if (err && typeof err === 'object') {
-        const errorObj = err as Record<string, unknown>;
-        if (typeof errorObj.message === 'string') {
-          msg = errorObj.message;
-        }
-        if (errorObj.data && typeof errorObj.data === 'object') {
-          const fieldErrors = Object.entries(errorObj.data as Record<string, unknown>)
-            .map(([field, errVal]) => {
-              const strVal = Array.isArray(errVal) ? errVal.join(' ') : String(errVal);
-              return `${field}: ${strVal}`;
-            })
-            .join(' | ');
-          if (fieldErrors) {
-            msg = fieldErrors;
-          }
-        }
-      } else if (err instanceof Error) {
-        msg = err.message;
-      }
-      setInlineError(msg);
+      setInlineError(extractApiError(err, 'Failed to create item.'));
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingNode) return;
+    const trimmed = renameValue.replace(/\s+/g, ' ').trim();
+    if (!trimmed) {
+      setInlineError('Name cannot be empty.');
+      return;
+    }
+    if (renamingNode.type === 'CLASS' && trimmed.length > 50) {
+      setInlineError('Class name must be 50 characters or fewer.');
+      return;
+    }
+    if (
+      trimmed.toLowerCase() !== renamingNode.originalName.trim().toLowerCase() &&
+      renamingNode.siblingNames.some((s) => s.trim().toLowerCase() === trimmed.toLowerCase())
+    ) {
+      setInlineError(`"${trimmed}" already exists.`);
+      return;
+    }
+
+    setIsRenaming(true);
+    setInlineError('');
+    try {
+      const endpoint =
+        renamingNode.type === 'CLASS'
+          ? `/admin-panel/classes/${renamingNode.id}/`
+          : renamingNode.type === 'SUBJECT'
+          ? `/admin-panel/subjects/${renamingNode.id}/`
+          : `/admin-panel/chapters/${renamingNode.id}/`;
+      const updated = await apiClient.patch<{ id: string | number; name: string }>(endpoint, {
+        name: trimmed,
+      });
+      const finalName = updated?.name || trimmed;
+      const wasSelected =
+        selection.level === renamingNode.type && String(selection.id) === String(renamingNode.id);
+      setRenamingNode(null);
+      setRenameValue('');
+      await onRefreshTree();
+      if (wasSelected) {
+        onSelect({
+          ...selection,
+          name: finalName,
+        });
+      }
+    } catch (err: unknown) {
+      setInlineError(extractApiError(err, 'Failed to rename item.'));
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
+  const handleFetchMergePreview = async (source: TreeClass, targetId: string) => {
+    setMergeTargetId(targetId);
+    setMergePreview(null);
+    setMergeError('');
+    if (!targetId) return;
+    setIsLoadingMergePreview(true);
+    try {
+      const preview = await apiClient.post<{
+        counts: NonNullable<typeof mergePreview>['counts'];
+        collisions: NonNullable<typeof mergePreview>['collisions'];
+      }>(`/admin-panel/classes/${source.id}/merge/`, {
+        into: targetId,
+        confirm: false,
+      });
+      setMergePreview({ counts: preview.counts, collisions: preview.collisions || [] });
+    } catch (err: unknown) {
+      setMergeError(extractApiError(err, 'Failed to load merge preview.'));
+    } finally {
+      setIsLoadingMergePreview(false);
+    }
+  };
+
+  const handleConfirmMerge = async () => {
+    if (!mergeSource || !mergeTargetId) return;
+    setIsMerging(true);
+    setMergeError('');
+    try {
+      const res = await apiClient.post<{
+        merged: boolean;
+        target: { id: string; name: string };
+      }>(`/admin-panel/classes/${mergeSource.id}/merge/`, {
+        into: mergeTargetId,
+        confirm: true,
+      });
+      setMergeSource(null);
+      setMergeTargetId('');
+      setMergePreview(null);
+      await onRefreshTree();
+      if (res?.target?.id) {
+        setExpanded((prev) => ({ ...prev, [`class_${res.target.id}`]: true }));
+        onSelect({
+          level: 'CLASS',
+          id: res.target.id,
+          name: res.target.name,
+          classId: res.target.id,
+        });
+      }
+    } catch (err: unknown) {
+      setMergeError(extractApiError(err, 'Merge failed.'));
+    } finally {
+      setIsMerging(false);
     }
   };
 
@@ -126,10 +299,21 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
     e: React.MouseEvent,
     type: 'CLASS' | 'SUBJECT' | 'CHAPTER',
     id: string | number,
-    name: string
+    name: string,
+    clsNode?: TreeClass
   ) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete ${type.toLowerCase()} "${name}" and all its nested items? This cannot be undone.`)) return;
+    let confirmMsg = `Delete ${type.toLowerCase()} "${name}" and all its nested items? This cannot be undone.`;
+    if (type === 'CLASS' && clsNode) {
+      const subjCount = clsNode.subjects?.length || 0;
+      const chapCount = (clsNode.subjects || []).reduce(
+        (acc, s) => acc + (s.chapters?.length || 0),
+        0
+      );
+      const qCount = clsNode.questions_count || 0;
+      confirmMsg = `Delete class "${name}"? This will permanently delete ${subjCount} subject(s), ${chapCount} chapter(s), and ${qCount} question(s). This cannot be undone.`;
+    }
+    if (!window.confirm(confirmMsg)) return;
     const key = `${type}_${id}`;
     setDeletingKey(key);
     setInlineError('');
@@ -222,20 +406,38 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
               </button>
             </div>
             {creatingUnder.type === 'CLASS' ? (
-              <select
-                required
-                autoFocus
-                value={newItemName}
-                onChange={(e) => setNewItemName(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-              >
-                <option value="">Select class...</option>
-                {['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'].map((clsName) => (
-                  <option key={clsName} value={clsName}>
-                    {clsName}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  maxLength={50}
+                  placeholder="Enter class name (e.g. Foundation, Class 13)..."
+                  value={newItemName}
+                  onChange={(e) => {
+                    setNewItemName(e.target.value);
+                    if (inlineError) setInlineError('');
+                  }}
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                />
+                {availableQuickClasses.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {availableQuickClasses.map((clsName) => (
+                      <button
+                        key={clsName}
+                        type="button"
+                        onClick={() => {
+                          setNewItemName(clsName);
+                          if (inlineError) setInlineError('');
+                        }}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-brand-500/20 text-[10px] text-slate-300 hover:text-brand-300 border border-slate-700"
+                      >
+                        {clsName}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
               <input
                 type="text"
@@ -268,8 +470,63 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
           </form>
         )}
 
+        {/* INLINE RENAME FORM */}
+        {renamingNode && (
+          <form
+            onSubmit={handleRenameSubmit}
+            className="p-2.5 my-1.5 bg-slate-950 border border-amber-500/40 rounded-xl space-y-2"
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-amber-300">
+              <span>Rename {renamingNode.type.toLowerCase()}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingNode(null);
+                  setInlineError('');
+                }}
+                className="text-slate-400 hover:text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              autoFocus
+              maxLength={renamingNode.type === 'CLASS' ? 50 : 100}
+              value={renameValue}
+              onChange={(e) => {
+                setRenameValue(e.target.value);
+                if (inlineError) setInlineError('');
+              }}
+              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-amber-500"
+            />
+            {inlineError && <p className="text-[10px] text-rose-400">{inlineError}</p>}
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingNode(null);
+                  setInlineError('');
+                }}
+                className="px-2 py-1 text-[10px] rounded text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isRenaming || !renameValue.trim()}
+                className="px-2.5 py-1 text-[10px] font-bold rounded bg-amber-500 hover:bg-amber-600 text-slate-950 flex items-center gap-1"
+              >
+                {isRenaming ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                <span>Rename</span>
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* CLASS -> SUBJECT -> CHAPTER NODES */}
-        {inlineError && !creatingUnder && (
+        {inlineError && !creatingUnder && !renamingNode && (
           <div className="p-2 text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg">
             {inlineError}
           </div>
@@ -345,7 +602,41 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => handleDeleteNode(e, 'CLASS', cls.id, cls.name)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingNode({
+                          type: 'CLASS',
+                          id: cls.id,
+                          originalName: cls.name,
+                          siblingNames: tree.filter((c) => c.id !== cls.id).map((c) => c.name),
+                        });
+                        setRenameValue(cls.name);
+                        setInlineError('');
+                      }}
+                      title={`Rename ${cls.name}`}
+                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-opacity"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                    </button>
+                    {tree.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMergeSource(cls);
+                          setMergeTargetId('');
+                          setMergePreview(null);
+                          setMergeError('');
+                        }}
+                        title={`Merge ${cls.name} into...`}
+                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-indigo-300 p-1 rounded hover:bg-slate-800 transition-opacity"
+                      >
+                        <GitMerge className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteNode(e, 'CLASS', cls.id, cls.name, cls)}
                       disabled={deletingKey === `CLASS_${cls.id}`}
                       title={`Delete ${cls.name}`}
                       className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition-opacity"
@@ -423,6 +714,27 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                               </button>
                               <button
                                 type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingNode({
+                                    type: 'SUBJECT',
+                                    id: subj.id,
+                                    originalName: subj.name,
+                                    siblingNames: (cls.subjects || [])
+                                      .filter((s) => s.id !== subj.id)
+                                      .map((s) => s.name),
+                                    classId: cls.id,
+                                  });
+                                  setRenameValue(subj.name);
+                                  setInlineError('');
+                                }}
+                                title={`Rename ${subj.name}`}
+                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-1 rounded hover:bg-slate-800 transition-opacity"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={(e) => handleDeleteNode(e, 'SUBJECT', subj.id, subj.name)}
                                 disabled={deletingKey === `SUBJECT_${subj.id}`}
                                 title={`Delete ${subj.name}`}
@@ -464,6 +776,28 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
                                     <div className="flex items-center gap-0.5 shrink-0">
                                       <button
                                         type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setRenamingNode({
+                                            type: 'CHAPTER',
+                                            id: chap.id,
+                                            originalName: chap.name,
+                                            siblingNames: (subj.chapters || [])
+                                              .filter((ch) => ch.id !== chap.id)
+                                              .map((ch) => ch.name),
+                                            classId: cls.id,
+                                            subjectId: String(subj.id),
+                                          });
+                                          setRenameValue(chap.name);
+                                          setInlineError('');
+                                        }}
+                                        title={`Rename ${chap.name}`}
+                                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-amber-300 p-0.5 rounded hover:bg-slate-800 transition-opacity"
+                                      >
+                                        <Edit2 className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={(e) => handleDeleteNode(e, 'CHAPTER', chap.id, chap.name)}
                                         disabled={deletingKey === `CHAPTER_${chap.id}`}
                                         title={`Delete ${chap.name}`}
@@ -502,6 +836,104 @@ export const QuestionTree: React.FC<QuestionTreeProps> = ({
           })
         )}
       </div>
+
+      {/* SAFE MERGE CLASS MODAL */}
+      {mergeSource && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <GitMerge className="w-4 h-4 text-indigo-400" />
+                <span>Merge &ldquo;{mergeSource.name}&rdquo; into...</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setMergeSource(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Target Class
+              </label>
+              <select
+                value={mergeTargetId}
+                onChange={(e) => handleFetchMergePreview(mergeSource, e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Select target class...</option>
+                {tree
+                  .filter((c) => c.id !== mergeSource.id)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.questions_count} Qs)
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {isLoadingMergePreview && (
+              <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                <span>Calculating merge preview...</span>
+              </div>
+            )}
+
+            {mergePreview && (
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                <p className="font-semibold text-slate-200">Items that will move:</p>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+                  <span>Subjects: {mergePreview.counts.subjects}</span>
+                  <span>Chapters: {mergePreview.counts.chapters}</span>
+                  <span>Questions: {mergePreview.counts.questions}</span>
+                  <span>Lectures: {mergePreview.counts.lectures}</span>
+                  <span>Content Items: {mergePreview.counts.content_items}</span>
+                  <span>Tests: {mergePreview.counts.tests}</span>
+                  <span>Courses: {mergePreview.counts.courses}</span>
+                </div>
+                {mergePreview.collisions.length > 0 && (
+                  <div className="pt-2 border-t border-slate-800 text-[11px] text-amber-300 space-y-1">
+                    <p className="font-semibold">Same-name subjects will be combined:</p>
+                    {mergePreview.collisions.map((col, idx) => (
+                      <div key={idx}>
+                        &bull; {col.source_subject} &rarr; {col.target_subject}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {mergeError && (
+              <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg p-2">
+                {mergeError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setMergeSource(null)}
+                className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!mergePreview || isMerging}
+                onClick={handleConfirmMerge}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white flex items-center gap-1.5"
+              >
+                {isMerging ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitMerge className="w-3.5 h-3.5" />}
+                <span>Confirm Merge</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -377,3 +377,105 @@ class CBTTestSubmitC4Tests(TestCase):
         self.assertEqual(len(nb_items), 1)
         self.assertEqual(set(nb_items[0]['correct_answers']), expected_ids)
         self.assertTrue(nb_items[0]['correct_answer'])
+
+    def test_multiple_choice_all_shapes_and_autosubmit_fallback(self):
+        from apps.tests.models import QuestionAttemptLog
+
+        # Add a 3rd correct option to q_multi so we test 3 correct ids
+        opt_multi_4 = QuestionOption.objects.create(
+            question=self.q_multi, option_text='Entropy', is_correct=True
+        )
+        three_ids = [str(self.opt_multi_1.id), str(self.opt_multi_2.id), str(opt_multi_4.id)]
+
+        # 1. List of 3 correct ids -> correct and ALL 3 saved
+        att_list = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_list = self.client.post(
+            f'/api/tests/attempts/{att_list.id}/submit/',
+            {'answers': {str(self.q_multi.id): three_ids}, 'time_taken_seconds': 20},
+            format='json',
+        )
+        self.assertIn(r_list.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r_list.data['correct_count'], 1)
+        log_list = QuestionAttemptLog.objects.get(attempt=att_list, question=self.q_multi)
+        self.assertTrue(log_list.is_correct)
+        self.assertEqual(log_list.selected_answer.split(','), three_ids)
+
+        # 2. Comma string "id1,id2,id3" in different order -> correct
+        reversed_csv = ','.join(reversed(three_ids))
+        att_csv = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_csv = self.client.post(
+            f'/api/tests/attempts/{att_csv.id}/submit/',
+            {'answers': {str(self.q_multi.id): reversed_csv}, 'time_taken_seconds': 20},
+            format='json',
+        )
+        self.assertIn(r_csv.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r_csv.data['correct_count'], 1)
+        log_csv = QuestionAttemptLog.objects.get(attempt=att_csv, question=self.q_multi)
+        self.assertEqual(set(log_csv.selected_answer.split(',')), set(three_ids))
+
+        # 3. Autosave + empty payload auto-submit fallback -> correct and all 3 saved
+        att_auto = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_ev = self.client.post(
+            f'/api/tests/attempts/{att_auto.id}/event/',
+            {
+                'question_id': str(self.q_multi.id),
+                'event_type': 'answer',
+                'selected_answer': ','.join(three_ids),
+            },
+            format='json',
+        )
+        self.assertEqual(r_ev.status_code, status.HTTP_200_OK)
+        r_auto = self.client.post(
+            f'/api/tests/attempts/{att_auto.id}/submit/',
+            {'is_auto': True, 'answers': {}, 'time_taken_seconds': 20},
+            format='json',
+        )
+        self.assertIn(r_auto.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED])
+        self.assertEqual(r_auto.data['correct_count'], 1)
+        log_auto = QuestionAttemptLog.objects.get(attempt=att_auto, question=self.q_multi)
+        self.assertTrue(log_auto.is_correct)
+        self.assertEqual(set(log_auto.selected_answer.split(',')), set(three_ids))
+
+        # 4. One missing -> incorrect
+        att_miss = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_miss = self.client.post(
+            f'/api/tests/attempts/{att_miss.id}/submit/',
+            {'answers': {str(self.q_multi.id): three_ids[:2]}, 'time_taken_seconds': 15},
+            format='json',
+        )
+        self.assertEqual(r_miss.data['correct_count'], 0)
+        self.assertEqual(r_miss.data['incorrect_count'], 1)
+
+        # 5. Extra wrong -> incorrect
+        att_extra = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_extra = self.client.post(
+            f'/api/tests/attempts/{att_extra.id}/submit/',
+            {'answers': {str(self.q_multi.id): three_ids + [str(self.opt_multi_3.id)]}, 'time_taken_seconds': 15},
+            format='json',
+        )
+        self.assertEqual(r_extra.data['correct_count'], 0)
+        self.assertEqual(r_extra.data['incorrect_count'], 1)
+
+        # 6. Empty -> SKIPPED
+        att_empty = TestAttempt.objects.create(
+            user=self.user, test=self.test, status=TestAttempt.Status.IN_PROGRESS
+        )
+        r_empty = self.client.post(
+            f'/api/tests/attempts/{att_empty.id}/submit/',
+            {'answers': {str(self.q_multi.id): []}, 'time_taken_seconds': 10},
+            format='json',
+        )
+        self.assertEqual(r_empty.data['correct_count'], 0)
+        self.assertEqual(r_empty.data['incorrect_count'], 0)
+        log_empty = QuestionAttemptLog.objects.get(attempt=att_empty, question=self.q_multi)
+        self.assertEqual(log_empty.status, QuestionAttemptLog.Status.SKIPPED)

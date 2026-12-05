@@ -44,11 +44,7 @@ class AcademicClass(TimeStampedModel):
     Standalone Academic Class (e.g. Class 6 ... Class 12).
     Created once and reused across Courses.
     """
-    name = models.CharField(
-        max_length=50,
-        choices=ACADEMIC_CLASS_CHOICES,
-        validators=[ACADEMIC_CLASS_NAME_VALIDATOR],
-    )  # e.g. "Class 11", "Class 12"
+    name = models.CharField(max_length=50)  # e.g. "Class 11", "Class 12", "Foundation"
     slug = models.SlugField(max_length=50)  # e.g. "class-11", "class-12"
     code = models.CharField(max_length=20)  # e.g. "class11", "class12"
     order = models.IntegerField(default=0)

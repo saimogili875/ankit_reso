@@ -1234,16 +1234,194 @@ class AcademicClassViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def cascade_info(self, request, pk=None):
+        from django.db.models import Q
         cls = self.get_object()
         subjects_count = cls.subjects.count()
         chapters_count = Chapter.objects.filter(subject__academic_class=cls).count()
+        questions_count = Question.objects.filter(
+            Q(chapter__subject__academic_class=cls) | Q(subject__academic_class=cls)
+        ).distinct().count()
         courses_count = cls.courses.count()
         return Response({
             'class_id': str(cls.id),
             'class_name': cls.name,
             'subjects_count': subjects_count,
             'chapters_count': chapters_count,
+            'questions_count': questions_count,
             'courses_count': courses_count,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='merge')
+    def merge_class(self, request, pk=None):
+        import json
+        import logging
+        from django.db.models import Q
+        from django.utils.text import slugify
+        from apps.academics.models import Category, Topic, CourseChapter
+        from apps.coursecontent.models import ContentItem
+        from apps.materials.models import StudyMaterial
+        from apps.questions.models import DPP
+        from apps.tests.models import TestSection
+        from apps.content.models import Doubt, ScheduleEvent
+
+        logger = logging.getLogger(__name__)
+        source = self.get_object()
+        into_id = request.data.get('into')
+        confirm = bool(request.data.get('confirm', False))
+
+        if not into_id:
+            return Response({'error': "'into' target class id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if str(source.id) == str(into_id):
+            return Response({'error': 'Cannot merge a class into itself.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        target = AcademicClass.objects.filter(id=into_id).first()
+        if not target:
+            return Response({'error': 'Target class not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        source_subjects = list(source.subjects.all())
+        target_subj_map = {s.name.strip().lower(): s for s in target.subjects.all()}
+        collisions = [
+            {'source_subject': s.name, 'target_subject': target_subj_map[s.name.strip().lower()].name}
+            for s in source_subjects
+            if s.name.strip().lower() in target_subj_map
+        ]
+
+        counts = {
+            'subjects': len(source_subjects),
+            'chapters': Chapter.objects.filter(subject__academic_class=source).count(),
+            'questions': Question.objects.filter(
+                Q(chapter__subject__academic_class=source) | Q(subject__academic_class=source)
+            ).distinct().count(),
+            'lectures': Lecture.objects.filter(chapter__subject__academic_class=source).count(),
+            'content_items': ContentItem.objects.filter(
+                Q(chapter__subject__academic_class=source) | Q(subject__academic_class=source)
+            ).distinct().count(),
+            'tests': TestSection.objects.filter(subject__academic_class=source).values('test_id').distinct().count(),
+            'courses': source.courses.count(),
+        }
+
+        if not confirm:
+            return Response({
+                'preview': True,
+                'source': {'id': str(source.id), 'name': source.name},
+                'target': {'id': str(target.id), 'name': target.name},
+                'counts': counts,
+                'collisions': collisions,
+            }, status=status.HTTP_200_OK)
+
+        audit_log = {
+            'source_id': str(source.id),
+            'source_name': source.name,
+            'target_id': str(target.id),
+            'target_name': target.name,
+            'counts': counts,
+            'moved_subject_ids': [s.id for s in source_subjects],
+            'moved_chapter_ids': [str(c.id) for c in Chapter.objects.filter(subject__academic_class=source)],
+            'moved_question_ids': [
+                str(qid)
+                for qid in Question.objects.filter(
+                    Q(chapter__subject__academic_class=source) | Q(subject__academic_class=source)
+                ).values_list('id', flat=True).distinct()
+            ],
+        }
+        logger.info("CLASS_MERGE_AUDIT %s", json.dumps(audit_log, default=str))
+
+        with transaction.atomic():
+            # Lock source and target rows
+            list(AcademicClass.objects.select_for_update().filter(id__in=[source.id, target.id]))
+
+            # Re-point Course.classes M2M
+            for course in source.courses.all():
+                course.classes.add(target)
+                course.classes.remove(source)
+
+            target_subj_map = {s.name.strip().lower(): s for s in target.subjects.all()}
+
+            for src_subj in source.subjects.all():
+                tgt_subj = target_subj_map.get(src_subj.name.strip().lower())
+                if tgt_subj:
+                    # Merge src_subj into tgt_subj
+                    for course in src_subj.courses.all():
+                        course.subjects.add(tgt_subj)
+                        course.subjects.remove(src_subj)
+
+                    Question.objects.filter(subject=src_subj).update(subject=tgt_subj)
+                    ContentItem.objects.filter(subject=src_subj).update(subject=tgt_subj)
+                    StudyMaterial.objects.filter(subject=src_subj).update(subject=tgt_subj)
+                    TestSection.objects.filter(subject=src_subj).update(subject=tgt_subj)
+                    Doubt.objects.filter(subject=src_subj).update(subject=tgt_subj)
+                    ScheduleEvent.objects.filter(subject=src_subj).update(subject=tgt_subj)
+
+                    for src_chap in src_subj.chapters.all():
+                        tgt_chap = Chapter.objects.filter(
+                            subject=tgt_subj, name__iexact=src_chap.name.strip()
+                        ).first()
+                        if tgt_chap:
+                            Question.objects.filter(chapter=src_chap).update(chapter=tgt_chap, subject=tgt_subj)
+                            for topic in Topic.objects.filter(chapter=src_chap):
+                                if Topic.objects.filter(chapter=tgt_chap, slug=topic.slug).exists():
+                                    topic.slug = f"{topic.slug[:85]}-{str(topic.id)[:8]}"
+                                topic.chapter = tgt_chap
+                                topic.save(update_fields=['chapter', 'slug'])
+                            Lecture.objects.filter(chapter=src_chap).update(chapter=tgt_chap)
+                            ContentItem.objects.filter(chapter=src_chap).update(
+                                chapter=tgt_chap, subject=tgt_subj
+                            )
+                            StudyMaterial.objects.filter(chapter=src_chap).update(
+                                chapter=tgt_chap, subject=tgt_subj
+                            )
+                            DPP.objects.filter(chapter=src_chap).update(chapter=tgt_chap)
+                            ScheduleEvent.objects.filter(chapter=src_chap).update(
+                                chapter=tgt_chap, subject=tgt_subj
+                            )
+                            for cc in CourseChapter.objects.filter(chapter=src_chap):
+                                if CourseChapter.objects.filter(course=cc.course, chapter=tgt_chap).exists():
+                                    cc.delete()
+                                else:
+                                    cc.chapter = tgt_chap
+                                    cc.save(update_fields=['chapter'])
+                            src_chap.delete()
+                        else:
+                            # Move whole chapter to tgt_subj
+                            base_slug = src_chap.slug or slugify(src_chap.name) or 'chapter'
+                            cand_slug = base_slug
+                            counter = 1
+                            while Chapter.objects.filter(subject=tgt_subj, slug=cand_slug).exists():
+                                cand_slug = f"{base_slug[:90]}-{counter}"
+                                counter += 1
+                            src_chap.subject = tgt_subj
+                            src_chap.category = None
+                            src_chap.slug = cand_slug
+                            src_chap.save(update_fields=['subject', 'category', 'slug'])
+                            Question.objects.filter(chapter=src_chap).update(subject=tgt_subj)
+                            ContentItem.objects.filter(chapter=src_chap).update(subject=tgt_subj)
+                            StudyMaterial.objects.filter(chapter=src_chap).update(subject=tgt_subj)
+                            ScheduleEvent.objects.filter(chapter=src_chap).update(subject=tgt_subj)
+
+                    Category.objects.filter(subject=src_subj).delete()
+                    src_subj.delete()
+                else:
+                    # Move whole subject to target class
+                    base_slug = src_subj.slug or slugify(src_subj.name) or 'subject'
+                    cand_slug = base_slug
+                    counter = 1
+                    while Subject.objects.filter(academic_class=target, slug=cand_slug).exists():
+                        cand_slug = f"{base_slug[:90]}-{counter}"
+                        counter += 1
+                    src_subj.academic_class = target
+                    src_subj.slug = cand_slug
+                    src_subj.save(update_fields=['academic_class', 'slug'])
+                    target_subj_map[src_subj.name.strip().lower()] = src_subj
+
+            if source.subjects.exists():
+                raise ValueError('Failed to move all subjects from source class.')
+
+            source.delete()
+
+        return Response({
+            'merged': True,
+            'target': {'id': str(target.id), 'name': target.name},
+            'audit_log': audit_log,
         }, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):

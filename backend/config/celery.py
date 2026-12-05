@@ -13,6 +13,7 @@ app.conf.beat_schedule = {
     'reap-stuck-video-jobs-every-15-mins': {
         'task': 'apps.content.tasks.reap_stuck_video_processing_jobs',
         'schedule': 900.0,
+        'options': {'queue': 'video'},
     },
     'clean-orphan-video-uploads-daily': {
         'task': 'apps.content.tasks.cleanup_orphan_uploads',

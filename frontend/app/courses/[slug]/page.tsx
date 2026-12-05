@@ -115,6 +115,9 @@ interface LecturePlaybackPayload {
   vtt_url?: string;
   poster_url?: string;
   youtube_video_id?: string;
+  status?: string;
+  playback_state?: string;
+  error_message?: string;
   last_position_seconds?: number;
 }
 
@@ -718,6 +721,21 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                 vttUrl={playback.vtt_url}
                 initialPositionSeconds={playback.last_position_seconds}
               />
+            ) : playback?.playback_state === 'failed' || playback?.status === 'FAILED' ? (
+              <p className="text-xs text-rose-400 py-8 text-center">
+                {playback.error_message || 'Video processing failed. Please contact support.'}
+              </p>
+            ) : playback?.playback_state === 'streaming_not_configured' ? (
+              <p className="text-xs text-amber-300 py-8 text-center">
+                Video streaming is not configured yet. Please contact support.
+              </p>
+            ) : playback?.playback_state === 'processing' ||
+              playback?.status === 'QUEUED' ||
+              playback?.status === 'UPLOADED' ||
+              playback?.status === 'PROCESSING' ? (
+              <p className="text-xs text-slate-300 py-8 text-center">
+                This video is being processed. Please check back soon.
+              </p>
             ) : (
               <p className="text-xs text-slate-400 py-8 text-center">Video is not available yet.</p>
             )}

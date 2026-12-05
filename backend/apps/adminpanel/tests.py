@@ -1707,6 +1707,150 @@ class CourseUploadCSRFTests(APITestCase):
         self.assertTrue(q_ser.is_valid(), q_ser.errors)
 
 
+class AcademicClassManagementTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            email='classadmin@adepteduverse.com',
+            username='classadmin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+    def test_create_custom_class_normalization_and_validation(self):
+        # Create custom class with only { name }
+        r_ok = self.client.post('/api/admin-panel/classes/', {'name': 'Foundation'}, format='json')
+        self.assertEqual(r_ok.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_ok.data['name'], 'Foundation')
+        self.assertTrue(r_ok.data['slug'])
+
+        # Duplicate in any casing rejected
+        for dup in ('foundation', 'FOUNDATION', '  Foundation  '):
+            r_dup = self.client.post('/api/admin-panel/classes/', {'name': dup}, format='json')
+            self.assertEqual(r_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Empty and 51-char rejected
+        r_empty = self.client.post('/api/admin-panel/classes/', {'name': '   '}, format='json')
+        self.assertEqual(r_empty.status_code, status.HTTP_400_BAD_REQUEST)
+        r_long = self.client.post('/api/admin-panel/classes/', {'name': 'X' * 51}, format='json')
+        self.assertEqual(r_long.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 'class 7' normalized to 'Class 7' (or rejected if Class 7 already exists)
+        AcademicClass.objects.filter(name__iexact='Class 7').delete()
+        r_c7 = self.client.post('/api/admin-panel/classes/', {'name': '  class   7  '}, format='json')
+        self.assertEqual(r_c7.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_c7.data['name'], 'Class 7')
+
+    def test_rename_keeps_slug_and_partial_patch_preserves_fields(self):
+        cls = AcademicClass.objects.create(name='Custom 9', slug='custom-9', code='custom9', order=9)
+        subj = Subject.objects.create(
+            academic_class=cls,
+            name='Physics',
+            slug='physics',
+            description='Mechanics & Waves',
+            icon='atom',
+        )
+        chap = Chapter.objects.create(subject=subj, name='Kinematics', slug='kinematics', description='1D motion')
+
+        # Rename class
+        r_cls = self.client.patch(f'/api/admin-panel/classes/{cls.id}/', {'name': 'Foundation 9'}, format='json')
+        self.assertEqual(r_cls.status_code, status.HTTP_200_OK)
+        cls.refresh_from_db()
+        self.assertEqual(cls.name, 'Foundation 9')
+        self.assertEqual(cls.slug, 'custom-9')
+        self.assertEqual(cls.code, 'custom9')
+        self.assertEqual(cls.order, 9)
+
+        # Rename subject
+        r_subj = self.client.patch(f'/api/admin-panel/subjects/{subj.id}/', {'name': 'Applied Physics'}, format='json')
+        self.assertEqual(r_subj.status_code, status.HTTP_200_OK)
+        subj.refresh_from_db()
+        self.assertEqual(subj.name, 'Applied Physics')
+        self.assertEqual(subj.slug, 'physics')
+        self.assertEqual(subj.description, 'Mechanics & Waves')
+        self.assertEqual(subj.icon, 'atom')
+
+        # Rename chapter
+        r_chap = self.client.patch(f'/api/admin-panel/chapters/{chap.id}/', {'name': 'Motion in 1D'}, format='json')
+        self.assertEqual(r_chap.status_code, status.HTTP_200_OK)
+        chap.refresh_from_db()
+        self.assertEqual(chap.name, 'Motion in 1D')
+        self.assertEqual(chap.slug, 'kinematics')
+        self.assertEqual(chap.description, '1D motion')
+
+    def test_safe_merge_preview_execute_collision_and_rollback(self):
+        from unittest.mock import patch
+
+        src = AcademicClass.objects.create(name='11th', slug='11th-src', code='11thsrc')
+        tgt, _ = AcademicClass.objects.get_or_create(
+            name='Class 11', defaults={'slug': 'class-11-tgt', 'code': 'class11tgt'}
+        )
+
+        # Collision subject: 'mathematics' -> 'Mathematics'
+        src_math = Subject.objects.create(academic_class=src, name='mathematics', slug='mathematics')
+        tgt_math = Subject.objects.create(academic_class=tgt, name='Mathematics', slug='mathematics')
+        src_chap = Chapter.objects.create(subject=src_math, name='Algebra', slug='algebra')
+        tgt_chap = Chapter.objects.create(subject=tgt_math, name='Algebra', slug='algebra')
+        # Non-colliding subject
+        src_bio = Subject.objects.create(academic_class=src, name='Biology', slug='biology')
+        src_bio_chap = Chapter.objects.create(subject=src_bio, name='Cells', slug='cells')
+
+        q1 = Question.objects.create(subject=src_math, chapter=src_chap, question_text='Q1 math')
+        q2 = Question.objects.create(subject=src_bio, chapter=src_bio_chap, question_text='Q2 bio')
+
+        # 1. Source == target rejected
+        r_same = self.client.post(
+            f'/api/admin-panel/classes/{src.id}/merge/',
+            {'into': str(src.id), 'confirm': False},
+            format='json',
+        )
+        self.assertEqual(r_same.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. Preview changes nothing
+        r_prev = self.client.post(
+            f'/api/admin-panel/classes/{src.id}/merge/',
+            {'into': str(tgt.id), 'confirm': False},
+            format='json',
+        )
+        self.assertEqual(r_prev.status_code, status.HTTP_200_OK)
+        self.assertTrue(r_prev.data['preview'])
+        self.assertEqual(r_prev.data['counts']['subjects'], 2)
+        self.assertEqual(r_prev.data['counts']['questions'], 2)
+        self.assertEqual(len(r_prev.data['collisions']), 1)
+        self.assertTrue(AcademicClass.objects.filter(id=src.id).exists())
+
+        # 3. Rollback on failure inside transaction.atomic
+        with patch.object(AcademicClass, 'delete', side_effect=RuntimeError('Simulated DB failure')):
+            r_fail = self.client.post(
+                f'/api/admin-panel/classes/{src.id}/merge/',
+                {'into': str(tgt.id), 'confirm': True},
+                format='json',
+            )
+            self.assertEqual(r_fail.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertTrue(AcademicClass.objects.filter(id=src.id).exists())
+        q1.refresh_from_db()
+        self.assertEqual(q1.subject_id, src_math.id)
+
+        # 4. Execute merge (confirm=True)
+        r_merge = self.client.post(
+            f'/api/admin-panel/classes/{src.id}/merge/',
+            {'into': str(tgt.id), 'confirm': True},
+            format='json',
+        )
+        self.assertEqual(r_merge.status_code, status.HTTP_200_OK)
+        self.assertTrue(r_merge.data['merged'])
+        self.assertFalse(AcademicClass.objects.filter(id=src.id).exists())
+
+        q1.refresh_from_db()
+        q2.refresh_from_db()
+        self.assertEqual(q1.subject_id, tgt_math.id)
+        self.assertEqual(q1.chapter_id, tgt_chap.id)
+        src_bio.refresh_from_db()
+        self.assertEqual(src_bio.academic_class_id, tgt.id)
+        self.assertEqual(q2.subject_id, src_bio.id)
+        self.assertEqual(Question.objects.filter(id__in=[q1.id, q2.id]).count(), 2)
+
+
 
 
 

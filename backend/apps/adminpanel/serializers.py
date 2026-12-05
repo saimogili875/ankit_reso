@@ -352,20 +352,17 @@ class AdminChapterSerializer(serializers.ModelSerializer):
         if qs_name.exists():
             raise serializers.ValidationError({"name": f"Chapter '{name}' already exists in {subject.name}."})
 
-        # Auto-generate slug scoped per subject
-        base_slug = slugify(name) or 'chapter'
-        slug = base_slug
-        counter = 1
-        qs = Chapter.objects.filter(subject=subject, slug=slug)
-        if self.instance:
-            qs = qs.exclude(pk=self.instance.pk)
-        while qs.exists():
-            slug = f"{base_slug}-{counter}"
-            counter += 1
+        # Auto-generate slug scoped per subject on create only (rename keeps slug)
+        if not self.instance:
+            base_slug = slugify(name) or 'chapter'
+            slug = base_slug
+            counter = 1
             qs = Chapter.objects.filter(subject=subject, slug=slug)
-            if self.instance:
-                qs = qs.exclude(pk=self.instance.pk)
-        data['slug'] = slug
+            while qs.exists():
+                slug = f"{base_slug}-{counter}"
+                counter += 1
+                qs = Chapter.objects.filter(subject=subject, slug=slug)
+            data['slug'] = slug
         pyq_exam = data.get('pyq_exam')
         pyq_year = data.get('pyq_year')
         if pyq_exam and not pyq_year:
@@ -418,6 +415,10 @@ class AdminLectureSerializer(serializers.ModelSerializer):
             'youtube_video_id': v.youtube_video_id,
             'r2_object_key': v.r2_object_key,
             'duration_seconds': v.duration_seconds,
+            'status': v.status,
+            'processing_progress': v.processing_progress,
+            'error_message': v.error_message,
+            'hls_ready': bool(v.hls_manifest_key),
         }
 
     def validate(self, data):
@@ -920,20 +921,16 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
 
     def validate(self, data):
         import re
-        name = data.get('name') or getattr(self.instance, 'name', '')
-        name = " ".join(name.split()).strip()
+        raw_name = data.get('name') if 'name' in data else getattr(self.instance, 'name', '')
+        name = " ".join((raw_name or '').split()).strip()
         if not name:
             raise serializers.ValidationError({"name": "Class name cannot be empty."})
-        match = re.match(r'^class\s+(6|7|8|9|10|11|12)$', name, flags=re.IGNORECASE)
-        if not match:
-            raise serializers.ValidationError({
-                "name": "Class name must be one of Class 6, Class 7, Class 8, Class 9, Class 10, Class 11, or Class 12."
-            })
-        name = f"Class {match.group(1)}"
+        if len(name) > 50:
+            raise serializers.ValidationError({"name": "Class name must be 50 characters or fewer."})
+        match = re.match(r'^class\s+(\d+)$', name, flags=re.IGNORECASE)
+        if match:
+            name = f"Class {match.group(1)}"
         data['name'] = name
-
-        code = data.get('code') or getattr(self.instance, 'code', '')
-        code = code.strip() if code else ''
 
         qs_name = AcademicClass.objects.filter(name__iexact=name)
         if self.instance:
@@ -941,42 +938,33 @@ class AdminAcademicClassSerializer(serializers.ModelSerializer):
         if qs_name.exists():
             raise serializers.ValidationError({"name": f"Class '{name}' already exists."})
 
-        if code:
-            qs_code = AcademicClass.objects.filter(code=code)
-            if self.instance:
-                qs_code = qs_code.exclude(pk=self.instance.pk)
-            if qs_code.exists():
-                raise serializers.ValidationError({"code": f"Class code '{code}' already exists."})
-        else:
-            clean_code = slugify(name).replace('-', '') or 'class'
-            candidate_code = clean_code[:20]
-            counter = 2
-            qs_code = AcademicClass.objects.filter(code=candidate_code)
-            if self.instance:
-                qs_code = qs_code.exclude(pk=self.instance.pk)
-            while qs_code.exists():
-                suffix = f"-{counter}"
-                candidate_code = f"{clean_code[:20 - len(suffix)]}{suffix}"
-                counter += 1
-                qs_code = AcademicClass.objects.filter(code=candidate_code)
-                if self.instance:
-                    qs_code = qs_code.exclude(pk=self.instance.pk)
-            data['code'] = candidate_code
+        if not self.instance:
+            code = (data.get('code') or '').strip()
+            if code:
+                if AcademicClass.objects.filter(code=code).exists():
+                    raise serializers.ValidationError({"code": f"Class code '{code}' already exists."})
+            else:
+                clean_code = slugify(name).replace('-', '') or 'class'
+                candidate_code = clean_code[:20]
+                counter = 2
+                while AcademicClass.objects.filter(code=candidate_code).exists():
+                    suffix = f"-{counter}"
+                    candidate_code = f"{clean_code[:20 - len(suffix)]}{suffix}"
+                    counter += 1
+                data['code'] = candidate_code
 
-        if not data.get('slug'):
-            base_slug = slugify(name) or 'class'
-            slug = base_slug
-            counter = 1
-            qs_slug = AcademicClass.objects.filter(slug=slug)
-            if self.instance:
-                qs_slug = qs_slug.exclude(pk=self.instance.pk)
-            while qs_slug.exists():
-                slug = f"{base_slug}-{counter}"
-                counter += 1
-                qs_slug = AcademicClass.objects.filter(slug=slug)
-                if self.instance:
-                    qs_slug = qs_slug.exclude(pk=self.instance.pk)
-            data['slug'] = slug
+            if not data.get('slug'):
+                base_slug = slugify(name) or 'class'
+                slug = base_slug
+                counter = 1
+                while AcademicClass.objects.filter(slug=slug).exists():
+                    slug = f"{base_slug}-{counter}"
+                    counter += 1
+                data['slug'] = slug
+        else:
+            # Rename / partial PATCH must not overwrite existing slug/code unless explicitly sent
+            data.pop('slug', None) if not data.get('slug') else None
+            data.pop('code', None) if not data.get('code') else None
 
         pyq_exam = data.get('pyq_exam')
         pyq_year = data.get('pyq_year')
@@ -1037,19 +1025,15 @@ class AdminSubjectSerializer(serializers.ModelSerializer):
         if qs_name.exists():
             raise serializers.ValidationError({"name": f"Subject '{name}' already exists in {academic_class.name}."})
 
-        if not data.get('slug'):
+        if not self.instance and not data.get('slug'):
             base_slug = slugify(name) or 'subject'
             slug = base_slug
             counter = 1
             qs_slug = Subject.objects.filter(academic_class=academic_class, slug=slug)
-            if self.instance:
-                qs_slug = qs_slug.exclude(pk=self.instance.pk)
             while qs_slug.exists():
                 slug = f"{base_slug}-{counter}"
                 counter += 1
                 qs_slug = Subject.objects.filter(academic_class=academic_class, slug=slug)
-                if self.instance:
-                    qs_slug = qs_slug.exclude(pk=self.instance.pk)
             data['slug'] = slug
 
         pyq_exam = data.get('pyq_exam')

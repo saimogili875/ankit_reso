@@ -357,6 +357,7 @@ CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_ROUTES = {
     'apps.content.tasks.transcode_video_hls_task': {'queue': 'video'},
+    'apps.content.tasks.reap_stuck_video_processing_jobs': {'queue': 'video'},
 }
 
 from celery.schedules import crontab
