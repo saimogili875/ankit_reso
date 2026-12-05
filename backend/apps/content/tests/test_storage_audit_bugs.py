@@ -523,3 +523,79 @@ class StorageAuditBugTests(APITestCase):
             pb_nocfg = build_playback_urls(vid2, self.admin)
         self.assertIsNone(pb_nocfg['manifest_url'])
         self.assertEqual(pb_nocfg['playback_state'], 'streaming_not_configured')
+
+    def test_student_lecture_playback_access_and_ready_states(self):
+        from apps.academics.models import Course, AcademicClass, Subject, Chapter, Exam, Enrollment
+        from apps.content.models import Lecture
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        enrolled_student = User.objects.create_user(
+            email='enrolled.vid@adepteduverse.com',
+            username='enrolledvid',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+        outsider_student = User.objects.create_user(
+            email='outsider.vid@adepteduverse.com',
+            username='outsidervid',
+            password='Password123!',
+            role=User.Role.STUDENT,
+        )
+
+        exam = Exam.objects.create(name='JEE Vid E2E', slug='jee-vid-e2e')
+        cls, _ = AcademicClass.objects.get_or_create(
+            name='Class 11',
+            defaults={'slug': 'class-11-vid-e2e', 'code': '11ve2e'},
+        )
+        subj = Subject.objects.create(academic_class=cls, name='Chemistry E2E', slug='chem-e2e')
+        chap = Chapter.objects.create(subject=subj, name='Atomic E2E', slug='atomic-e2e', order=1)
+        course = Course.objects.create(title='Course Vid E2E', slug='course-vid-e2e', exam=exam, is_published=True)
+        Enrollment.objects.create(user=enrolled_student, course=course, status='ACTIVE')
+
+        vid = Video.objects.create(
+            title='E2E Lecture Video',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            status=Video.Status.QUEUED,
+            original_key='originals/e2e_lec.mp4',
+        )
+        lecture = Lecture.objects.create(
+            course=course,
+            chapter=chap,
+            title='E2E Lecture',
+            slug='e2e-lecture',
+            lecture_number=1,
+            video=vid,
+            is_published=True,
+        )
+
+        # 1. Unenrolled student gets 403
+        self.client.force_authenticate(user=outsider_student)
+        r_out = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_out.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Enrolled student sees processing state while QUEUED
+        self.client.force_authenticate(user=enrolled_student)
+        r_proc = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_proc.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_proc.data['playback_state'], 'processing')
+        self.assertIsNone(r_proc.data['manifest_url'])
+
+        # 3. READY with HLS + VIDEO_STREAMING_DOMAIN -> ready + master.m3u8
+        vid.status = Video.Status.READY
+        vid.hls_manifest_key = f'videos/{vid.id}/master.m3u8'
+        vid.save()
+        with override_settings(VIDEO_STREAMING_DOMAIN='video.adepteduverse.com'):
+            r_hls = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_hls.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_hls.data['playback_state'], 'ready')
+        self.assertIn('/master.m3u8', r_hls.data['manifest_url'])
+
+        # 4. READY with direct MP4 fallback (no HLS manifest yet)
+        vid.hls_manifest_key = ''
+        vid.save()
+        with patch.object(storage_service, 'get_secure_video_url', return_value='https://r2.example.com/signed.mp4'):
+            r_mp4 = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_mp4.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_mp4.data['playback_state'], 'ready')
+        self.assertEqual(r_mp4.data['manifest_url'], 'https://r2.example.com/signed.mp4')
