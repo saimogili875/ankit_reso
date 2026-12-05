@@ -375,7 +375,7 @@ class VideoMultipartInitiateInputSerializer(serializers.Serializer):
 
 class VideoMultipartPartUrlInputSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=512)
-    upload_id = serializers.CharField(max_length=255)
+    upload_id = serializers.CharField(max_length=2048)
     part_number = serializers.IntegerField(min_value=1, max_value=10000)
 
 
@@ -387,7 +387,7 @@ class VideoMultipartPartItemSerializer(serializers.Serializer):
 class VideoMultipartCompleteInputSerializer(serializers.Serializer):
     video_id = serializers.UUIDField()
     key = serializers.CharField(max_length=512)
-    upload_id = serializers.CharField(max_length=255)
+    upload_id = serializers.CharField(max_length=2048)
     parts = VideoMultipartPartItemSerializer(many=True, allow_empty=False)
     lecture_id = serializers.UUIDField(required=False, allow_null=True)
 
@@ -395,7 +395,7 @@ class VideoMultipartCompleteInputSerializer(serializers.Serializer):
 class VideoMultipartAbortInputSerializer(serializers.Serializer):
     video_id = serializers.UUIDField(required=False, allow_null=True)
     key = serializers.CharField(max_length=512, required=False, allow_blank=True, default='')
-    upload_id = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    upload_id = serializers.CharField(max_length=2048, required=False, allow_blank=True, default='')
 
 
 class VideoMultipartUploadInitiateView(APIView):
@@ -430,15 +430,23 @@ class VideoMultipartUploadInitiateView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY
             )
 
-        with transaction.atomic():
-            video = Video.objects.create(
-                title=title,
-                video_source_type=Video.VideoSourceType.CLOUD,
-                status=Video.Status.UPLOADED,
-                original_key=object_key,
-                multipart_upload_id=upload_id,
-                file_size=file_size,
-                processing_progress=0,
+        try:
+            with transaction.atomic():
+                video = Video.objects.create(
+                    title=title,
+                    video_source_type=Video.VideoSourceType.CLOUD,
+                    status=Video.Status.UPLOADED,
+                    original_key=object_key,
+                    multipart_upload_id=upload_id,
+                    file_size=file_size,
+                    processing_progress=0,
+                )
+        except Exception as exc:
+            storage_service.abort_multipart_upload(object_key, upload_id)
+            logger.error("Failed to create Video record after R2 initiate for %s: %s", object_key, exc)
+            return Response(
+                {'error': f'Failed to initialize video upload record: {exc}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
         PART_SIZE = 10 * 1024 * 1024 # 10 MB per part

@@ -600,6 +600,14 @@ class CBTTestSubmitC4Tests(TestCase):
         up_titles = {t['title'] for t in (r_up_list.data.get('results', r_up_list.data) if isinstance(r_up_list.data, dict) else r_up_list.data)}
         self.assertIn('Exam Upcoming', up_titles)
 
+        # /api/tests/exams/?course=<id> must ALSO include ALL_LOGGED_IN and SELECTED_STUDENTS
+        r_exams_page = self.client.get(f'/api/tests/exams/?course={course.id}')
+        self.assertEqual(r_exams_page.status_code, status.HTTP_200_OK)
+        present_titles = {t['title'] for t in r_exams_page.data['present']}
+        self.assertIn('Exam All Students', present_titles)
+        self.assertIn('Exam Course Only', present_titles)
+        self.assertIn('Exam Selected Student', present_titles)
+
         # Other student sees ONLY Exam All Students (cannot see or start Course Only or Selected Student)
         self.client.force_authenticate(user=other_student)
         r_other = self.client.get('/api/tests/?status=available')

@@ -43,7 +43,7 @@ class Video(TimeStampedModel):
 
     # Cloudflare R2 Keys
     original_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key of original uploaded MP4")
-    multipart_upload_id = models.CharField(max_length=255, blank=True, default='')
+    multipart_upload_id = models.TextField(blank=True, default='')
     r2_object_key = models.CharField(max_length=500, blank=True, null=True, help_text="Legacy or direct object key")
     hls_manifest_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key to master.m3u8")
     poster_key = models.CharField(max_length=500, blank=True, null=True, help_text="R2 key to poster.jpg")

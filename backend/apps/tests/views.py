@@ -1173,7 +1173,13 @@ class ExamsListView(APIView):
         tests_qs = Test.objects.filter(is_published=True, is_deleted=False).select_related('exam', 'course', 'test_series')
         tests_qs = _filter_tests_for_user_audience(tests_qs, request.user)
         if course_id:
-            tests_qs = tests_qs.filter(Q(course_id=course_id) | Q(audience_courses=course_id)).distinct()
+            tests_qs = tests_qs.filter(
+                Q(course_id=course_id)
+                | Q(audience_courses=course_id)
+                | Q(test_series__course_id=course_id)
+                | Q(audience=Test.Audience.ALL_LOGGED_IN)
+                | (Q(audience=Test.Audience.SELECTED_STUDENTS) & Q(audience_students=request.user))
+            ).distinct()
 
         tests_list = list(tests_qs)
         test_ids = [t.id for t in tests_list]

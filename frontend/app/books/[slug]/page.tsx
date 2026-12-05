@@ -236,8 +236,7 @@ export default function BookDetailPage() {
 
     if (typeof window === 'undefined' || !currentBook) return;
     const origin = window.location.origin;
-    const shortAlias = getBookShortAlias(currentBook);
-    const shareUrl = `${origin}/#${shortAlias}`;
+    const shareUrl = `${origin}/books/${currentBook.slug || slug}`;
 
     const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 

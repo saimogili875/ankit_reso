@@ -190,8 +190,7 @@ export default function BooksPage() {
     if (typeof window === 'undefined') return;
     const origin = window.location.origin;
     const shortAlias = getBookShortAlias(book);
-    const isInternalOnly = shortAlias.includes('pyq') || shortAlias.includes('reasoning');
-    const shareUrl = isInternalOnly ? `${origin}/books#${shortAlias}` : `${origin}/#${shortAlias}`;
+    const shareUrl = `${origin}/books#${shortAlias}`;
 
     const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 
