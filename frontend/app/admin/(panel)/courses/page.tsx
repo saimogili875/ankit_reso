@@ -78,6 +78,28 @@ interface ExamOption {
 interface CategoryOption {
   id: string;
   name: string;
+  slug?: string;
+  tagline?: string;
+  badge?: string;
+  cta_label?: string;
+  cta_url?: string;
+  order?: number;
+  is_published?: boolean;
+}
+
+interface CourseFeatureItem {
+  id?: string;
+  text: string;
+  order?: number;
+}
+
+interface CourseAddonItem {
+  id?: string;
+  title: string;
+  description?: string;
+  price: string | number;
+  addon_type: 'MODULE' | 'ADDON' | 'TEST_SERIES' | 'BOOK';
+  order?: number;
 }
 
 interface ModuleOrNoteItem {
@@ -164,6 +186,16 @@ function AdminCoursesWorkspace() {
   const [examOptions, setExamOptions] = useState<ExamOption[]>([]);
   const [categoryOptions, setCategoryOptions] = useState<CategoryOption[]>([]);
   const [allQuestions, setAllQuestions] = useState<QuestionSummary[]>([]);
+
+  // Homepage Categories Modal
+  const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [categoriesFull, setCategoriesFull] = useState<CategoryOption[]>([]);
+  const [editingCat, setEditingCat] = useState<CategoryOption | null>(null);
+  const [isSavingCat, setIsSavingCat] = useState(false);
+
+  // Course Features & Add-ons (Modules / Optional Add-ons)
+  const [courseFeatures, setCourseFeatures] = useState<CourseFeatureItem[]>([]);
+  const [courseAddons, setCourseAddons] = useState<CourseAddonItem[]>([]);
 
   // Overview Form State
   const [overviewForm, setOverviewForm] = useState({
@@ -335,6 +367,18 @@ function AdminCoursesWorkspace() {
       allow_self_enrollment: selectedCourse.allow_self_enrollment ?? true,
       classes: selectedCourse.classes || [],
     });
+    apiClient
+      .get<{ results?: CourseFeatureItem[] } | CourseFeatureItem[]>(
+        `/admin-panel/course-features/?course=${selectedCourse.id}`
+      )
+      .then((res) => setCourseFeatures(asList<CourseFeatureItem>(res)))
+      .catch(() => setCourseFeatures([]));
+    apiClient
+      .get<{ results?: CourseAddonItem[] } | CourseAddonItem[]>(
+        `/admin-panel/course-addons/?course=${selectedCourse.id}`
+      )
+      .then((res) => setCourseAddons(asList<CourseAddonItem>(res)))
+      .catch(() => setCourseAddons([]));
   }, [selectedCourse]);
 
   const loadCourseTree = useCallback(async (cId: string) => {
@@ -439,9 +483,28 @@ function AdminCoursesWorkspace() {
         allow_self_enrollment: overviewForm.allow_self_enrollment,
         classes: overviewForm.classes,
       });
+      await Promise.all([
+        apiClient.post(`/admin-panel/courses/${selectedCourse.id}/sync-features/`, {
+          features: courseFeatures
+            .filter((f) => f.text.trim())
+            .map((f, idx) => ({ ...(f.id ? { id: f.id } : {}), text: f.text.trim(), order: idx + 1 })),
+        }),
+        apiClient.post(`/admin-panel/courses/${selectedCourse.id}/sync-addons/`, {
+          addons: courseAddons
+            .filter((a) => a.title.trim())
+            .map((a, idx) => ({
+              ...(a.id ? { id: a.id } : {}),
+              title: a.title.trim(),
+              description: (a.description || '').trim(),
+              price: Number(a.price || 0),
+              addon_type: a.addon_type || 'MODULE',
+              order: idx + 1,
+            })),
+        }),
+      ]);
       setSelectedCourse(updated);
       setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      showFeedback('success', 'Course overview and eligible classes saved.');
+      showFeedback('success', 'Course overview, modules, add-ons, and eligible classes saved.');
     } catch (err) {
       showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save course.');
     } finally {
@@ -1026,6 +1089,141 @@ function AdminCoursesWorkspace() {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Included Curriculum Modules & Optional Add-ons */}
+              <div className="pt-4 border-t border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Included Modules &amp; Optional Add-ons
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Shown on homepage course showcase cards (e.g. Curriculum Modules, Recommended Add-ons)
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setCourseAddons((prev) => [
+                        ...prev,
+                        { title: '', description: '', price: 0, addon_type: 'MODULE' },
+                      ])
+                    }
+                    className="h-7 px-2.5 text-[11px] border-slate-700 text-slate-200 gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> Add Item
+                  </Button>
+                </div>
+                {courseAddons.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic">No modules or add-ons added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {courseAddons.map((addon, idx) => (
+                      <div
+                        key={addon.id || `addon-${idx}`}
+                        className="p-3 rounded-xl bg-slate-950 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                      >
+                        <input
+                          type="text"
+                          placeholder="Title (e.g. Board Pre-Board Test Series)"
+                          value={addon.title}
+                          onChange={(e) =>
+                            setCourseAddons((prev) =>
+                              prev.map((a, i) => (i === idx ? { ...a, title: e.target.value } : a))
+                            )
+                          }
+                          className="sm:col-span-5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        />
+                        <select
+                          value={addon.addon_type}
+                          onChange={(e) =>
+                            setCourseAddons((prev) =>
+                              prev.map((a, i) =>
+                                i === idx
+                                  ? { ...a, addon_type: e.target.value as CourseAddonItem['addon_type'] }
+                                  : a
+                              )
+                            )
+                          }
+                          className="sm:col-span-3 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        >
+                          <option value="MODULE">Included Module</option>
+                          <option value="ADDON">Optional Add-on</option>
+                          <option value="TEST_SERIES">Test Series</option>
+                          <option value="BOOK">Book</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="₹ Price"
+                          value={addon.price}
+                          onChange={(e) =>
+                            setCourseAddons((prev) =>
+                              prev.map((a, i) => (i === idx ? { ...a, price: e.target.value } : a))
+                            )
+                          }
+                          className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCourseAddons((prev) => prev.filter((_, i) => i !== idx))}
+                          className="sm:col-span-1 p-1.5 text-rose-400 hover:text-rose-300 justify-self-end"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Course Highlights / Features */}
+              <div className="pt-4 border-t border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Pedagogical Highlights &amp; Inclusions
+                  </label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setCourseFeatures((prev) => [...prev, { text: '' }])}
+                    className="h-7 px-2.5 text-[11px] border-slate-700 text-slate-200 gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> Add Highlight
+                  </Button>
+                </div>
+                {courseFeatures.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic">No highlights added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {courseFeatures.map((feat, idx) => (
+                      <div key={feat.id || `feat-${idx}`} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="e.g. Complete CBSE Class 10 syllabus with marking scheme"
+                          value={feat.text}
+                          onChange={(e) =>
+                            setCourseFeatures((prev) =>
+                              prev.map((f, i) => (i === idx ? { ...f, text: e.target.value } : f))
+                            )
+                          }
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCourseFeatures((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-rose-400 hover:text-rose-300"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end">
@@ -2153,12 +2351,33 @@ function AdminCoursesWorkspace() {
           </p>
         </div>
 
-        <Button
-          onClick={() => setIsNewCourseModalOpen(true)}
-          className="bg-brand-600 hover:bg-brand-500 text-white gap-1.5"
-        >
-          <Plus className="w-4 h-4" /> Create Course
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              setIsCategoriesModalOpen(true);
+              setEditingCat(null);
+              try {
+                const res = await apiClient.get<{ results?: CategoryOption[] } | CategoryOption[]>(
+                  '/admin-panel/course-categories/'
+                );
+                setCategoriesFull(asList<CategoryOption>(res));
+              } catch {
+                setCategoriesFull([]);
+              }
+            }}
+            className="border-slate-700 text-slate-200 gap-1.5"
+          >
+            <Layers className="w-4 h-4 text-brand-400" /> Homepage Categories
+          </Button>
+          <Button
+            onClick={() => setIsNewCourseModalOpen(true)}
+            className="bg-brand-600 hover:bg-brand-500 text-white gap-1.5"
+          >
+            <Plus className="w-4 h-4" /> Create Course
+          </Button>
+        </div>
       </div>
 
       {feedback && (
@@ -2382,6 +2601,165 @@ function AdminCoursesWorkspace() {
         isLoading={isDeletingCourse}
         onConfirm={handleDeleteCourse}
       />
+
+      {/* HOMEPAGE COURSE CATEGORIES MODAL */}
+      {isCategoriesModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <Card className="w-full max-w-2xl max-h-[88vh] overflow-y-auto bg-slate-900 border-slate-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Homepage Course Categories</h3>
+                <p className="text-[11px] text-slate-400">
+                  Edit the 3 showcase category cards on the landing page (Foundation &amp; Olympiad, JEE Main &amp; Advanced, Dropper)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCategoriesModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editingCat ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setIsSavingCat(true);
+                  try {
+                    const payload = {
+                      name: editingCat.name.trim(),
+                      slug: (editingCat.slug || editingCat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, ''),
+                      tagline: editingCat.tagline || '',
+                      badge: editingCat.badge || '',
+                      cta_label: editingCat.cta_label || '',
+                      cta_url: editingCat.cta_url || '',
+                      order: Number(editingCat.order || 0),
+                      is_published: editingCat.is_published ?? true,
+                    };
+                    if (editingCat.id) {
+                      await apiClient.patch(`/admin-panel/course-categories/${editingCat.id}/`, payload);
+                    } else {
+                      await apiClient.post('/admin-panel/course-categories/', payload);
+                    }
+                    const res = await apiClient.get<{ results?: CategoryOption[] } | CategoryOption[]>(
+                      '/admin-panel/course-categories/'
+                    );
+                    const list = asList<CategoryOption>(res);
+                    setCategoriesFull(list);
+                    setCategoryOptions(list);
+                    setEditingCat(null);
+                    showFeedback('success', 'Homepage category saved.');
+                  } catch (err) {
+                    showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save category.');
+                  } finally {
+                    setIsSavingCat(false);
+                  }
+                }}
+                className="space-y-3 p-4 rounded-xl bg-slate-950 border border-slate-800"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Category Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingCat.name}
+                      onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Top Badge</label>
+                    <input
+                      type="text"
+                      value={editingCat.badge || ''}
+                      onChange={(e) => setEditingCat({ ...editingCat, badge: e.target.value })}
+                      placeholder="e.g. FOUNDATION & OLYMPIAD"
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Tagline / Description</label>
+                    <input
+                      type="text"
+                      value={editingCat.tagline || ''}
+                      onChange={(e) => setEditingCat({ ...editingCat, tagline: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">CTA Button Text</label>
+                    <input
+                      type="text"
+                      value={editingCat.cta_label || ''}
+                      onChange={(e) => setEditingCat({ ...editingCat, cta_label: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">CTA URL</label>
+                    <input
+                      type="text"
+                      value={editingCat.cta_url || ''}
+                      onChange={(e) => setEditingCat({ ...editingCat, cta_url: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setEditingCat(null)}>
+                    Back
+                  </Button>
+                  <Button type="submit" size="sm" disabled={isSavingCat} className="bg-brand-600 text-white">
+                    {isSavingCat ? 'Saving...' : 'Save Category'}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setEditingCat({ id: '', name: '', badge: '', tagline: '', order: categoriesFull.length + 1, is_published: true })}
+                    className="bg-brand-600 text-white gap-1 text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> New Category
+                  </Button>
+                </div>
+                {categoriesFull.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-6 text-center">No course categories found.</p>
+                ) : (
+                  categoriesFull.map((cat) => (
+                    <div
+                      key={cat.id}
+                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white truncate">{cat.name}</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {cat.badge ? `${cat.badge} · ` : ''}{cat.tagline || 'No tagline'}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setEditingCat(cat)}
+                        className="h-7 px-2.5 text-xs border-slate-700 text-slate-200"
+                      >
+                        <Edit2 className="w-3 h-3 mr-1" /> Edit
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
