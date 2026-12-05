@@ -171,21 +171,23 @@ class AcademicClassValidationTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.admin)
 
-    def test_model_full_clean_rejects_junk_class_names(self):
-        for bad_name in ['11th', 'Mathematics', 'Class 5', 'Class 13', 'Junior']:
+    def test_model_full_clean_rejects_empty_and_overlength_class_names(self):
+        for bad_name in ['', 'X' * 51]:
             cls = AcademicClass(name=bad_name, slug='bad', code='bad')
             with self.assertRaises(ValidationError):
                 cls.full_clean()
 
-        good = AcademicClass(name='Class 10', slug='class-10', code='class10', order=10)
-        good.full_clean()
+        for good_name in ['Class 10', 'Foundation', 'Dropper']:
+            slug_val = good_name.lower().replace(' ', '-')
+            good = AcademicClass(name=good_name, slug=slug_val, code=slug_val.replace('-', '')[:20], order=10)
+            good.full_clean()
 
-    def test_admin_api_rejects_invalid_class_name_and_enforces_case_insensitive_uniqueness(self):
-        res_bad = self.client.post('/api/admin-panel/classes/', {'name': '11th'})
-        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+    def test_admin_api_allows_custom_class_name_and_enforces_case_insensitive_uniqueness(self):
+        res_empty = self.client.post('/api/admin-panel/classes/', {'name': '   '})
+        self.assertEqual(res_empty.status_code, status.HTTP_400_BAD_REQUEST)
 
-        res_math = self.client.post('/api/admin-panel/classes/get-or-create/', {'name': 'Mathematics'})
-        self.assertEqual(res_math.status_code, status.HTTP_400_BAD_REQUEST)
+        res_custom = self.client.post('/api/admin-panel/classes/', {'name': 'Foundation'})
+        self.assertEqual(res_custom.status_code, status.HTTP_201_CREATED, res_custom.data)
 
         res_ok = self.client.post('/api/admin-panel/classes/', {'name': '  class   10 '})
         self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED, res_ok.data)
