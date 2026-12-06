@@ -1809,7 +1809,10 @@ function AdminCoursesWorkspace() {
                                   )}
                                   {lec.video?.status && lec.video.video_source_type === 'CLOUD' && (
                                     <Badge
-                                      title={lec.video.status === 'FAILED' ? (lec.video.error_message || 'Processing failed') : undefined}
+                                      title={
+                                        lec.video.error_message ||
+                                        (lec.video.status === 'FAILED' ? 'Processing failed' : undefined)
+                                      }
                                       className={`text-[10px] border ${
                                         lec.video.status === 'READY'
                                           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
@@ -1831,7 +1834,10 @@ function AdminCoursesWorkspace() {
                                               : 'Failed'}
                                     </Badge>
                                   )}
-                                  {lec.video?.status === 'FAILED' && (
+                                  {lec.video?.video_source_type === 'CLOUD' &&
+                                    (lec.video.status === 'FAILED' ||
+                                      lec.video.status === 'QUEUED' ||
+                                      lec.video.status === 'UPLOADED') && (
                                     <Button
                                       type="button"
                                       size="sm"
@@ -1850,10 +1856,19 @@ function AdminCoursesWorkspace() {
                                           );
                                         }
                                       }}
-                                      className="h-5 px-2 text-[10px] border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                                      className={`h-5 px-2 text-[10px] ${
+                                        lec.video.status === 'FAILED'
+                                          ? 'border-rose-500/40 text-rose-300 hover:bg-rose-500/10'
+                                          : 'border-amber-500/40 text-amber-300 hover:bg-amber-500/10'
+                                      }`}
                                     >
-                                      Retry processing
+                                      Reprocess
                                     </Button>
+                                  )}
+                                  {lec.video?.error_message && lec.video.status !== 'READY' && (
+                                    <span className="text-[10px] text-amber-300 truncate max-w-xs" title={lec.video.error_message}>
+                                      {lec.video.error_message}
+                                    </span>
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
