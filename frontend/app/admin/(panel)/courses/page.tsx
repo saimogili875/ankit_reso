@@ -176,13 +176,6 @@ interface QuestionSummary {
 
 type ChapterTab = 'MODULES' | 'LECTURES' | 'DPP' | 'SHORT_NOTES';
 
-function extractYoutubeId(input: string): string | null {
-  const trimmed = input.trim();
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
-  const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
-  return match ? match[1] : null;
-}
-
 function AdminCoursesWorkspace() {
   const searchParams = useSearchParams();
   const initialCourseId = searchParams.get('course') || '';
@@ -497,19 +490,19 @@ function AdminCoursesWorkspace() {
     setIsLoadingChapterItems(true);
     try {
       const [modRes, notesRes, lecRes, dppRes] = await Promise.all([
-        apiClient.get<ModuleOrNoteItem[]>(
+        fetchAllPages<ModuleOrNoteItem>(
           `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=MODULES`
         ),
-        apiClient.get<ModuleOrNoteItem[]>(
+        fetchAllPages<ModuleOrNoteItem>(
           `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=SHORT_NOTES`
         ),
         fetchAllPages<LectureItem>(`/admin-panel/lectures/?course=${courseId}&chapter=${chapterId}&page_size=500`),
-        apiClient.get<DPPItem[]>(`/admin-panel/dpps/?course=${courseId}&chapter=${chapterId}`),
+        fetchAllPages<DPPItem>(`/admin-panel/dpps/?course=${courseId}&chapter=${chapterId}&page_size=500`),
       ]);
-      setModulesList(asList<ModuleOrNoteItem>(modRes));
-      setNotesList(asList<ModuleOrNoteItem>(notesRes));
+      setModulesList(modRes);
+      setNotesList(notesRes);
       setLecturesList(lecRes);
-      setDppsList(asList<DPPItem>(dppRes));
+      setDppsList(dppRes);
     } catch (err) {
       showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load chapter content.');
     } finally {
