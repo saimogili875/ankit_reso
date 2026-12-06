@@ -482,8 +482,15 @@ export function AdminBookPackagesPanel({
                     setUploadingCover(true);
                     try {
                       const res = await uploadViaPresign(file, 'IMAGE');
-                      setCoverKey(res.public_url || res.key);
-                      setCoverPreviewUrl(res.public_url || '');
+                      const publicUrl = typeof res.public_url === 'string' ? res.public_url.trim() : '';
+                      if (!publicUrl || !publicUrl.startsWith('http')) {
+                        setCoverKey(res.key);
+                        setCoverPreviewUrl('');
+                        onError('Cover uploaded, but public URL is missing or invalid.');
+                        return;
+                      }
+                      setCoverKey(publicUrl);
+                      setCoverPreviewUrl(publicUrl);
                       onSuccess('Package cover uploaded to R2.');
                     } catch (err) {
                       onError(errMsg(err, 'Cover upload failed.'));

@@ -1357,5 +1357,45 @@ class BookPackageTests(APITestCase):
         created_book = BookProduct.objects.get(slug='inline-class-10-physics')
         self.assertEqual(list(created_book.academic_classes.values_list('id', flat=True)), [self.class10.id])
 
+    @override_settings(R2_PUBLIC_URL='https://pub-test.r2.dev')
+    @patch('storage.service.storage_service.provider.generate_presigned_url', return_value='https://upload.r2.test/put')
+    def test_presign_upload_image_returns_full_public_url(self, mock_presign):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            '/api/admin/books/packages/presign-upload/',
+            {
+                'kind': 'IMAGE',
+                'filename': 'package-cover.jpg',
+                'content_type': 'image/jpeg',
+                'size_bytes': 12345,
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertTrue(res.data['key'].startswith('images/books/'))
+        self.assertTrue(res.data['public_url'].startswith('https://pub-test.r2.dev/images/books/'))
+        mock_presign.assert_called_once()
+
+    @override_settings(R2_PUBLIC_URL='https://pub-test.r2.dev')
+    def test_package_serializers_normalize_bare_cover_key(self):
+        from apps.books.models import BookPackage
+        from apps.books.serializers import BookPackageAdminSerializer, BookPackagePublicSerializer
+
+        pkg = BookPackage.objects.create(
+            slug='cover-key-pack',
+            title='Cover Key Pack',
+            package_price=Decimal('399.00'),
+            cover_key='images/books/pkg-cover.webp',
+            is_published=True,
+        )
+        self.assertEqual(
+            BookPackageAdminSerializer(pkg).data['cover_image'],
+            'https://pub-test.r2.dev/images/books/pkg-cover.webp',
+        )
+        self.assertEqual(
+            BookPackagePublicSerializer(pkg).data['cover_image'],
+            'https://pub-test.r2.dev/images/books/pkg-cover.webp',
+        )
+
 
 
