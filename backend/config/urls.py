@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.urls import path, include
+from apps.academics.home_courses_views import HomeCoursesPublicView
 from django.conf import settings
 from django.conf.urls.static import static
 from drf_spectacular.views import (
@@ -55,6 +56,7 @@ urlpatterns = [
     path('api/auth/', include('apps.accounts.urls')),
     path('api/academics/', include('apps.academics.urls')),
     path('api/pricing/', include('apps.academics.pricing_urls')),
+    path('api/home-courses/', HomeCoursesPublicView.as_view(), name='home-courses-public'),
     path('api/enrollment/', include('apps.academics.enrollment_urls')),
     path('api/content/', include('apps.content.urls')),
     path('api/courses/', CourseListView.as_view(), name='courses-list'),

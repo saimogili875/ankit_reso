@@ -47,6 +47,7 @@ import {
 } from '@/components/admin/LocationPickerModal';
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { useVideoUpload } from '@/hooks/use-video-upload';
+import { HomePageCoursesPanel } from '@/components/admin/courses/HomePageCoursesPanel';
 
 interface CourseItem {
   id: string;
@@ -191,7 +192,8 @@ function AdminCoursesWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content'>('overview');
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'home-courses'>('overview');
+  const [showHomeCoursesView, setShowHomeCoursesView] = useState(false);
 
   // Shared Options
   const [classOptions, setClassOptions] = useState<AcademicClassOption[]>([]);
@@ -1033,8 +1035,25 @@ function AdminCoursesWorkspace() {
             >
               Content
             </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('home-courses')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'home-courses'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white'
+                }`}
+            >
+              Home Page Courses
+            </button>
           </div>
         </div>
+
+        {workspaceTab === 'home-courses' && (
+          <HomePageCoursesPanel
+            onSuccess={(msg) => showFeedback('success', msg)}
+            onError={(msg) => showFeedback('error', msg)}
+          />
+        )}
 
         {/* OVERVIEW TAB */}
         {workspaceTab === 'overview' && (
@@ -2424,7 +2443,17 @@ function AdminCoursesWorkspace() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowHomeCoursesView((v) => !v)}
+            className={`border-slate-700 gap-1.5 ${
+              showHomeCoursesView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" /> Home Page Courses
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -2475,7 +2504,12 @@ function AdminCoursesWorkspace() {
         />
       </div>
 
-      {isLoadingCourses ? (
+      {showHomeCoursesView ? (
+        <HomePageCoursesPanel
+          onSuccess={(msg) => showFeedback('success', msg)}
+          onError={(msg) => showFeedback('error', msg)}
+        />
+      ) : isLoadingCourses ? (
         <div className="py-16 flex justify-center text-slate-400">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
