@@ -372,3 +372,92 @@ class ActivityEvent(models.Model):
     def __str__(self):
         return f"{self.user_id} {self.event_type} {self.path}"
 
+
+def default_lead_interests():
+    return ['Books', 'Courses', 'Both', 'Not sure']
+
+
+class VisitorLeadSettings(models.Model):
+    """
+    Singleton configuration for the visitor lead-capture popup and retention policy.
+    """
+    is_enabled = models.BooleanField(default=True)
+    delay_seconds = models.PositiveIntegerField(default=8)
+    reask_days = models.PositiveIntegerField(default=3)
+    retention_days = models.PositiveIntegerField(default=365)
+    interest_options = models.JSONField(default=default_lead_interests, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'visitor_lead_settings'
+        verbose_name = 'Visitor Lead Settings'
+        verbose_name_plural = 'Visitor Lead Settings'
+
+    @classmethod
+    def get_solo(cls):
+        obj = cls.objects.order_by('id').first()
+        if obj is None:
+            obj = cls.objects.create()
+        return obj
+
+    def __str__(self):
+        return f"VisitorLeadSettings(enabled={self.is_enabled}, delay={self.delay_seconds}s)"
+
+
+class VisitorLead(models.Model):
+    """
+    Lead captured from unauthenticated visitors via the landing/catalog popup.
+    Deduplicated by normalized phone or normalized email.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=20, db_index=True)
+    email = models.EmailField(max_length=254, db_index=True)
+    academic_class = models.ForeignKey(
+        'academics.AcademicClass',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='visitor_leads',
+    )
+    class_text = models.CharField(max_length=100, blank=True, default='')
+    city = models.CharField(max_length=120, blank=True, default='')
+    interest = models.CharField(max_length=80, blank=True, default='')
+    consent_given = models.BooleanField(default=False)
+    consent_at = models.DateTimeField(null=True, blank=True)
+    visitor_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    source_page = models.CharField(max_length=500, blank=True, default='')
+    utm_source = models.CharField(max_length=120, blank=True, default='')
+    utm_medium = models.CharField(max_length=120, blank=True, default='')
+    utm_campaign = models.CharField(max_length=150, blank=True, default='')
+    utm_term = models.CharField(max_length=120, blank=True, default='')
+    utm_content = models.CharField(max_length=120, blank=True, default='')
+    user_agent = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    last_seen = models.DateTimeField(default=timezone.now, db_index=True)
+    converted_user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='visitor_leads',
+    )
+    converted_order = models.ForeignKey(
+        'books.BookOrder',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='visitor_leads',
+    )
+
+    class Meta:
+        db_table = 'visitor_leads'
+        ordering = ['-last_seen', '-created_at']
+        indexes = [
+            models.Index(fields=['phone', 'email'], name='vlead_phone_email_idx'),
+            models.Index(fields=['interest', 'created_at'], name='vlead_interest_created_idx'),
+        ]
+
+    def __str__(self):
+        return f"Lead {self.id} ({self.interest or 'General'})"
+

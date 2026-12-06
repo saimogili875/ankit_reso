@@ -32,6 +32,7 @@ interface StudentRow {
   phone_number?: string;
   phone_masked: string;
   last_login?: string | null;
+  ip_address?: string;
   academic_class: string;
   is_active: boolean;
   date_joined: string;
@@ -342,6 +343,7 @@ export default function AdminStudentsDirectoryPage() {
                   <th className="px-4 py-3 font-semibold">Contact (Email &amp; Phone)</th>
                   <th className="px-4 py-3 font-semibold">Courses</th>
                   <th className="px-4 py-3 font-semibold">Last Login</th>
+                  <th className="px-4 py-3 font-semibold">IP Address</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Workspace</th>
                 </tr>
@@ -377,6 +379,9 @@ export default function AdminStudentsDirectoryPage() {
                     </td>
                     <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
                       {s.last_login ? new Date(s.last_login).toLocaleString() : 'Never'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                      {s.ip_address || '—'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge variant={s.is_active ? 'emerald' : 'rose'}>

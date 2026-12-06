@@ -8,6 +8,7 @@ import {
   Sliders,
   Activity,
   ShoppingBag,
+  UserPlus,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -38,6 +39,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { label: 'Students', href: '/admin/students', icon: Users, hint: 'Students, manual enrollment, payments and progress' },
       { label: 'Activity', href: '/admin/activity', icon: Activity, hint: 'Student activity timelines, page visits, and engagement shortcuts' },
       { label: 'Book Buyers', href: '/admin/book-buyers', icon: ShoppingBag, hint: 'Book buyers export, class filters, and unified buyer profiles' },
+      { label: 'Visitor Leads', href: '/admin/leads', icon: UserPlus, hint: 'Visitor popup leads, activity timelines, export and popup settings' },
       { label: 'Website', href: '/admin/home', icon: Sliders, hint: 'Home slides, banners, announcements, results and books' },
     ],
   },

@@ -61,6 +61,7 @@ STUDENT_EXPORT_COLUMNS = [
     ('is_onboarded', 'Onboarded', 'bool'),
     ('date_joined', 'Joined Date', 'datetime'),
     ('last_login', 'Last Login', 'datetime'),
+    ('ip_address', 'IP Address', 'text'),
 ]
 
 
@@ -137,6 +138,7 @@ def build_student_export_record(user) -> dict:
         'is_onboarded': bool(getattr(profile, 'is_onboarded', False)),
         'date_joined': _naive_dt(user.date_joined),
         'last_login': _naive_dt(user.last_login),
+        'ip_address': str(getattr(user, 'ann_last_ip', None) or getattr(user, 'ann_consent_ip', None) or ''),
     }
 
 
