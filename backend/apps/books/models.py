@@ -70,9 +70,53 @@ class BookProduct(TimeStampedModel):
         return f"{self.title} (Digital: ₹{self.digital_price}, Hardcopy: ₹{self.hardcopy_price})"
 
 
+class BookPackage(TimeStampedModel):
+    """
+    Bundle of multiple digital books sold together at a package price.
+    """
+    slug = models.SlugField(max_length=150, unique=True, db_index=True)
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    cover_key = models.CharField(max_length=500, blank=True, help_text="R2 cover object key or URL")
+    package_price = models.DecimalField(max_digits=10, decimal_places=2)
+    gst_percent = models.DecimalField(max_digits=4, decimal_places=2, default=18.00)
+    is_published = models.BooleanField(default=True, db_index=True)
+    display_order = models.IntegerField(default=0)
+    includes = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ['display_order', 'created_at']
+        verbose_name = 'Book Package'
+        verbose_name_plural = 'Book Packages'
+        indexes = [
+            models.Index(fields=['is_published', 'display_order']),
+        ]
+
+    def __str__(self):
+        return f"{self.title} (₹{self.package_price})"
+
+
+class BookPackageItem(TimeStampedModel):
+    """
+    Ordered link between a BookPackage and an included BookProduct.
+    """
+    package = models.ForeignKey(BookPackage, on_delete=models.CASCADE, related_name='items')
+    book = models.ForeignKey(BookProduct, on_delete=models.PROTECT, related_name='package_items')
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['package', 'book'], name='uniq_book_package_item'),
+        ]
+
+    def __str__(self):
+        return f"{self.package.title} -> {self.book.title} (#{self.position})"
+
+
 class BookOrder(TimeStampedModel):
     """
-    Purchase transaction for a physical or digital book.
+    Purchase transaction for a physical or digital book (or digital book package).
     Supports guest checkout (no user account required).
     """
     class Format(models.TextChoices):
@@ -94,7 +138,10 @@ class BookOrder(TimeStampedModel):
         CANCELLED = 'CANCELLED', 'Cancelled'
 
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, db_index=True, editable=False)
-    product = models.ForeignKey(BookProduct, on_delete=models.PROTECT, related_name='orders')
+    product = models.ForeignKey(BookProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='orders')
+    package = models.ForeignKey(BookPackage, on_delete=models.PROTECT, null=True, blank=True, related_name='orders')
+    package_price_snapshot = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    package_books_snapshot = models.JSONField(default=list, blank=True)
     format = models.CharField(max_length=20, choices=Format.choices, default=Format.DIGITAL)
     
     # Guest / Buyer contact information
@@ -157,4 +204,26 @@ class BookOrder(TimeStampedModel):
         ]
 
     def __str__(self):
-        return f"Order #{self.public_id} - {self.product.title} [{self.format}] (₹{self.total_amount_paise / 100}) - {self.status}"
+        item_title = self.package.title if self.package_id else (self.product.title if self.product_id else 'Unknown')
+        return f"Order #{self.public_id} - {item_title} [{self.format}] (₹{self.total_amount_paise / 100}) - {self.status}"
+
+
+class BookOrderEntitlement(TimeStampedModel):
+    """
+    Per-book digital download entitlement granted when a BookPackage order is paid.
+    """
+    order = models.ForeignKey(BookOrder, on_delete=models.CASCADE, related_name='entitlements')
+    book = models.ForeignKey(BookProduct, on_delete=models.PROTECT, related_name='order_entitlements')
+    book_title_snapshot = models.CharField(max_length=255)
+    book_slug_snapshot = models.SlugField(max_length=150)
+    download_count = models.IntegerField(default=0)
+    max_downloads = models.IntegerField(default=5)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['order', 'book'], name='uniq_book_order_entitlement'),
+        ]
+
+    def __str__(self):
+        return f"Entitlement #{self.order.public_id} -> {self.book_title_snapshot}"

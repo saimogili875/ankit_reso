@@ -1,9 +1,11 @@
 import re
 import hmac
 import hashlib
+from decimal import Decimal, ROUND_HALF_UP
+from django.db import transaction
 from rest_framework import serializers
 from apps.academics.models import AcademicClass
-from .models import BookProduct, BookOrder
+from .models import BookProduct, BookPackage, BookPackageItem, BookOrder, BookOrderEntitlement
 from .services import normalize_indian_phone
 
 
@@ -172,11 +174,12 @@ class BookProductAdminSerializer(serializers.ModelSerializer):
 
 class BookOrderCreateSerializer(serializers.Serializer):
     """
-    Validates guest checkout order initiation request.
-    Server calculates financial amounts directly from the database product.
+    Validates guest checkout order initiation request for either a single book or a book package.
+    Server calculates financial amounts directly from the database product/package.
     """
-    product_slug = serializers.CharField(max_length=150)
-    format = serializers.ChoiceField(choices=BookOrder.Format.choices)
+    product_slug = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    package_slug = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    format = serializers.ChoiceField(choices=BookOrder.Format.choices, default=BookOrder.Format.DIGITAL)
     buyer_name = serializers.CharField(max_length=150, min_length=2)
     buyer_phone = serializers.CharField(max_length=25)
     buyer_email = serializers.EmailField()
@@ -190,24 +193,18 @@ class BookOrderCreateSerializer(serializers.Serializer):
     def validate_buyer_phone(self, value):
         return normalize_indian_phone(value)
 
-    def create(self, validated_data):
-        has_explicit_classes = 'academic_classes' in validated_data
-        academic_classes = validated_data.pop('academic_classes', None)
-        instance = BookProduct(**validated_data)
-        if has_explicit_classes:
-            instance._skip_auto_class_link = True
-        instance.save()
-        if academic_classes is not None:
-            instance.academic_classes.set(academic_classes)
-        return instance
-
-    def update(self, instance, validated_data):
-        if 'academic_classes' in validated_data:
-            instance._skip_auto_class_link = True
-        return super().update(instance, validated_data)
-
     def validate(self, attrs):
+        product_slug = (attrs.get('product_slug') or '').strip()
+        package_slug = (attrs.get('package_slug') or '').strip()
+        if bool(product_slug) == bool(package_slug):
+            raise serializers.ValidationError('Provide either product_slug or package_slug, not both.')
+        attrs['product_slug'] = product_slug
+        attrs['package_slug'] = package_slug
+
         order_format = attrs.get('format')
+        if package_slug and order_format == BookOrder.Format.HARDCOPY:
+            raise serializers.ValidationError({'format': 'Book packages are available in Digital PDF format only.'})
+
         if order_format == BookOrder.Format.HARDCOPY:
             address = (attrs.get('shipping_address') or '').strip()
             city = (attrs.get('city') or '').strip()
@@ -230,11 +227,14 @@ class BookOrderPublicSerializer(serializers.ModelSerializer):
     """
     Public receipt serializer for guests viewing their order confirmation or tracking status.
     Partially masks phone and email for guest privacy.
-    Provides download link if order is paid and format is digital.
+    Provides download link(s) if order is paid and format is digital.
     """
-    product_title = serializers.CharField(source='product.title', read_only=True)
-    product_slug = serializers.CharField(source='product.slug', read_only=True)
-    product_cover_image = serializers.CharField(source='product.cover_image', read_only=True)
+    product_title = serializers.SerializerMethodField()
+    product_slug = serializers.SerializerMethodField()
+    product_cover_image = serializers.SerializerMethodField()
+    is_package = serializers.SerializerMethodField()
+    package_slug = serializers.CharField(source='package.slug', read_only=True, default=None)
+    entitlements = serializers.SerializerMethodField()
     masked_email = serializers.SerializerMethodField()
     masked_phone = serializers.SerializerMethodField()
     can_download = serializers.SerializerMethodField()
@@ -244,6 +244,11 @@ class BookOrderPublicSerializer(serializers.ModelSerializer):
         model = BookOrder
         fields = [
             'public_id',
+            'is_package',
+            'package_slug',
+            'package_price_snapshot',
+            'package_books_snapshot',
+            'entitlements',
             'product_title',
             'product_slug',
             'product_cover_image',
@@ -272,6 +277,53 @@ class BookOrderPublicSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = fields
+
+    def get_is_package(self, obj):
+        return bool(obj.package_id)
+
+    def get_product_title(self, obj):
+        if obj.package_id:
+            return obj.package.title
+        return obj.product.title if obj.product_id else ''
+
+    def get_product_slug(self, obj):
+        if obj.package_id:
+            return obj.package.slug
+        return obj.product.slug if obj.product_id else ''
+
+    def get_product_cover_image(self, obj):
+        from storage.service import storage_service
+        raw = obj.package.cover_key if obj.package_id else (obj.product.cover_image if obj.product_id else '')
+        return storage_service.normalize_public_url(raw) if raw else ''
+
+    def get_entitlements(self, obj):
+        if not obj.package_id:
+            return []
+        from django.utils import timezone
+        request = self.context.get('request')
+        token = request.query_params.get('token') if request else None
+        token_valid = False
+        if token and obj.status == BookOrder.Status.PAID and obj.download_token:
+            if not obj.download_expires_at or timezone.now() <= obj.download_expires_at:
+                incoming_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+                token_valid = hmac.compare_digest(obj.download_token or '', incoming_hash)
+
+        rows = []
+        for ent in obj.entitlements.select_related('book').all():
+            can_dl = token_valid and ent.download_count < ent.max_downloads
+            rows.append({
+                'book_id': str(ent.book_id),
+                'book_slug': ent.book_slug_snapshot,
+                'book_title': ent.book_title_snapshot,
+                'download_count': ent.download_count,
+                'max_downloads': ent.max_downloads,
+                'can_download': can_dl,
+                'download_url': (
+                    f"/api/books/orders/{obj.public_id}/download/?token={token}&book={ent.book_slug_snapshot}"
+                    if can_dl else None
+                ),
+            })
+        return rows
 
     def get_masked_email(self, obj):
         email = obj.buyer_email or ''
@@ -319,8 +371,9 @@ class BookOrderAdminSerializer(serializers.ModelSerializer):
     """
     Comprehensive admin serializer for inspecting, searching, and managing student book orders.
     """
-    product_title = serializers.CharField(source='product.title', read_only=True)
-    product_slug = serializers.CharField(source='product.slug', read_only=True)
+    product_title = serializers.SerializerMethodField()
+    product_slug = serializers.SerializerMethodField()
+    is_package = serializers.SerializerMethodField()
     total_inr = serializers.SerializerMethodField()
 
     class Meta:
@@ -328,7 +381,11 @@ class BookOrderAdminSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'public_id',
+            'is_package',
             'product',
+            'package',
+            'package_price_snapshot',
+            'package_books_snapshot',
             'product_title',
             'product_slug',
             'format',
@@ -369,6 +426,297 @@ class BookOrderAdminSerializer(serializers.ModelSerializer):
 
     def get_total_inr(self, obj):
         return round(obj.total_amount_paise / 100, 2)
+
+    def get_is_package(self, obj):
+        return bool(obj.package_id)
+
+    def get_product_title(self, obj):
+        if obj.package_id:
+            return obj.package.title
+        return obj.product.title if obj.product_id else ''
+
+    def get_product_slug(self, obj):
+        if obj.package_id:
+            return obj.package.slug
+        return obj.product.slug if obj.product_id else ''
+
+
+def compute_package_pricing(package, published_only=True):
+    """
+    Computes live original_total, savings_amount, and savings_percent from current book prices.
+    """
+    items = list(package.items.all())
+    if published_only:
+        items = [item for item in items if item.book and item.book.is_published]
+    original_total = sum(
+        (Decimal(str(item.book.digital_price or '0.00')) for item in items),
+        Decimal('0.00'),
+    ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    pkg_price = Decimal(str(package.package_price or '0.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    savings_amount = max(Decimal('0.00'), original_total - pkg_price).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    if original_total > Decimal('0.00') and savings_amount > Decimal('0.00'):
+        savings_percent = int(
+            ((savings_amount / original_total) * Decimal('100')).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        )
+    else:
+        savings_percent = 0
+    return items, original_total, savings_amount, savings_percent
+
+
+class BookPackagePublicSerializer(serializers.ModelSerializer):
+    """
+    Public serializer for BookPackage list and detail endpoints.
+    Strictly excludes private pdf_key values.
+    """
+    cover_image = serializers.SerializerMethodField()
+    original_total = serializers.SerializerMethodField()
+    savings_amount = serializers.SerializerMethodField()
+    savings_percent = serializers.SerializerMethodField()
+    book_count = serializers.SerializerMethodField()
+    books = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BookPackage
+        fields = [
+            'id',
+            'slug',
+            'title',
+            'description',
+            'cover_image',
+            'package_price',
+            'gst_percent',
+            'display_order',
+            'includes',
+            'original_total',
+            'savings_amount',
+            'savings_percent',
+            'book_count',
+            'books',
+            'created_at',
+            'updated_at',
+        ]
+
+    def _pricing(self, obj):
+        cache_attr = '_cached_public_pricing'
+        if not hasattr(obj, cache_attr):
+            setattr(obj, cache_attr, compute_package_pricing(obj, published_only=True))
+        return getattr(obj, cache_attr)
+
+    def get_cover_image(self, obj):
+        from storage.service import storage_service
+        return storage_service.normalize_public_url(obj.cover_key) if obj.cover_key else ''
+
+    def get_original_total(self, obj):
+        _, original_total, _, _ = self._pricing(obj)
+        return str(original_total)
+
+    def get_savings_amount(self, obj):
+        _, _, savings_amount, _ = self._pricing(obj)
+        return str(savings_amount)
+
+    def get_savings_percent(self, obj):
+        _, _, _, savings_percent = self._pricing(obj)
+        return savings_percent
+
+    def get_book_count(self, obj):
+        items, _, _, _ = self._pricing(obj)
+        return len(items)
+
+    def get_books(self, obj):
+        items, _, _, _ = self._pricing(obj)
+        return BookProductPublicSerializer([item.book for item in items], many=True).data
+
+
+class BookPackageInlineBookCreateSerializer(serializers.Serializer):
+    """
+    Allows creating a new BookProduct inline inside the BookPackage admin form.
+    Auto-links to its AcademicClass via the existing BookProduct post_save signal.
+    """
+    slug = serializers.SlugField(max_length=150)
+    title = serializers.CharField(max_length=255)
+    subtitle = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    description = serializers.CharField(required=False, allow_blank=True, default='')
+    class_label = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    book_type = serializers.ChoiceField(choices=BookProduct.BookType.choices, default=BookProduct.BookType.QUESTION_BANK)
+    exam_board = serializers.ChoiceField(choices=BookProduct.ExamBoard.choices, default=BookProduct.ExamBoard.CBSE)
+    digital_price = serializers.DecimalField(max_digits=10, decimal_places=2, default=Decimal('299.00'))
+    hardcopy_price = serializers.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    original_price = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    cover_image = serializers.CharField(max_length=1000, required=False, allow_blank=True, default='')
+    pdf_key = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    is_published = serializers.BooleanField(default=True)
+    highlights = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+    badge = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+
+    def validate_slug(self, value):
+        if BookProduct.objects.filter(slug=value).exists():
+            raise serializers.ValidationError(f"A book with slug '{value}' already exists.")
+        return value
+
+
+class BookPackageAdminSerializer(serializers.ModelSerializer):
+    """
+    Admin CRUD serializer for BookPackage, supporting ordered book_ids and inline new_books.
+    """
+    cover_image = serializers.SerializerMethodField()
+    has_cover = serializers.SerializerMethodField()
+    book_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        write_only=True,
+        required=False,
+    )
+    new_books = BookPackageInlineBookCreateSerializer(many=True, write_only=True, required=False)
+    books = serializers.SerializerMethodField()
+    original_total = serializers.SerializerMethodField()
+    savings_amount = serializers.SerializerMethodField()
+    savings_percent = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BookPackage
+        fields = [
+            'id',
+            'slug',
+            'title',
+            'description',
+            'cover_key',
+            'cover_image',
+            'has_cover',
+            'package_price',
+            'gst_percent',
+            'is_published',
+            'display_order',
+            'includes',
+            'book_ids',
+            'new_books',
+            'books',
+            'original_total',
+            'savings_amount',
+            'savings_percent',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'cover_image', 'has_cover', 'created_at', 'updated_at']
+
+    def get_cover_image(self, obj):
+        from storage.service import storage_service
+        return storage_service.normalize_public_url(obj.cover_key) if obj.cover_key else ''
+
+    def get_has_cover(self, obj):
+        return bool(obj.cover_key)
+
+    def _pricing(self, obj):
+        if not hasattr(obj, '_cached_admin_pricing'):
+            obj._cached_admin_pricing = compute_package_pricing(obj, published_only=False)
+        return obj._cached_admin_pricing
+
+    def get_original_total(self, obj):
+        _, original_total, _, _ = self._pricing(obj)
+        return str(original_total)
+
+    def get_savings_amount(self, obj):
+        _, _, savings_amount, _ = self._pricing(obj)
+        return str(savings_amount)
+
+    def get_savings_percent(self, obj):
+        _, _, _, savings_percent = self._pricing(obj)
+        return savings_percent
+
+    def get_books(self, obj):
+        from storage.service import storage_service
+        items, _, _, _ = self._pricing(obj)
+        return [
+            {
+                'id': item.book_id,
+                'slug': item.book.slug,
+                'title': item.book.title,
+                'class_label': item.book.class_label,
+                'cover_image': storage_service.normalize_public_url(item.book.cover_image) if item.book.cover_image else '',
+                'digital_price': str(item.book.digital_price),
+                'is_published': item.book.is_published,
+                'has_pdf': bool(item.book.pdf_key),
+                'position': item.position,
+            }
+            for item in items
+        ]
+
+    def validate_package_price(self, value):
+        if value is None or value < Decimal('0.00'):
+            raise serializers.ValidationError('Package price cannot be negative.')
+        return value
+
+    def validate_includes(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError('Includes must be a list of strings.')
+        return [str(v).strip() for v in value if str(v).strip()]
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        book_ids = data.get('book_ids')
+        new_books = data.get('new_books', [])
+
+        if book_ids is not None:
+            existing_ids = set(BookProduct.objects.filter(id__in=book_ids).values_list('id', flat=True))
+            missing = [bid for bid in book_ids if bid not in existing_ids]
+            if missing:
+                raise serializers.ValidationError({'book_ids': f"Unknown book IDs: {missing}"})
+
+        is_published = data.get('is_published', self.instance.is_published if self.instance else True)
+        if is_published:
+            resulting_count = 0
+            if book_ids is not None:
+                resulting_count = len(set(book_ids)) + len(new_books)
+            elif self.instance is not None:
+                resulting_count = self.instance.items.count() + len(new_books)
+            else:
+                resulting_count = len(new_books)
+            if resulting_count == 0:
+                raise serializers.ValidationError({'book_ids': 'A published package must include at least one book.'})
+
+        return data
+
+    def _sync_items(self, package, book_ids, new_books):
+        created_books = []
+        for nb_data in new_books or []:
+            nb = BookProduct.objects.create(**nb_data)
+            created_books.append(nb)
+
+        if book_ids is None and not created_books:
+            return
+
+        if book_ids is None:
+            ordered_ids = list(package.items.order_by('position', 'id').values_list('book_id', flat=True))
+        else:
+            ordered_ids = list(dict.fromkeys(book_ids))
+
+        for nb in created_books:
+            if nb.id not in ordered_ids:
+                ordered_ids.append(nb.id)
+
+        BookPackageItem.objects.filter(package=package).delete()
+        BookPackageItem.objects.bulk_create([
+            BookPackageItem(package=package, book_id=bid, position=idx)
+            for idx, bid in enumerate(ordered_ids)
+        ])
+
+    @transaction.atomic
+    def create(self, validated_data):
+        book_ids = validated_data.pop('book_ids', [])
+        new_books = validated_data.pop('new_books', [])
+        package = BookPackage.objects.create(**validated_data)
+        self._sync_items(package, book_ids, new_books)
+        return package
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        book_ids = validated_data.pop('book_ids', None)
+        new_books = validated_data.pop('new_books', [])
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        instance.save()
+        self._sync_items(instance, book_ids, new_books)
+        return instance
 
 
 class BookOrderUpdateShippingSerializer(serializers.Serializer):

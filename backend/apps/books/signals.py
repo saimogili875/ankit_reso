@@ -1,9 +1,19 @@
-from django.db.models.signals import post_save, pre_save
+from django.core.cache import cache
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
 from apps.academics.models import AcademicClass
 from .class_linking import match_academic_class_for_book
-from .models import BookProduct
+from .models import BookPackage, BookPackageItem, BookProduct
+
+PUBLIC_PACKAGES_CACHE_KEY = 'books:packages:public:v1'
+
+
+@receiver([post_save, post_delete], sender=BookPackage)
+@receiver([post_save, post_delete], sender=BookPackageItem)
+@receiver([post_save, post_delete], sender=BookProduct)
+def _invalidate_public_packages_cache(sender, **kwargs):
+    cache.delete(PUBLIC_PACKAGES_CACHE_KEY)
 
 
 @receiver(pre_save, sender=BookProduct)

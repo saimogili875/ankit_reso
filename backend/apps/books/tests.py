@@ -1124,4 +1124,222 @@ class BookClassFilterTests(_DRFAPITestCase):
         self.assertEqual(book.academic_classes.count(), 0)
 
 
+from rest_framework.test import APITestCase
+
+
+class BookPackageTests(APITestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username='pkg_admin',
+            email='pkg_admin@example.com',
+            password='pass',
+            role='ADMIN',
+            is_staff=True,
+        )
+        self.student = User.objects.create_user(
+            username='pkg_student',
+            email='pkg_student@example.com',
+            password='pass',
+            role='STUDENT',
+        )
+        from apps.academics.models import AcademicClass
+        self.class10 = AcademicClass.objects.create(name='Class 10', slug='class-10', code='c10', order=5)
+
+        self.book1 = BookProduct.objects.create(
+            slug='pkg-book-1',
+            title='Class 10 Maths PYQ',
+            class_label='Class 10',
+            digital_price=Decimal('300.00'),
+            hardcopy_price=Decimal('400.00'),
+            pdf_key='books/pdfs/pkg-book-1.pdf',
+            is_published=True,
+        )
+        self.book2 = BookProduct.objects.create(
+            slug='pkg-book-2',
+            title='Class 10 Science PYQ',
+            class_label='Class 10',
+            digital_price=Decimal('200.00'),
+            hardcopy_price=Decimal('300.00'),
+            pdf_key='books/pdfs/pkg-book-2.pdf',
+            is_published=True,
+        )
+        self.unpublished_book = BookProduct.objects.create(
+            slug='pkg-book-draft',
+            title='Draft Book',
+            class_label='Class 10',
+            digital_price=Decimal('500.00'),
+            pdf_key='books/pdfs/draft.pdf',
+            is_published=False,
+        )
+
+    def test_package_price_math_caching_and_edge_cases(self):
+        from apps.books.models import BookPackage, BookPackageItem
+        pkg = BookPackage.objects.create(
+            slug='class-10-combo',
+            title='Class 10 Combo',
+            description='All Class 10 PYQs',
+            package_price=Decimal('350.00'),
+            is_published=True,
+            includes=['Maths PYQ', 'Science PYQ'],
+        )
+        BookPackageItem.objects.create(package=pkg, book=self.book1, position=0)
+        BookPackageItem.objects.create(package=pkg, book=self.book2, position=1)
+        BookPackageItem.objects.create(package=pkg, book=self.unpublished_book, position=2)
+
+        res = self.client.get('/api/books/packages/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data), 1)
+        row = res.data[0]
+        # Unpublished book excluded: 300 + 200 = 500
+        self.assertEqual(row['original_total'], '500.00')
+        self.assertEqual(row['savings_amount'], '150.00')
+        self.assertEqual(row['savings_percent'], 30)
+        self.assertEqual(row['book_count'], 2)
+        for b in row['books']:
+            self.assertNotIn('pdf_key', b)
+
+        # Deleting a book inside a package is blocked by PROTECT
+        from django.db.models.deletion import ProtectedError
+        with self.assertRaises(ProtectedError):
+            self.book1.delete()
+
+        # Publishing a second request uses cache until invalidated
+        res_detail = self.client.get('/api/books/packages/class-10-combo/')
+        self.assertEqual(res_detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_detail.data['book_count'], 2)
+
+    @patch('apps.books.views.get_razorpay_client')
+    @patch('apps.books.views.get_razorpay_keys', return_value=('rzp_test_id', 'rzp_test_secret'))
+    @patch('apps.books.views.get_book_download_url', side_effect=lambda key, expiration_seconds=600: f'https://signed.r2/{key}')
+    def test_package_order_snapshot_entitlements_and_downloads(self, mock_dl, mock_keys, mock_rzp):
+        import hmac, hashlib
+        from unittest.mock import MagicMock
+        from apps.books.models import BookPackage, BookPackageItem, BookOrder, BookOrderEntitlement
+
+        pkg = BookPackage.objects.create(
+            slug='class-10-bundle',
+            title='Class 10 Bundle',
+            package_price=Decimal('400.00'),
+            gst_percent=Decimal('18.00'),
+            is_published=True,
+        )
+        BookPackageItem.objects.create(package=pkg, book=self.book1, position=0)
+        BookPackageItem.objects.create(package=pkg, book=self.book2, position=1)
+
+        mock_client = MagicMock()
+        mock_client.order.create.return_value = {'id': 'order_pkg_123'}
+        mock_client.payment.fetch.return_value = {'status': 'captured', 'amount': 47200}
+        mock_rzp.return_value = mock_client
+
+        # Client tries to pass bogus price; server ignores it and computes 400 + 18% GST = 472.00 = 47200 paise
+        res = self.client.post(
+            '/api/books/orders/',
+            {
+                'package_slug': 'class-10-bundle',
+                'format': 'DIGITAL',
+                'buyer_name': 'Aarav',
+                'buyer_phone': '9876543210',
+                'buyer_email': 'aarav@example.com',
+                'base_amount': '1.00',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        self.assertEqual(res.data['amount_paise'], 47200)
+
+        order = BookOrder.objects.get(public_id=res.data['order_public_id'])
+        self.assertEqual(order.package_price_snapshot, Decimal('400.00'))
+        self.assertEqual(len(order.package_books_snapshot), 2)
+
+        # Later admin edits package & book prices -> old order snapshot & total unchanged
+        pkg.package_price = Decimal('999.00')
+        pkg.save()
+        self.book1.digital_price = Decimal('999.00')
+        self.book1.save()
+        order.refresh_from_db()
+        self.assertEqual(order.package_price_snapshot, Decimal('400.00'))
+        self.assertEqual(order.total_amount_paise, 47200)
+        self.assertEqual(order.package_books_snapshot[0]['digital_price'], '300.00')
+
+        # Verify payment -> grants entitlements for both books
+        sig = hmac.new(b'rzp_test_secret', b'order_pkg_123|pay_pkg_123', hashlib.sha256).hexdigest()
+        res_verify = self.client.post(
+            '/api/books/orders/verify/',
+            {
+                'razorpay_order_id': 'order_pkg_123',
+                'razorpay_payment_id': 'pay_pkg_123',
+                'razorpay_signature': sig,
+            },
+            format='json',
+        )
+        self.assertEqual(res_verify.status_code, status.HTTP_200_OK, res_verify.data)
+        token = res_verify.data['download_token']
+        self.assertTrue(token)
+        self.assertEqual(BookOrderEntitlement.objects.filter(order=order).count(), 2)
+
+        # Idempotent second verify call does not duplicate entitlements
+        res_verify2 = self.client.post(
+            '/api/books/orders/verify/',
+            {
+                'razorpay_order_id': 'order_pkg_123',
+                'razorpay_payment_id': 'pay_pkg_123',
+                'razorpay_signature': sig,
+            },
+            format='json',
+        )
+        self.assertEqual(res_verify2.status_code, status.HTTP_200_OK)
+        self.assertEqual(BookOrderEntitlement.objects.filter(order=order).count(), 2)
+
+        # Download each book individually using ?book=<slug>
+        dl1 = self.client.get(
+            f"/api/books/orders/{order.public_id}/download/?token={token}&book=pkg-book-1&format=json"
+        )
+        self.assertEqual(dl1.status_code, status.HTTP_200_OK)
+        self.assertEqual(dl1.data['download_url'], 'https://signed.r2/books/pdfs/pkg-book-1.pdf')
+
+        dl2 = self.client.get(
+            f"/api/books/orders/{order.public_id}/download/?token={token}&book=pkg-book-2&format=json"
+        )
+        self.assertEqual(dl2.status_code, status.HTTP_200_OK)
+        self.assertEqual(dl2.data['download_url'], 'https://signed.r2/books/pdfs/pkg-book-2.pdf')
+
+    def test_admin_package_permissions_and_inline_book_creation(self):
+        # Student forbidden
+        self.client.force_authenticate(user=self.student)
+        res_forbidden = self.client.post('/api/admin/books/packages/', {}, format='json')
+        self.assertEqual(res_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin creates package + new inline book in one transaction; new book auto-links to Class 10
+        self.client.force_authenticate(user=self.admin)
+        res_create = self.client.post(
+            '/api/admin/books/packages/',
+            {
+                'slug': 'inline-combo',
+                'title': 'Inline Combo Pack',
+                'package_price': '450.00',
+                'is_published': True,
+                'includes': ['Book 1', 'New Inline Book'],
+                'book_ids': [str(self.book1.id)],
+                'new_books': [
+                    {
+                        'slug': 'inline-class-10-physics',
+                        'title': 'Physics Mastery - Class 10',
+                        'class_label': 'Class 10',
+                        'digital_price': '300.00',
+                        'pdf_key': 'books/pdfs/inline-physics.pdf',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
+        self.assertEqual(res_create.data['original_total'], '600.00')
+        self.assertEqual(res_create.data['savings_percent'], 25)
+
+        created_book = BookProduct.objects.get(slug='inline-class-10-physics')
+        self.assertEqual(list(created_book.academic_classes.values_list('id', flat=True)), [self.class10.id])
+
+
 
