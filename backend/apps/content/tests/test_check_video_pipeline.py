@@ -173,3 +173,34 @@ class CheckVideoPipelineTests(APITestCase):
             res_admin = self.client.get(f'/api/admin-panel/videos/{self.video.id}/diagnostics/')
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
         self.assertEqual(res_admin.data['status'], 'ALL HOPS OK')
+
+    def test_video_stats_sanitizes_device_info_error_payload(self):
+        from apps.content.models import VideoPlaybackStat
+        self.client.force_authenticate(user=self.student)
+        long_msg = 'x' * 350
+        res = self.client.post(
+            f'/api/content/videos/{self.video.id}/stats/',
+            {
+                'unknown_top_field': 'ignored',
+                'device_info': {
+                    'userAgent': 'Safari/605.1.15',
+                    'secret_extra': 'should_be_stripped',
+                    'error': {
+                        'kind': 'hls',
+                        'code': 'manifestLoadError',
+                        'httpStatus': 403,
+                        'urlHost': 'video.adepteduverse.com',
+                        'urlExt': '.m3u8',
+                        'message': long_msg,
+                        'token': 'must_not_store',
+                    },
+                },
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        stat = VideoPlaybackStat.objects.get(id=res.data['id'])
+        self.assertNotIn('secret_extra', stat.device_info)
+        self.assertNotIn('token', stat.device_info['error'])
+        self.assertEqual(len(stat.device_info['error']['message']), 200)
+        self.assertEqual(stat.device_info['error']['httpStatus'], 403)

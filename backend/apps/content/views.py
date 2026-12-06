@@ -672,6 +672,31 @@ class VideoPlaybackStatView(APIView):
     """
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _sanitize_device_info(raw) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        allowed_top = {'userAgent', 'screen', 'error'}
+        allowed_err = {'kind', 'code', 'httpStatus', 'urlHost', 'urlExt', 'message'}
+        cleaned = {}
+        for k in allowed_top:
+            if k not in raw:
+                continue
+            val = raw[k]
+            if k == 'error' and isinstance(val, dict):
+                err_clean = {}
+                for ek in allowed_err:
+                    if ek in val and val[ek] is not None:
+                        ev = val[ek]
+                        if isinstance(ev, (int, float)) and not isinstance(ev, bool):
+                            err_clean[ek] = ev
+                        else:
+                            err_clean[ek] = str(ev)[:200]
+                cleaned['error'] = err_clean
+            elif val is not None:
+                cleaned[k] = str(val)[:200]
+        return cleaned
+
     def post(self, request, pk):
         video = Video.objects.filter(id=pk).first()
         if not video:
@@ -685,9 +710,9 @@ class VideoPlaybackStatView(APIView):
             startup_time_ms=request.data.get('startup_time_ms'),
             rebuffer_count=int(request.data.get('rebuffer_count', 0)),
             total_rebuffer_duration_ms=int(request.data.get('total_rebuffer_duration_ms', 0)),
-            selected_quality=str(request.data.get('selected_quality', '')),
+            selected_quality=str(request.data.get('selected_quality', ''))[:200],
             errors=request.data.get('errors', []),
-            device_info=request.data.get('device_info', {}),
+            device_info=self._sanitize_device_info(request.data.get('device_info', {})),
         )
 
         return Response({'status': 'ok', 'id': str(stat.id)}, status=status.HTTP_201_CREATED)
