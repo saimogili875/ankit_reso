@@ -241,6 +241,11 @@ export function useVideoUpload(options: UseVideoUploadOptions = {}) {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
+    setUploadState((prev) => ({
+      ...prev,
+      isUploading: false,
+      statusText: 'Upload cancelled.',
+    }));
   }, []);
 
   const resetUpload = useCallback(() => {

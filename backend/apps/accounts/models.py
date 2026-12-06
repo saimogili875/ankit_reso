@@ -205,6 +205,7 @@ class StudentProfile(TimeStampedModel):
     consent_email = models.BooleanField(default=False)
     consent_sms = models.BooleanField(default=False)
     consent_whatsapp = models.BooleanField(default=False)
+    consent_analytics = models.BooleanField(default=True)
 
     # Step 4 – Academic details (skippable)
     target_exams = models.JSONField(default=list, blank=True)
@@ -328,4 +329,46 @@ class AdminAuditLog(TimeStampedModel):
 
     def __str__(self):
         return f"[{self.action}] -> {self.target_student_code or self.target_student_id}"
+
+
+class ActivityEvent(models.Model):
+    """
+    Batched student activity telemetry event for admin timeline & engagement analytics.
+    Retained for 12 months via prune_activity_events management command.
+    """
+    class EventType(models.TextChoices):
+        PAGE_VIEW = 'PAGE_VIEW', 'Page View'
+        BOOK_VIEW = 'BOOK_VIEW', 'Book View'
+        COURSE_VIEW = 'COURSE_VIEW', 'Course View'
+        CLICK = 'CLICK', 'Click'
+        VIDEO_PLAY = 'VIDEO_PLAY', 'Video Play'
+        TEST_START = 'TEST_START', 'Test Start'
+        PURCHASE = 'PURCHASE', 'Purchase'
+        LOGIN = 'LOGIN', 'Login'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='activity_events')
+    visitor_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    order_public_id = models.UUIDField(null=True, blank=True, db_index=True)
+    session_id = models.CharField(max_length=128, blank=True, default='')
+    event_type = models.CharField(max_length=40, choices=EventType.choices)
+    path = models.CharField(max_length=500, blank=True, default='')
+    entity_type = models.CharField(max_length=50, blank=True, default='')
+    entity_id = models.CharField(max_length=128, blank=True, default='')
+    metadata = models.JSONField(default=dict, blank=True)
+    device_browser = models.CharField(max_length=255, blank=True, default='')
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'activity_events'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'created_at'], name='act_evt_user_created_idx'),
+            models.Index(fields=['event_type', 'created_at'], name='act_evt_type_created_idx'),
+            models.Index(fields=['visitor_id', 'created_at'], name='act_evt_visitor_created_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.event_type} {self.path}"
 

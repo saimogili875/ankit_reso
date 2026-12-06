@@ -18,7 +18,8 @@ import {
   Check,
   RefreshCw,
 } from 'lucide-react';
-import { ApiError } from '@/lib/api-client';
+import { ApiError, buildApiUrl } from '@/lib/api-client';
+import { getVisibleCategories, PricingCategoryData } from '@/components/landing/DynamicClassPricingView';
 import { fetchAllPages } from '@/lib/api-utils';
 import { useAuth } from '@/hooks/use-auth';
 import { useEnrollment } from '@/hooks/use-enrollment';
@@ -56,6 +57,8 @@ export default function CoursesCatalogPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterChip>('all');
+  const [classCategories, setClassCategories] = useState<PricingCategoryData[]>([]);
+  const [selectedClassSlug, setSelectedClassSlug] = useState<string>('all');
   const [enrollingCourseId, setEnrollingCourseId] = useState<string | null>(null);
 
   // Enrollment modal state
@@ -116,14 +119,39 @@ export default function CoursesCatalogPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('class');
+      if (q) setSelectedClassSlug(q.trim());
+    }
+    fetch(buildApiUrl('/api/pricing/categories/'), { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PricingCategoryData[] | null) => {
+        if (Array.isArray(data)) {
+          setClassCategories(getVisibleCategories(data));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     // Wait until auth is ready before fetching courses
     if (!isAuthLoading) {
       fetchCourses();
     }
   }, [isAuthLoading]);
 
+  const activeClassCategory = useMemo(
+    () => classCategories.find((c) => c.slug.toLowerCase() === selectedClassSlug.toLowerCase()) || null,
+    [classCategories, selectedClassSlug],
+  );
+
   const filteredCourses = useMemo(() => {
-    return courses.filter((c) => {
+    const allowedSlugs = activeClassCategory
+      ? new Map(activeClassCategory.courses.map((c, idx) => [c.slug, c.display_order ?? idx + 1]))
+      : null;
+
+    const list = courses.filter((c) => {
+      if (allowedSlugs && !allowedSlugs.has(c.slug)) return false;
       const priceNum = Number(c.price) || 0;
       const isFree = priceNum <= 0;
 
@@ -132,7 +160,14 @@ export default function CoursesCatalogPage() {
       if (activeFilter === 'paid') return !isFree;
       return true;
     });
-  }, [courses, activeFilter]);
+
+    if (allowedSlugs) {
+      return [...list].sort(
+        (a, b) => (allowedSlugs.get(a.slug) ?? 9999) - (allowedSlugs.get(b.slug) ?? 9999),
+      );
+    }
+    return list;
+  }, [courses, activeFilter, activeClassCategory]);
 
   const handleSelfEnroll = async (course: CourseData) => {
     if (!course.allow_self_enrollment) {
@@ -197,6 +232,48 @@ export default function CoursesCatalogPage() {
           Structured JEE Main and Advanced courses crafted by expert faculty. Enroll to access live classes, curriculum modules, and computer-based mock tests.
         </p>
       </div>
+
+      {/* Class / Category Tabs (from Admin Order & Display) */}
+      {classCategories.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Filter Courses by Class"
+          className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedClassSlug === 'all'}
+            onClick={() => setSelectedClassSlug('all')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] ${
+              selectedClassSlug === 'all'
+                ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border border-[#E3E7EE] dark:border-slate-800 hover:border-amber-400'
+            }`}
+          >
+            All Classes
+          </button>
+          {classCategories.map((cat) => {
+            const isSelected = activeClassCategory?.slug === cat.slug;
+            return (
+              <button
+                key={cat.id || cat.slug}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setSelectedClassSlug(cat.slug)}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] ${
+                  isSelected
+                    ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border border-[#E3E7EE] dark:border-slate-800 hover:border-amber-400'
+                }`}
+              >
+                {cat.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Filter Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">

@@ -188,6 +188,8 @@ class BookOrderCreateSerializer(serializers.Serializer):
     """
     product_slug = serializers.CharField(max_length=150, required=False, allow_blank=True)
     package_slug = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    academic_class_id = serializers.CharField(max_length=100, required=True)
+    visitor_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
     format = serializers.ChoiceField(choices=BookOrder.Format.choices, default=BookOrder.Format.DIGITAL)
     buyer_name = serializers.CharField(max_length=150, min_length=2)
     buyer_phone = serializers.CharField(max_length=25)
@@ -202,7 +204,26 @@ class BookOrderCreateSerializer(serializers.Serializer):
     def validate_buyer_phone(self, value):
         return normalize_indian_phone(value)
 
+    def validate_buyer_email(self, value):
+        return (value or '').strip().lower()
+
+    def validate_academic_class_id(self, value):
+        raw = (value or '').strip()
+        if not raw:
+            raise serializers.ValidationError('Student class is required.')
+        import uuid as _uuid
+        cls = None
+        try:
+            _uuid.UUID(raw)
+            cls = AcademicClass.objects.filter(id=raw).first()
+        except (ValueError, TypeError):
+            cls = AcademicClass.objects.filter(slug=raw).first()
+        if not cls:
+            raise serializers.ValidationError('Please select a valid student class.')
+        return cls
+
     def validate(self, attrs):
+        attrs['academic_class'] = attrs['academic_class_id']
         product_slug = (attrs.get('product_slug') or '').strip()
         package_slug = (attrs.get('package_slug') or '').strip()
         if bool(product_slug) == bool(package_slug):
@@ -263,6 +284,8 @@ class BookOrderPublicSerializer(serializers.ModelSerializer):
             'product_cover_image',
             'format',
             'buyer_name',
+            'buyer_class',
+            'academic_class',
             'masked_email',
             'masked_phone',
             'shipping_address',
@@ -399,6 +422,8 @@ class BookOrderAdminSerializer(serializers.ModelSerializer):
             'product_slug',
             'format',
             'buyer_name',
+            'buyer_class',
+            'academic_class',
             'buyer_phone',
             'buyer_email',
             'shipping_address',

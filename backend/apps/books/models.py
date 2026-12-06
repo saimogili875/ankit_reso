@@ -148,6 +148,15 @@ class BookOrder(TimeStampedModel):
     buyer_name = models.CharField(max_length=150)
     buyer_phone = models.CharField(max_length=20, db_index=True)
     buyer_email = models.EmailField(db_index=True)
+    buyer_class = models.CharField(max_length=100, blank=True, default='')
+    academic_class = models.ForeignKey(
+        'academics.AcademicClass',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='book_orders',
+    )
+    visitor_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
 
     # Shipping details (strictly validated for physical books)
     shipping_address = models.TextField(blank=True)
@@ -201,6 +210,7 @@ class BookOrder(TimeStampedModel):
             models.Index(fields=['public_id', 'status']),
             models.Index(fields=['buyer_email', 'status']),
             models.Index(fields=['buyer_phone', 'status']),
+            models.Index(fields=['academic_class', 'status', 'created_at']),
         ]
 
     def __str__(self):

@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('books', '0007_bookpackage_and_order_snapshots'),
+        ('books', '0008_bookorder_buyer_class_and_visitor_id'),
     ]
 
     operations = [
