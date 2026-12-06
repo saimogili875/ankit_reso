@@ -27,28 +27,22 @@ from apps.analytics.models import RankPredictor
 
 def extract_youtube_id(value: str) -> str:
     """
-    Extracts an 11-character YouTube video ID from various YouTube URL formats
+    Extracts an 11-character YouTube video ID from YouTube URLs (up to 500 chars)
     or validates an existing 11-character ID.
     """
     if not value:
         return ""
-    val = value.strip()
+    val = value.strip()[:500]
     if len(val) == 11 and re.match(r'^[a-zA-Z0-9_-]{11}$', val):
         return val
 
-    # Match common YouTube URL patterns:
-    # - https://www.youtube.com/watch?v=VIDEO_ID
-    # - https://youtu.be/VIDEO_ID
-    # - https://www.youtube.com/embed/VIDEO_ID
-    # - https://www.youtube.com/shorts/VIDEO_ID
-    # - https://www.youtube.com/v/VIDEO_ID
-    pattern = r'(?:v=|\/youtu\.be\/|\/embed\/|\/shorts\/|\/v\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)'
+    pattern = r'(?:v=|\/youtu\.be\/|youtu\.be\/|\/embed\/|\/shorts\/|\/live\/|\/video\/|\/v\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)'
     match = re.search(pattern, val)
     if match:
         return match.group(1)
 
     raise serializers.ValidationError(
-        "Invalid YouTube video ID or URL. Please provide an 11-character ID or standard YouTube URL."
+        "Invalid YouTube video ID or URL. Please provide a valid YouTube URL (up to 500 chars)."
     )
 
 
