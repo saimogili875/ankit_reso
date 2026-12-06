@@ -48,6 +48,7 @@ import {
 } from '@/components/admin/LocationPickerModal';
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { useVideoUpload } from '@/hooks/use-video-upload';
+import { HomePageCoursesPanel } from '@/components/admin/courses/HomePageCoursesPanel';
 import { OrderAndDisplayPanel } from '@/components/admin/courses/OrderAndDisplayPanel';
 
 interface CourseItem {
@@ -186,7 +187,8 @@ function AdminCoursesWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'ordering'>('overview');
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'home-courses' | 'ordering'>('overview');
+  const [showHomeCoursesView, setShowHomeCoursesView] = useState(false);
   const [showOrderingView, setShowOrderingView] = useState(false);
 
   // Shared Options
@@ -1085,6 +1087,16 @@ function AdminCoursesWorkspace() {
             </button>
             <button
               type="button"
+              onClick={() => setWorkspaceTab('home-courses')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'home-courses'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white'
+                }`}
+            >
+              Home Page Courses
+            </button>
+            <button
+              type="button"
               onClick={() => setWorkspaceTab('ordering')}
               className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'ordering'
                   ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
@@ -1095,6 +1107,13 @@ function AdminCoursesWorkspace() {
             </button>
           </div>
         </div>
+
+        {workspaceTab === 'home-courses' && (
+          <HomePageCoursesPanel
+            onSuccess={(msg) => showFeedback('success', msg)}
+            onError={(msg) => showFeedback('error', msg)}
+          />
+        )}
 
         {workspaceTab === 'ordering' && (
           <OrderAndDisplayPanel
@@ -2537,7 +2556,23 @@ function AdminCoursesWorkspace() {
           <Button
             type="button"
             variant="outline"
-            onClick={() => setShowOrderingView((v) => !v)}
+            onClick={() => {
+              setShowHomeCoursesView((v) => !v);
+              setShowOrderingView(false);
+            }}
+            className={`border-slate-700 gap-1.5 ${
+              showHomeCoursesView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" /> Home Page Courses
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setShowOrderingView((v) => !v);
+              setShowHomeCoursesView(false);
+            }}
             className={`border-slate-700 gap-1.5 ${
               showOrderingView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
             }`}
@@ -2594,7 +2629,12 @@ function AdminCoursesWorkspace() {
         />
       </div>
 
-      {showOrderingView ? (
+      {showHomeCoursesView ? (
+        <HomePageCoursesPanel
+          onSuccess={(msg) => showFeedback('success', msg)}
+          onError={(msg) => showFeedback('error', msg)}
+        />
+      ) : showOrderingView ? (
         <OrderAndDisplayPanel
           onSuccess={(msg) => showFeedback('success', msg)}
           onError={(msg) => showFeedback('error', msg)}

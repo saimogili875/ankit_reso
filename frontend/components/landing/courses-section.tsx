@@ -3,57 +3,54 @@
 import React, { useEffect, useState } from 'react';
 import { buildApiUrl } from '@/lib/api-client';
 import {
-  DynamicClassPricingView,
-  getVisibleCategories,
-  PricingCategoryData,
-} from '@/components/landing/DynamicClassPricingView';
+  HomeCourseClassData,
+  HomeCoursesSettingsData,
+  HomeCoursesShowcase,
+} from '@/components/landing/HomeCoursesShowcase';
+
+interface HomeCoursesApiResponse {
+  settings: HomeCoursesSettingsData;
+  classes: HomeCourseClassData[];
+}
 
 export function CoursesSection() {
-  const [categories, setCategories] = useState<PricingCategoryData[]>([]);
+  const [data, setData] = useState<HomeCoursesApiResponse | null>(null);
   const [initialSlug, setInitialSlug] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const classParam = params.get('class');
-      if (classParam) {
-        setInitialSlug(classParam.trim());
-      }
+      const q = new URLSearchParams(window.location.search).get('class');
+      if (q) setInitialSlug(q.trim());
     }
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetch(buildApiUrl('/api/pricing/categories/'), { cache: 'no-store' })
+    fetch(buildApiUrl('/api/home-courses/'), { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: PricingCategoryData[] | null) => {
-        if (!active) return;
-        if (Array.isArray(data)) {
-          setCategories(data);
+      .then((payload: HomeCoursesApiResponse | null) => {
+        if (active && payload && payload.settings && Array.isArray(payload.classes)) {
+          setData(payload);
         }
       })
-      .catch(() => {
-        // Keep empty on error
-      })
-      .finally(() => {
-        if (active) setLoaded(true);
-      });
-
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
-  const visible = getVisibleCategories(categories);
-  if (!loaded || visible.length === 0) {
+  if (!data || !data.settings.is_enabled || data.classes.length === 0) {
     return null;
   }
 
   return (
-    <section className="landing-section courses-section" id="courses" aria-label="Curated Courses">
+    <section className="landing-section courses-section" id="courses" aria-label="Select Your Class">
       <div className="landing-wrap">
-        <DynamicClassPricingView categories={categories} initialSlug={initialSlug} />
+        <HomeCoursesShowcase
+          settings={data.settings}
+          classes={data.classes}
+          initialSlug={initialSlug}
+        />
       </div>
     </section>
   );

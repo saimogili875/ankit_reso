@@ -1,5 +1,17 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from apps.academics.home_courses_views import (
+    AdminHomeClassAddView,
+    AdminHomeClassDetailView,
+    AdminHomeClassMoveView,
+    AdminHomeClassReorderView,
+    AdminHomeCourseMoveView,
+    AdminHomeCourseReorderView,
+    AdminHomeCourseToggleView,
+    AdminHomeCoursesOverviewView,
+    AdminHomeCoursesReportView,
+    AdminHomeCoursesSettingsView,
+)
 from apps.academics.pricing_views import (
     CourseOrderingOverviewView,
     MoveCategoryOrderingView,
@@ -113,6 +125,16 @@ urlpatterns = [
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),
     path('overview/', OverviewView.as_view(), name='admin-overview'),
     path('options/', OptionsView.as_view(), name='admin-options'),
+    path('home-courses/settings/', AdminHomeCoursesSettingsView.as_view(), name='admin-home-courses-settings'),
+    path('home-courses/classes/add/', AdminHomeClassAddView.as_view(), name='admin-home-class-add'),
+    path('home-courses/classes/move/', AdminHomeClassMoveView.as_view(), name='admin-home-class-move'),
+    path('home-courses/classes/reorder/', AdminHomeClassReorderView.as_view(), name='admin-home-class-reorder'),
+    path('home-courses/classes/<str:home_class_id>/', AdminHomeClassDetailView.as_view(), name='admin-home-class-detail'),
+    path('home-courses/courses/toggle/', AdminHomeCourseToggleView.as_view(), name='admin-home-course-toggle'),
+    path('home-courses/courses/move/', AdminHomeCourseMoveView.as_view(), name='admin-home-course-move'),
+    path('home-courses/courses/reorder/', AdminHomeCourseReorderView.as_view(), name='admin-home-course-reorder'),
+    path('home-courses/report/', AdminHomeCoursesReportView.as_view(), name='admin-home-courses-report'),
+    path('home-courses/', AdminHomeCoursesOverviewView.as_view(), name='admin-home-courses-overview'),
     path('activity/students/', AdminActivityStudentsView.as_view(), name='admin-activity-students'),
     path('activity/shortcuts/', AdminActivityShortcutsView.as_view(), name='admin-activity-shortcuts'),
     path('activity/students/<uuid:user_id>/timeline/', AdminStudentTimelineView.as_view(), name='admin-activity-timeline'),
