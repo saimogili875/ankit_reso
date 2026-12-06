@@ -26,7 +26,9 @@ export interface BookItem {
   originalPrice?: number;
   gst_percent?: number | string;
   class_label?: string;
-  academic_classes?: Array<{ id: string; name: string; slug: string }>;
+  academic_classes?: Array<{ id: string; name: string; slug: string; order?: number }>;
+  display_order?: number;
+  created_at?: string;
   highlights?: string[];
   cover_image?: string;
   has_cover?: boolean;
