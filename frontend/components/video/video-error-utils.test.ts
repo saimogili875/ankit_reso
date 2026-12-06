@@ -5,6 +5,7 @@ import {
   classifyNativeVideoError,
   createBoundedRetryScheduler,
   extractSafeUrlParts,
+// @ts-expect-error Node 24 native TS test import
 } from './video-error-utils.ts';
 
 test('MediaError codes 3 and 4 map to unsupported format message', () => {

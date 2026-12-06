@@ -12,13 +12,14 @@ test('ref-stabilized reportProgress does not fire on callback identity change, f
   t.mock.timers.enable({ apis: ['setInterval'] });
 
   let postCount = 0;
-  let currentTime = 12;
+  const currentTime = 12;
   const duration = 120;
 
-  let onProgressUpdateRef = (_w: number, _l: number, _pct: number) => {};
+  let onProgressUpdateRef = () => {};
   const reportProgress = () => {
     const pct = Math.min(100, (currentTime / duration) * 100);
-    onProgressUpdateRef(currentTime, currentTime, pct);
+    void pct;
+    onProgressUpdateRef();
     postCount += 1;
   };
 

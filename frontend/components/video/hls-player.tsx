@@ -102,6 +102,10 @@ export function HlsVideoPlayer({
   const [errorDetails, setErrorDetails] = useState<VideoErrorDetails | null>(null);
   const reportedErrorVideosRef = useRef<Set<string>>(new Set());
 
+  // Quality levels
+  const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
+  const [selectedQuality, setSelectedQuality] = useState<number>(-1); // -1 = Auto
+
   const reportFinalErrorOnce = useCallback(
     (details: VideoErrorDetails, message: string) => {
       if (!videoId || reportedErrorVideosRef.current.has(videoId)) return;
@@ -131,10 +135,6 @@ export function HlsVideoPlayer({
     },
     [videoId, selectedQuality, qualityLevels]
   );
-
-  // Quality levels
-  const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
-  const [selectedQuality, setSelectedQuality] = useState<number>(-1); // -1 = Auto
 
   // UI menu popovers
   const [isSpeedMenuOpen, setIsSpeedMenuOpen] = useState(false);
