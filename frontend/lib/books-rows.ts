@@ -4,13 +4,25 @@ export interface BookClassRow {
   slug: string;
   name: string;
   order: number;
-  isMoreBooks: boolean;
+  numericClass: number | null;
   books: BookItem[];
 }
 
 export type BookSortBy = 'featured' | 'price-low' | 'price-high' | 'discount';
 
-function sortBooksInRow(books: BookItem[], sortBy: BookSortBy): BookItem[] {
+export function extractClassNumber(name?: string | null, slug?: string | null): number | null {
+  for (const raw of [name, slug]) {
+    if (!raw) continue;
+    const match = raw.match(/\d+/);
+    if (match) {
+      const n = parseInt(match[0], 10);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return null;
+}
+
+function sortBooksInList(books: BookItem[], sortBy: BookSortBy): BookItem[] {
   return [...books].sort((a, b) => {
     const priceA = Number(a.digital_price ?? a.digitalPrice ?? 299);
     const priceB = Number(b.digital_price ?? b.digitalPrice ?? 299);
@@ -32,63 +44,72 @@ function sortBooksInRow(books: BookItem[], sortBy: BookSortBy): BookItem[] {
   });
 }
 
-export function groupBooksByClassRows(
+export function splitBooksIntoRowsAndAvailable(
   books: BookItem[],
   sortBy: BookSortBy = 'featured'
-): BookClassRow[] {
+): { classRows: BookClassRow[]; availableBooks: BookItem[] } {
   const rowMap = new Map<string, BookClassRow>();
   const seenPerRow = new Map<string, Set<string>>();
-
-  const addBookToRow = (
-    slug: string,
-    name: string,
-    order: number,
-    isMoreBooks: boolean,
-    book: BookItem
-  ) => {
-    const bookKey = String(book.slug || book.id || book.title);
-    let row = rowMap.get(slug);
-    if (!row) {
-      row = { slug, name, order, isMoreBooks, books: [] };
-      rowMap.set(slug, row);
-      seenPerRow.set(slug, new Set());
-    }
-    const seen = seenPerRow.get(slug)!;
-    if (!seen.has(bookKey)) {
-      seen.add(bookKey);
-      row.books.push(book);
-    }
-  };
+  const availableSeen = new Set<string>();
+  const availableRaw: BookItem[] = [];
 
   for (const book of books) {
-    const classes = Array.isArray(book.academic_classes) ? book.academic_classes : [];
+    const bookKey = String(book.slug || book.id || book.title);
+    const classes = Array.isArray(book.academic_classes)
+      ? book.academic_classes.filter((c) => c && c.slug)
+      : [];
+
     if (classes.length === 0) {
-      addBookToRow('more-books', 'More Books', Number.MAX_SAFE_INTEGER, true, book);
-    } else {
-      for (const cls of classes) {
-        if (!cls || !cls.slug) continue;
-        addBookToRow(
-          cls.slug,
-          cls.name,
-          typeof cls.order === 'number' ? cls.order : 0,
-          false,
-          book
-        );
+      if (!availableSeen.has(bookKey)) {
+        availableSeen.add(bookKey);
+        availableRaw.push(book);
+      }
+      continue;
+    }
+
+    for (const cls of classes) {
+      let row = rowMap.get(cls.slug);
+      if (!row) {
+        row = {
+          slug: cls.slug,
+          name: cls.name,
+          order: typeof cls.order === 'number' ? cls.order : 0,
+          numericClass: extractClassNumber(cls.name, cls.slug),
+          books: [],
+        };
+        rowMap.set(cls.slug, row);
+        seenPerRow.set(cls.slug, new Set());
+      }
+      const seen = seenPerRow.get(cls.slug)!;
+      if (!seen.has(bookKey)) {
+        seen.add(bookKey);
+        row.books.push(book);
       }
     }
   }
 
-  return Array.from(rowMap.values())
+  const classRows = Array.from(rowMap.values())
     .filter((row) => row.books.length > 0)
     .sort((a, b) => {
-      if (a.isMoreBooks !== b.isMoreBooks) return a.isMoreBooks ? 1 : -1;
+      if (a.numericClass !== null && b.numericClass !== null) {
+        if (b.numericClass !== a.numericClass) return b.numericClass - a.numericClass;
+      } else if (a.numericClass !== null) {
+        return -1;
+      } else if (b.numericClass !== null) {
+        return 1;
+      }
       if (a.order !== b.order) return a.order - b.order;
       return a.name.localeCompare(b.name);
     })
     .map((row) => ({
       ...row,
-      books: sortBooksInRow(row.books, sortBy),
+      books: sortBooksInList(row.books, sortBy),
     }));
+
+  return {
+    classRows,
+    availableBooks: sortBooksInList(availableRaw, sortBy),
+  };
 }
 
 export function buildClassShareUrl(origin: string, classSlug: string): string {
