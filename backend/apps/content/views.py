@@ -193,12 +193,13 @@ class LecturePlaybackView(APIView):
 
         fallback_url = None
         if (
-            not stream_data.get('manifest_url')
+            video.status == Video.Status.READY
+            and not stream_data.get('manifest_url')
             and not video.youtube_video_id
-            and video.status != Video.Status.FAILED
         ):
             media_key = video.r2_object_key or video.original_key or ''
-            if media_key:
+            lower_key = media_key.lower().split('?')[0]
+            if media_key and lower_key.endswith(('.mp4', '.m4v', '.webm')):
                 fallback_url = storage_service.get_secure_video_url(media_key)
 
         return Response({
@@ -544,7 +545,9 @@ class VideoMultipartUploadCompleteView(APIView):
             transcode_video_hls_task.delay(str(video.id))
         except Exception as exc:
             logger.error("Failed to enqueue HLS transcoding task for video %s: %s", video.id, exc)
-            warning_msg = 'Video uploaded; processing will start when the worker is available.'
+            warning_msg = 'Could not enqueue transcoding job; use Reprocess once the worker is running.'
+            video.error_message = warning_msg
+            video.save(update_fields=['error_message'])
 
         payload = {
             'status': 'QUEUED',

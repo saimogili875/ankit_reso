@@ -23,10 +23,14 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 
 from apps.accounts.permissions import IsAdminRole
-from .models import BookProduct, BookOrder
+from apps.academics.models import AcademicClass
+from .models import BookProduct, BookPackage, BookOrder, BookOrderEntitlement
 from .serializers import (
+    BookAcademicClassSerializer,
     BookProductPublicSerializer,
     BookProductAdminSerializer,
+    BookPackagePublicSerializer,
+    BookPackageAdminSerializer,
     BookOrderCreateSerializer,
     BookOrderPublicSerializer,
     BookOrderAdminSerializer,
@@ -84,12 +88,45 @@ class BookProductListView(generics.ListAPIView):
     """
     GET /api/books/
     Returns list of all published books sorted by display_order.
+    Optional ?class=<slug> filters to books linked to that AcademicClass.
     Strictly excludes pdf_key.
     """
     permission_classes = [permissions.AllowAny]
     serializer_class = BookProductPublicSerializer
-    queryset = BookProduct.objects.filter(is_published=True).order_by('display_order', 'created_at')
     pagination_class = None
+
+    def get_queryset(self):
+        qs = BookProduct.objects.filter(is_published=True).prefetch_related('academic_classes').order_by('display_order', 'created_at')
+        class_slug = (self.request.query_params.get('class') or '').strip()
+        if class_slug:
+            qs = qs.filter(academic_classes__slug=class_slug).distinct()
+        return qs
+
+
+class BookClassListView(generics.ListAPIView):
+    """
+    GET /api/books/classes/
+    Returns academic classes that have at least one published book.
+    """
+    permission_classes = [permissions.AllowAny]
+    serializer_class = BookAcademicClassSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return AcademicClass.objects.filter(books__is_published=True).distinct().order_by('order', 'name')
+
+
+class BookAllClassesListView(generics.ListAPIView):
+    """
+    GET /api/books/all-classes/
+    Returns all AcademicClass options for checkout student class dropdown.
+    """
+    permission_classes = [permissions.AllowAny]
+    serializer_class = BookAcademicClassSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return AcademicClass.objects.all().order_by('order', 'name')
 
 
 class BookProductDetailView(generics.RetrieveAPIView):
@@ -101,6 +138,46 @@ class BookProductDetailView(generics.RetrieveAPIView):
     serializer_class = BookProductPublicSerializer
     queryset = BookProduct.objects.filter(is_published=True)
     lookup_field = 'slug'
+
+
+PUBLIC_PACKAGES_CACHE_KEY = 'books:packages:public:v1'
+
+
+class BookPackageListView(APIView):
+    """
+    GET /api/books/packages/
+    Returns cached list of published book packages with live pricing & savings.
+    Strictly excludes pdf_key.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.core.cache import cache
+        cached = cache.get(PUBLIC_PACKAGES_CACHE_KEY)
+        if cached is not None:
+            return Response(cached)
+
+        qs = (
+            BookPackage.objects.filter(is_published=True)
+            .prefetch_related('items__book__academic_classes')
+            .order_by('display_order', 'created_at')
+        )
+        data = BookPackagePublicSerializer(qs, many=True).data
+        cache.set(PUBLIC_PACKAGES_CACHE_KEY, data, timeout=300)
+        return Response(data)
+
+
+class BookPackageDetailView(generics.RetrieveAPIView):
+    """
+    GET /api/books/packages/<slug>/
+    Returns single published book package with included published books.
+    """
+    permission_classes = [permissions.AllowAny]
+    serializer_class = BookPackagePublicSerializer
+    lookup_field = 'slug'
+
+    def get_queryset(self):
+        return BookPackage.objects.filter(is_published=True).prefetch_related('items__book__academic_classes')
 
 
 class BookOrderCreateView(APIView):
@@ -123,26 +200,71 @@ class BookOrderCreateView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         data = serializer.validated_data
-        product_slug = data['product_slug']
+        product_slug = data.get('product_slug', '')
+        package_slug = data.get('package_slug', '')
         order_format = data['format']
 
-        try:
-            product = BookProduct.objects.get(slug=product_slug, is_published=True)
-        except BookProduct.DoesNotExist:
-            return Response({'error': f"Book '{product_slug}' not found or unpublished."}, status=status.HTTP_404_NOT_FOUND)
+        product = None
+        package = None
+        package_books_snapshot = []
+        package_price_snapshot = None
 
-        # Server-side pricing calculation strictly using Decimal (no float)
-        if order_format == BookOrder.Format.HARDCOPY:
-            base_amount = product.hardcopy_price
-            if product.stock_hardcopy is not None and product.stock_hardcopy <= 0:
-                return Response({'error': "Hard copy is currently out of stock."}, status=status.HTTP_400_BAD_REQUEST)
+        if package_slug:
+            try:
+                package = BookPackage.objects.prefetch_related('items__book').get(
+                    slug=package_slug, is_published=True
+                )
+            except BookPackage.DoesNotExist:
+                return Response(
+                    {'error': f"Package '{package_slug}' not found or unpublished."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            published_items = [item for item in package.items.all() if item.book and item.book.is_published]
+            if not published_items:
+                return Response(
+                    {'error': 'This package has no published books available.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            for item in published_items:
+                if not item.book.pdf_key:
+                    return Response(
+                        {'error': f"Digital package cannot be purchased because '{item.book.title}' has no PDF document attached."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            base_amount = package.package_price
+            gst_raw = package.gst_percent
+            package_price_snapshot = Decimal(str(base_amount)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            package_books_snapshot = [
+                {
+                    'book_id': str(item.book_id),
+                    'slug': item.book.slug,
+                    'title': item.book.title,
+                    'cover_image': item.book.cover_image or '',
+                    'digital_price': str(item.book.digital_price),
+                }
+                for item in published_items
+            ]
         else:
-            if not product.pdf_key:
-                return Response({'error': "Digital copy cannot be purchased because no PDF document is attached to this book."}, status=status.HTTP_400_BAD_REQUEST)
-            base_amount = product.digital_price
+            try:
+                product = BookProduct.objects.get(slug=product_slug, is_published=True)
+            except BookProduct.DoesNotExist:
+                return Response({'error': f"Book '{product_slug}' not found or unpublished."}, status=status.HTTP_404_NOT_FOUND)
+
+            # Server-side pricing calculation strictly using Decimal (no float)
+            if order_format == BookOrder.Format.HARDCOPY:
+                base_amount = product.hardcopy_price
+                if product.stock_hardcopy is not None and product.stock_hardcopy <= 0:
+                    return Response({'error': "Hard copy is currently out of stock."}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                if not product.pdf_key:
+                    return Response({'error': "Digital copy cannot be purchased because no PDF document is attached to this book."}, status=status.HTTP_400_BAD_REQUEST)
+                base_amount = product.digital_price
+            gst_raw = product.gst_percent
 
         base_amount = Decimal(str(base_amount)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        gst_percent = Decimal(str(product.gst_percent if product.gst_percent is not None else '18.00'))
+        gst_percent = Decimal(str(gst_raw if gst_raw is not None else '18.00'))
         gst_amount = (base_amount * (gst_percent / Decimal('100.00'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         total_amount = (base_amount + gst_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         total_amount_paise = int((total_amount * Decimal('100')).to_integral_value())
@@ -159,7 +281,8 @@ class BookOrderCreateView(APIView):
         receipt = f"bk_{public_order_id.hex[:12]}"
         notes = {
             'order_public_id': str(public_order_id),
-            'product_slug': product.slug,
+            'product_slug': package.slug if package else product.slug,
+            'is_package': 'true' if package else 'false',
             'format': order_format,
             'buyer_phone': data['buyer_phone'],
         }
@@ -179,13 +302,21 @@ class BookOrderCreateView(APIView):
         ip = get_client_ip(request)
 
         # Create BookOrder record
+        visitor_id = (data.get('visitor_id') or '').strip()[:64]
+        academic_class = data['academic_class']
         book_order = BookOrder.objects.create(
             public_id=public_order_id,
             product=product,
+            package=package,
+            package_price_snapshot=package_price_snapshot,
+            package_books_snapshot=package_books_snapshot,
             format=order_format,
             buyer_name=data['buyer_name'],
             buyer_phone=data['buyer_phone'],
             buyer_email=data['buyer_email'],
+            buyer_class=academic_class.name,
+            academic_class=academic_class,
+            visitor_id=visitor_id,
             shipping_address=data.get('shipping_address', ''),
             city=data.get('city', ''),
             state=data.get('state', ''),
@@ -200,15 +331,33 @@ class BookOrderCreateView(APIView):
             user=request.user if request.user.is_authenticated else None,
         )
 
+        # Link any recent anonymous visitor events to this order
+        if visitor_id:
+            from apps.accounts.models import ActivityEvent
+            cutoff = timezone.now() - timedelta(days=30)
+            update_kwargs = {'order_public_id': book_order.public_id}
+            ActivityEvent.objects.filter(
+                visitor_id=visitor_id,
+                order_public_id__isnull=True,
+                created_at__gte=cutoff,
+            ).update(**update_kwargs)
+            if request.user.is_authenticated:
+                ActivityEvent.objects.filter(
+                    visitor_id=visitor_id,
+                    user__isnull=True,
+                    created_at__gte=cutoff,
+                ).update(user=request.user)
+
         return Response({
             'order_public_id': str(book_order.public_id),
             'razorpay_order_id': rzp_order['id'],
             'amount_paise': total_amount_paise,
             'currency': 'INR',
             'key_id': key_id,
+            'is_package': bool(package),
             'product': {
-                'title': product.title,
-                'slug': product.slug,
+                'title': package.title if package else product.title,
+                'slug': package.slug if package else product.slug,
                 'format': order_format,
                 'base_amount': float(base_amount),
                 'gst_amount': float(gst_amount),
@@ -239,7 +388,7 @@ class BookOrderVerifyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        order = BookOrder.objects.filter(razorpay_order_id=razorpay_order_id).select_related('product').first()
+        order = BookOrder.objects.filter(razorpay_order_id=razorpay_order_id).select_related('product', 'package').first()
         if not order:
             return Response({'error': 'Book order not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -358,7 +507,7 @@ class BookWebhookView(APIView):
             payment_id = payment_entity.get('id')
 
             if order_id:
-                order = BookOrder.objects.filter(razorpay_order_id=order_id).select_related('product').first()
+                order = BookOrder.objects.filter(razorpay_order_id=order_id).select_related('product', 'package').first()
                 if order:
                     try:
                         finalize_book_order(order, payment_id)
@@ -388,7 +537,7 @@ class BookOrderDownloadView(APIView):
             public_id=public_id,
             status=BookOrder.Status.PAID,
             format=BookOrder.Format.DIGITAL
-        ).select_related('product').first()
+        ).select_related('product', 'package').first()
 
         if not order:
             return Response({'error': 'Order not found, unpaid, or not a digital purchase.'}, status=status.HTTP_404_NOT_FOUND)
@@ -401,46 +550,83 @@ class BookOrderDownloadView(APIView):
         if order.download_expires_at and timezone.now() > order.download_expires_at:
             return Response({'error': 'Download link has expired (7-day validity). Please contact support.'}, status=status.HTTP_410_GONE)
 
-        if order.download_count >= order.max_downloads:
-            return Response({
-                'error': f'Maximum download limit ({order.max_downloads} downloads) exceeded for this purchase.'
-            }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        if order.package_id:
+            book_slug = (request.query_params.get('book') or '').strip()
+            ent_qs = BookOrderEntitlement.objects.filter(order=order).select_related('book')
+            if book_slug:
+                ent = ent_qs.filter(book_slug_snapshot=book_slug).first()
+            elif ent_qs.count() == 1:
+                ent = ent_qs.first()
+            else:
+                return Response({'error': 'Missing book parameter for package download.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if book has pdf_key
-        if not getattr(order.product, 'pdf_key', None):
-            logger.error(
-                "Book download failed: BookProduct %s ('%s') has no pdf_key configured. Order public_id=%s",
-                order.product.id,
-                order.product.title,
-                order.public_id,
-            )
-            return Response(
-                {'error': 'Download temporarily unavailable, contact support.'},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            if not ent:
+                return Response({'error': 'Book is not part of this package order.'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Generate temporary 10-minute presigned URL
-        presigned_url = get_book_download_url(order.product.pdf_key, expiration_seconds=600)
-        if not presigned_url:
-            logger.error(
-                "Book download failed: R2 storage provider is not configured or presigned URL generation failed for pdf_key='%s'. Order public_id=%s",
-                order.product.pdf_key,
-                order.public_id,
-            )
-            return Response(
-                {'error': 'Download temporarily unavailable, contact support.'},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            if ent.download_count >= ent.max_downloads:
+                return Response({
+                    'error': f'Maximum download limit ({ent.max_downloads} downloads) exceeded for this book.'
+                }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-        # Increment download count atomically with F() only after URL generation succeeds
-        BookOrder.objects.filter(id=order.id).update(download_count=models.F('download_count') + 1)
-        order.refresh_from_db(fields=['download_count'])
+            target_book = ent.book
+            if not getattr(target_book, 'pdf_key', None):
+                return Response(
+                    {'error': 'Download temporarily unavailable, contact support.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            presigned_url = get_book_download_url(target_book.pdf_key, expiration_seconds=600)
+            if not presigned_url:
+                return Response(
+                    {'error': 'Download temporarily unavailable, contact support.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            BookOrderEntitlement.objects.filter(id=ent.id).update(download_count=models.F('download_count') + 1)
+            ent.refresh_from_db(fields=['download_count'])
+            downloads_remaining = max(0, ent.max_downloads - ent.download_count)
+        else:
+            if order.download_count >= order.max_downloads:
+                return Response({
+                    'error': f'Maximum download limit ({order.max_downloads} downloads) exceeded for this purchase.'
+                }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+            # Check if book has pdf_key
+            if not getattr(order.product, 'pdf_key', None):
+                logger.error(
+                    "Book download failed: BookProduct %s ('%s') has no pdf_key configured. Order public_id=%s",
+                    order.product.id,
+                    order.product.title,
+                    order.public_id,
+                )
+                return Response(
+                    {'error': 'Download temporarily unavailable, contact support.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            # Generate temporary 10-minute presigned URL
+            presigned_url = get_book_download_url(order.product.pdf_key, expiration_seconds=600)
+            if not presigned_url:
+                logger.error(
+                    "Book download failed: R2 storage provider is not configured or presigned URL generation failed for pdf_key='%s'. Order public_id=%s",
+                    order.product.pdf_key,
+                    order.public_id,
+                )
+                return Response(
+                    {'error': 'Download temporarily unavailable, contact support.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            # Increment download count atomically with F() only after URL generation succeeds
+            BookOrder.objects.filter(id=order.id).update(download_count=models.F('download_count') + 1)
+            order.refresh_from_db(fields=['download_count'])
+            downloads_remaining = max(0, order.max_downloads - order.download_count)
 
         # Check if caller wants JSON (e.g. frontend fetch) or direct redirect
         if request.query_params.get('format') == 'json' or 'application/json' in request.headers.get('Accept', ''):
             return Response({
                 'download_url': presigned_url,
-                'downloads_remaining': max(0, order.max_downloads - order.download_count),
+                'downloads_remaining': downloads_remaining,
                 'expires_in_seconds': 600,
             })
 
@@ -455,7 +641,7 @@ class BookOrderStatusView(generics.RetrieveAPIView):
     """
     permission_classes = [permissions.AllowAny]
     serializer_class = BookOrderPublicSerializer
-    queryset = BookOrder.objects.all().select_related('product')
+    queryset = BookOrder.objects.all().select_related('product', 'package').prefetch_related('entitlements__book')
     lookup_field = 'public_id'
 
 
@@ -470,7 +656,7 @@ class BookProductAdminViewSet(viewsets.ModelViewSet):
     """
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
     serializer_class = BookProductAdminSerializer
-    queryset = BookProduct.objects.all().order_by('display_order', 'created_at')
+    queryset = BookProduct.objects.prefetch_related('academic_classes').all().order_by('display_order', 'created_at')
     pagination_class = None
 
     def destroy(self, request, *args, **kwargs):
@@ -626,7 +812,7 @@ class BookOrderAdminViewSet(viewsets.ModelViewSet):
     pagination_class = AdminPagination
 
     def get_queryset(self):
-        qs = BookOrder.objects.all().select_related('product', 'user').order_by('-created_at')
+        qs = BookOrder.objects.all().select_related('product', 'package', 'user').order_by('-created_at')
 
         # Filters
         order_status = self.request.query_params.get('status')
@@ -660,7 +846,8 @@ class BookOrderAdminViewSet(viewsets.ModelViewSet):
                 models.Q(invoice_number__icontains=search) |
                 models.Q(razorpay_order_id__icontains=search) |
                 models.Q(razorpay_payment_id__icontains=search) |
-                models.Q(product__title__icontains=search)
+                models.Q(product__title__icontains=search) |
+                models.Q(package__title__icontains=search)
             )
 
         return qs
@@ -765,7 +952,7 @@ class BookOrderAdminViewSet(viewsets.ModelViewSet):
                 sanitize_cell(str(o.public_id)),
                 sanitize_cell(o.invoice_number or ''),
                 sanitize_cell(o.created_at.strftime('%Y-%m-%d %H:%M:%S')),
-                sanitize_cell(o.product.title),
+                sanitize_cell(o.package.title if o.package_id else (o.product.title if o.product_id else '')),
                 sanitize_cell(o.format),
                 sanitize_cell(f"{o.total_amount_paise / 100:.2f}"),
                 sanitize_cell(o.status),
@@ -786,3 +973,198 @@ class BookOrderAdminViewSet(viewsets.ModelViewSet):
             ])
 
         return response
+
+    @action(detail=False, methods=['get'], url_path='buyers-preview')
+    def buyers_preview(self, request):
+        from .buyer_export import (
+            BOOK_BUYER_EXPORT_COLUMNS,
+            build_buyer_preview_row,
+            get_filtered_book_orders_queryset,
+        )
+
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        page = self.paginate_queryset(qs)
+        items = page if page is not None else list(qs[:20])
+        columns = [{'key': k, 'label': lbl, 'kind': kind} for k, lbl, kind in BOOK_BUYER_EXPORT_COLUMNS]
+        rows = [build_buyer_preview_row(o) for o in items]
+        if page is not None:
+            resp = self.get_paginated_response(rows)
+            resp.data['columns'] = columns
+            return resp
+        return Response({'columns': columns, 'results': rows, 'count': len(rows)})
+
+    @action(detail=False, methods=['get'], url_path='buyers-export')
+    def buyers_export(self, request):
+        from django.http import StreamingHttpResponse
+        from .buyer_export import (
+            generate_buyers_xlsx_bytes,
+            get_filtered_book_orders_queryset,
+            iter_buyers_csv_chunks,
+        )
+
+        fmt = (request.query_params.get('file_format') or request.query_params.get('fmt') or 'xlsx').strip().lower()
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        stamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+
+        if fmt == 'csv':
+            response = StreamingHttpResponse(
+                iter_buyers_csv_chunks(qs),
+                content_type='text/csv; charset=utf-8',
+            )
+            response['Content-Disposition'] = f'attachment; filename="book_buyers_{stamp}.csv"'
+            return response
+
+        xlsx_bytes = generate_buyers_xlsx_bytes(qs)
+        response = HttpResponse(
+            xlsx_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="book_buyers_{stamp}.xlsx"'
+        return response
+
+    @action(detail=False, methods=['get'], url_path='unified-buyers')
+    def unified_buyers(self, request):
+        from .buyer_export import build_unified_buyers, get_filtered_book_orders_queryset
+
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        results = build_unified_buyers(qs)
+        return Response({'count': len(results), 'results': results})
+
+
+class BookPackageAdminViewSet(viewsets.ModelViewSet):
+    """
+    Admin CRUD for BookPackage bundles.
+    Supports cover upload, presigned R2 uploads for covers/PDFs, and inline book creation.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+    serializer_class = BookPackageAdminSerializer
+    queryset = BookPackage.objects.prefetch_related('items__book').all().order_by('display_order', 'created_at')
+    pagination_class = None
+
+    def destroy(self, request, *args, **kwargs):
+        package = self.get_object()
+        order_count = package.orders.count()
+        if order_count > 0:
+            return Response(
+                {
+                    'detail': f"This package has {order_count} order(s). Unpublish it instead.",
+                    'action': 'unpublish',
+                    'order_count': order_count,
+                    'package_id': str(package.id),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().destroy(request, *args, **kwargs)
+
+    @action(detail=True, methods=['post'], url_path='upload-cover')
+    def upload_cover(self, request, pk=None):
+        """Uploads and compresses package cover image to WebP in R2."""
+        package = self.get_object()
+        file_obj = request.FILES.get('cover') or request.FILES.get('image')
+        if not file_obj:
+            return Response({'error': 'No image file uploaded.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            image_url, object_key = process_and_upload_book_cover(file_obj, filename_hint=package.slug)
+        except (DjangoValidationError, DRFValidationError) as exc:
+            msg = exc.message if hasattr(exc, 'message') else str(exc)
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
+        except R2StorageNotConfiguredError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception as exc:
+            logger.exception("Failed to upload package cover: %s", exc)
+            return Response({'error': 'Failed to process cover image.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        package.cover_key = image_url
+        package.save(update_fields=['cover_key'])
+
+        return Response({
+            'message': 'Cover uploaded successfully.',
+            'cover_key': package.cover_key,
+            'cover_image': image_url,
+            'object_key': object_key,
+            'has_cover': True,
+        })
+
+    @action(detail=True, methods=['delete'], url_path='remove-cover')
+    def remove_cover(self, request, pk=None):
+        """Removes package cover image."""
+        package = self.get_object()
+        package.cover_key = ''
+        package.save(update_fields=['cover_key'])
+        return Response({
+            'message': 'Cover removed successfully.',
+            'has_cover': False,
+            'cover_image': '',
+        })
+
+    @action(detail=False, methods=['post'], url_path='presign-upload')
+    def presign_upload(self, request):
+        """
+        Generates a short-lived R2 presigned PUT URL for book/package covers or private book PDFs.
+        Validates file kind, MIME type, extension, and size limits before issuing URL.
+        """
+        from django.utils.text import slugify
+        from storage.service import storage_service
+
+        kind = str(request.data.get('kind') or '').upper().strip()
+        filename = str(request.data.get('filename') or '').strip()
+        content_type = str(request.data.get('content_type') or '').lower().strip()
+        try:
+            size_bytes = int(request.data.get('size_bytes') or 0)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid size_bytes.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if kind not in ('IMAGE', 'PDF'):
+            return Response({'error': "kind must be 'IMAGE' or 'PDF'."}, status=status.HTTP_400_BAD_REQUEST)
+        if not filename or '.' not in filename:
+            return Response({'error': 'Valid filename with extension is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if size_bytes <= 0:
+            return Response({'error': 'File cannot be empty.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        ext = filename.rsplit('.', 1)[-1].lower()
+        if kind == 'IMAGE':
+            if content_type not in {'image/jpeg', 'image/jpg', 'image/png', 'image/webp'} or ext not in {'jpg', 'jpeg', 'png', 'webp'}:
+                return Response(
+                    {'error': 'Unsupported image format. Allowed: jpg, jpeg, png, webp.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if size_bytes > 5 * 1024 * 1024:
+                return Response({'error': 'Image exceeds maximum size of 5 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+            clean_name = slugify(filename.rsplit('.', 1)[0]) or 'book-cover'
+            key = f"images/books/{uuid.uuid4().hex}_{clean_name}.{ext}"
+            target_bucket = (
+                getattr(settings, 'R2_PUBLIC_BUCKET_NAME', '')
+                or storage_service.provider.public_bucket_name
+                or storage_service.provider.bucket_name
+            )
+        else:
+            if content_type != 'application/pdf' or ext != 'pdf':
+                return Response({'error': 'Only PDF files are allowed.'}, status=status.HTTP_400_BAD_REQUEST)
+            if size_bytes > 100 * 1024 * 1024:
+                return Response({'error': 'PDF exceeds maximum size of 100 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+            clean_name = slugify(filename.rsplit('.', 1)[0]) or 'book-pdf'
+            key = f"books/pdfs/{uuid.uuid4().hex}_{clean_name}.pdf"
+            target_bucket = getattr(settings, 'R2_BUCKET_NAME', '') or storage_service.provider.bucket_name
+
+        upload_url = storage_service.provider.generate_presigned_url(
+            key,
+            expiration=900,
+            client_method='put_object',
+            bucket=target_bucket,
+            content_type=content_type,
+        )
+        if not upload_url:
+            return Response(
+                {'error': 'File storage (R2) is not configured on the server.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        payload = {
+            'key': key,
+            'kind': kind,
+            'upload_url': upload_url,
+        }
+        if kind == 'IMAGE':
+            payload['public_url'] = storage_service.normalize_public_url(key)
+        return Response(payload, status=status.HTTP_200_OK)

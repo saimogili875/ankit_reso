@@ -32,7 +32,8 @@ import {
   Check,
 } from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api-client';
-import { asList } from '@/lib/api-utils';
+import { asList, fetchAllPages } from '@/lib/api-utils';
+import { getSafeLectureNumber, validateLectureSubmission } from '@/lib/lecture-form-helpers';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -48,6 +49,7 @@ import {
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { useVideoUpload } from '@/hooks/use-video-upload';
 import { HomePageCoursesPanel } from '@/components/admin/courses/HomePageCoursesPanel';
+import { OrderAndDisplayPanel } from '@/components/admin/courses/OrderAndDisplayPanel';
 
 interface CourseItem {
   id: string;
@@ -176,13 +178,6 @@ interface QuestionSummary {
 
 type ChapterTab = 'MODULES' | 'LECTURES' | 'DPP' | 'SHORT_NOTES';
 
-function extractYoutubeId(input: string): string | null {
-  const trimmed = input.trim();
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
-  const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
-  return match ? match[1] : null;
-}
-
 function AdminCoursesWorkspace() {
   const searchParams = useSearchParams();
   const initialCourseId = searchParams.get('course') || '';
@@ -192,8 +187,9 @@ function AdminCoursesWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'home-courses'>('overview');
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'home-courses' | 'ordering'>('overview');
   const [showHomeCoursesView, setShowHomeCoursesView] = useState(false);
+  const [showOrderingView, setShowOrderingView] = useState(false);
 
   // Shared Options
   const [classOptions, setClassOptions] = useState<AcademicClassOption[]>([]);
@@ -379,6 +375,9 @@ function AdminCoursesWorkspace() {
   const [deleteCourseTarget, setDeleteCourseTarget] = useState<CourseItem | null>(null);
   const [isDeletingCourse, setIsDeletingCourse] = useState(false);
   const [isSavingItem, setIsSavingItem] = useState(false);
+  const [lectureModalError, setLectureModalError] = useState<string | null>(null);
+  const [pdfModalError, setPdfModalError] = useState<string | null>(null);
+  const [dppModalError, setDppModalError] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -495,19 +494,19 @@ function AdminCoursesWorkspace() {
     setIsLoadingChapterItems(true);
     try {
       const [modRes, notesRes, lecRes, dppRes] = await Promise.all([
-        apiClient.get<ModuleOrNoteItem[]>(
+        fetchAllPages<ModuleOrNoteItem>(
           `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=MODULES`
         ),
-        apiClient.get<ModuleOrNoteItem[]>(
+        fetchAllPages<ModuleOrNoteItem>(
           `/course-content/admin/items/?course=${courseId}&chapter=${chapterId}&section_type=SHORT_NOTES`
         ),
-        apiClient.get<LectureItem[]>(`/admin-panel/lectures/?course=${courseId}&chapter=${chapterId}`),
-        apiClient.get<DPPItem[]>(`/admin-panel/dpps/?course=${courseId}&chapter=${chapterId}`),
+        fetchAllPages<LectureItem>(`/admin-panel/lectures/?course=${courseId}&chapter=${chapterId}&page_size=500`),
+        fetchAllPages<DPPItem>(`/admin-panel/dpps/?course=${courseId}&chapter=${chapterId}&page_size=500`),
       ]);
-      setModulesList(asList<ModuleOrNoteItem>(modRes));
-      setNotesList(asList<ModuleOrNoteItem>(notesRes));
-      setLecturesList(asList<LectureItem>(lecRes));
-      setDppsList(asList<DPPItem>(dppRes));
+      setModulesList(modRes);
+      setNotesList(notesRes);
+      setLecturesList(lecRes);
+      setDppsList(dppRes);
     } catch (err) {
       showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load chapter content.');
     } finally {
@@ -741,6 +740,7 @@ function AdminCoursesWorkspace() {
 
     if (kind === 'MODULES' || kind === 'SHORT_NOTES') {
       setEditingPdfItem(null);
+      setPdfModalError(null);
       setPdfForm({
         title: '',
         description: '',
@@ -753,6 +753,7 @@ function AdminCoursesWorkspace() {
       setPdfModalKind(kind);
     } else if (kind === 'LECTURES') {
       setEditingLecture(null);
+      setLectureModalError(null);
       resetUpload();
       setPendingVideoFile(null);
       setLectureForm({
@@ -766,6 +767,7 @@ function AdminCoursesWorkspace() {
       setIsLectureModalOpen(true);
     } else if (kind === 'DPP') {
       setEditingDpp(null);
+      setDppModalError(null);
       setDppForm({
         title: `${loc.chapterName} DPP ${dppsList.length + 1}`,
         dpp_number: dppsList.length + 1,
@@ -782,7 +784,16 @@ function AdminCoursesWorkspace() {
   // Save Module / Short Note
   const handleSavePdfItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourse || !pendingLoc || !pdfModalKind) return;
+    if (isSavingItem) return;
+    setPdfModalError(null);
+    if (!selectedCourse || !pendingLoc || !pdfModalKind) {
+      setPdfModalError('Please choose the location (click Change above) before saving.');
+      return;
+    }
+    if (!pdfForm.title.trim()) {
+      setPdfModalError('Title is required.');
+      return;
+    }
     setIsSavingItem(true);
     try {
       const payload = {
@@ -810,7 +821,7 @@ function AdminCoursesWorkspace() {
       ]);
       showFeedback('success', `${pdfModalKind === 'MODULES' ? 'Module' : 'Short Note'} saved.`);
     } catch (err) {
-      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save PDF item.');
+      setPdfModalError(err instanceof ApiError ? err.message : 'Failed to save PDF item.');
     } finally {
       setIsSavingItem(false);
     }
@@ -830,34 +841,56 @@ function AdminCoursesWorkspace() {
     }
   };
 
+  const closeLectureModal = () => {
+    resetUpload();
+    setLectureModalError(null);
+    setIsLectureModalOpen(false);
+  };
+
   // Save Lecture
   const handleSaveLecture = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourse || !pendingLoc) return;
+    if (isSavingItem) return;
+    setLectureModalError(null);
+
+    if (!selectedCourse || !pendingLoc) {
+      setLectureModalError('Please choose the location (click Change above) before saving.');
+      return;
+    }
+    const validation = validateLectureSubmission({
+      hasCourse: true,
+      hasLocation: true,
+      title: lectureForm.title,
+      videoMode: lectureForm.videoMode,
+      youtubeUrl: lectureForm.youtubeUrl,
+    });
+    if (validation.error) {
+      setLectureModalError(validation.error);
+      return;
+    }
+
+    const safeLectureNumber = getSafeLectureNumber(lectureForm.lecture_number, lecturesList.length);
+
     setIsSavingItem(true);
+    let newlyCreatedVideoId: string | null = null;
     try {
       let videoId: string | null = editingLecture?.video?.id || null;
-      if (lectureForm.videoMode === 'YOUTUBE' && lectureForm.youtubeUrl.trim()) {
-        const ytId = extractYoutubeId(lectureForm.youtubeUrl);
-        if (!ytId) {
-          showFeedback('error', 'Invalid YouTube URL or 11-character video ID.');
-          setIsSavingItem(false);
-          return;
-        }
+      if (lectureForm.videoMode === 'YOUTUBE' && lectureForm.youtubeUrl.trim() && validation.youtubeId) {
         const createdVid = await apiClient.post<{ id: string }>('/admin-panel/videos/', {
           title: lectureForm.title.trim(),
           video_source_type: 'YOUTUBE',
-          youtube_video_id: ytId,
+          youtube_video_id: validation.youtubeId,
           status: 'READY',
           is_published: true,
         });
         videoId = createdVid.id;
+        newlyCreatedVideoId = createdVid.id;
       }
 
       const lecturePayload = {
         course: selectedCourse.id,
         chapter: pendingLoc.chapterId,
-        lecture_number: Number(lectureForm.lecture_number || 1),
+        lecture_number: safeLectureNumber,
         title: lectureForm.title.trim(),
         description: lectureForm.description.trim(),
         is_published: lectureForm.is_published,
@@ -868,16 +901,21 @@ function AdminCoursesWorkspace() {
         ? await apiClient.patch<LectureItem>(`/admin-panel/lectures/${editingLecture.id}/`, lecturePayload)
         : await apiClient.post<LectureItem>('/admin-panel/lectures/', lecturePayload);
 
+      // Lecture saved successfully, so video is no longer an orphan
+      newlyCreatedVideoId = null;
+
       let uploadWarning: string | undefined;
       if (lectureForm.videoMode === 'UPLOAD' && pendingVideoFile && savedLecture?.id) {
         const uploadRes = await startVideoUpload(pendingVideoFile, lectureForm.title.trim(), savedLecture.id);
         if (!uploadRes) {
           setEditingLecture(savedLecture);
+          setLectureModalError('Video upload failed or was cancelled. Lecture metadata was saved; retry upload or cancel.');
           return;
         }
         uploadWarning = uploadRes.warning;
       }
 
+      setLectureModalError(null);
       setIsLectureModalOpen(false);
       await Promise.all([
         loadChapterContent(selectedCourse.id, pendingLoc.chapterId),
@@ -885,7 +923,10 @@ function AdminCoursesWorkspace() {
       ]);
       showFeedback('success', uploadWarning || 'Lecture saved.');
     } catch (err) {
-      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save lecture.');
+      if (newlyCreatedVideoId) {
+        apiClient.delete(`/admin-panel/videos/${newlyCreatedVideoId}/`).catch(() => {});
+      }
+      setLectureModalError(err instanceof ApiError ? err.message : 'Failed to save lecture.');
     } finally {
       setIsSavingItem(false);
     }
@@ -908,7 +949,16 @@ function AdminCoursesWorkspace() {
   // Save DPP (Interactive Question-by-Question, NO PDF)
   const handleSaveDpp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourse || !pendingLoc) return;
+    if (isSavingItem) return;
+    setDppModalError(null);
+    if (!selectedCourse || !pendingLoc) {
+      setDppModalError('Please choose the location (click Change above) before saving.');
+      return;
+    }
+    if (!dppForm.title.trim()) {
+      setDppModalError('DPP title is required.');
+      return;
+    }
     setIsSavingItem(true);
     try {
       const payload = {
@@ -933,7 +983,7 @@ function AdminCoursesWorkspace() {
       ]);
       showFeedback('success', 'Interactive DPP saved.');
     } catch (err) {
-      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to save DPP.');
+      setDppModalError(err instanceof ApiError ? err.message : 'Failed to save DPP.');
     } finally {
       setIsSavingItem(false);
     }
@@ -1045,11 +1095,28 @@ function AdminCoursesWorkspace() {
             >
               Home Page Courses
             </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('ordering')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'ordering'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white'
+                }`}
+            >
+              Order &amp; Display
+            </button>
           </div>
         </div>
 
         {workspaceTab === 'home-courses' && (
           <HomePageCoursesPanel
+            onSuccess={(msg) => showFeedback('success', msg)}
+            onError={(msg) => showFeedback('error', msg)}
+          />
+        )}
+
+        {workspaceTab === 'ordering' && (
+          <OrderAndDisplayPanel
             onSuccess={(msg) => showFeedback('success', msg)}
             onError={(msg) => showFeedback('error', msg)}
           />
@@ -1776,6 +1843,7 @@ function AdminCoursesWorkspace() {
                                   variant="ghost"
                                   onClick={() => {
                                     setPendingLoc(selectedLoc);
+                                    setPdfModalError(null);
                                     setEditingPdfItem(item);
                                     setPdfForm({
                                       title: item.title,
@@ -1828,7 +1896,10 @@ function AdminCoursesWorkspace() {
                                   )}
                                   {lec.video?.status && lec.video.video_source_type === 'CLOUD' && (
                                     <Badge
-                                      title={lec.video.status === 'FAILED' ? (lec.video.error_message || 'Processing failed') : undefined}
+                                      title={
+                                        lec.video.error_message ||
+                                        (lec.video.status === 'FAILED' ? 'Processing failed' : undefined)
+                                      }
                                       className={`text-[10px] border ${
                                         lec.video.status === 'READY'
                                           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
@@ -1850,7 +1921,10 @@ function AdminCoursesWorkspace() {
                                               : 'Failed'}
                                     </Badge>
                                   )}
-                                  {lec.video?.status === 'FAILED' && (
+                                  {lec.video?.video_source_type === 'CLOUD' &&
+                                    (lec.video.status === 'FAILED' ||
+                                      lec.video.status === 'QUEUED' ||
+                                      lec.video.status === 'UPLOADED') && (
                                     <Button
                                       type="button"
                                       size="sm"
@@ -1869,10 +1943,19 @@ function AdminCoursesWorkspace() {
                                           );
                                         }
                                       }}
-                                      className="h-5 px-2 text-[10px] border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                                      className={`h-5 px-2 text-[10px] ${
+                                        lec.video.status === 'FAILED'
+                                          ? 'border-rose-500/40 text-rose-300 hover:bg-rose-500/10'
+                                          : 'border-amber-500/40 text-amber-300 hover:bg-amber-500/10'
+                                      }`}
                                     >
-                                      Retry processing
+                                      Reprocess
                                     </Button>
+                                  )}
+                                  {lec.video?.error_message && lec.video.status !== 'READY' && (
+                                    <span className="text-[10px] text-amber-300 truncate max-w-xs" title={lec.video.error_message}>
+                                      {lec.video.error_message}
+                                    </span>
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
@@ -1887,6 +1970,7 @@ function AdminCoursesWorkspace() {
                                   variant="ghost"
                                   onClick={() => {
                                     setPendingLoc(selectedLoc);
+                                    setLectureModalError(null);
                                     setEditingLecture(lec);
                                     setPendingVideoFile(null);
                                     resetUpload();
@@ -1950,6 +2034,7 @@ function AdminCoursesWorkspace() {
                                   variant="ghost"
                                   onClick={() => {
                                     setPendingLoc(selectedLoc);
+                                    setDppModalError(null);
                                     setEditingDpp(dpp);
                                     loadQuestionsForDpp(selectedLoc.chapterId);
                                     setDppForm({
@@ -2050,7 +2135,7 @@ function AdminCoursesWorkspace() {
                 </div>
               )}
 
-              <form onSubmit={handleSavePdfItem} className="space-y-4">
+              <form onSubmit={handleSavePdfItem} noValidate className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Title *</label>
                   <input
@@ -2091,6 +2176,13 @@ function AdminCoursesWorkspace() {
                   </label>
                 </div>
 
+                {pdfModalError && (
+                  <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                    <span>{pdfModalError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-2 pt-2">
                   <Button type="button" variant="outline" onClick={() => setPdfModalKind(null)} className="border-slate-700">
                     Cancel
@@ -2112,7 +2204,7 @@ function AdminCoursesWorkspace() {
                 <h3 className="text-base font-bold text-white">{editingLecture ? 'Edit Lecture' : 'Add Lecture'}</h3>
                 <button
                   type="button"
-                  onClick={() => setIsLectureModalOpen(false)}
+                  onClick={closeLectureModal}
                   className="text-slate-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
@@ -2135,15 +2227,17 @@ function AdminCoursesWorkspace() {
                 </div>
               )}
 
-              <form onSubmit={handleSaveLecture} className="space-y-3.5">
+              <form onSubmit={handleSaveLecture} noValidate className="space-y-3.5">
                 <div className="grid grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">#</label>
                     <input
                       type="number"
-                      min={1}
-                      value={lectureForm.lecture_number}
-                      onChange={(e) => setLectureForm({ ...lectureForm, lecture_number: Number(e.target.value) })}
+                      value={lectureForm.lecture_number || ''}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10);
+                        setLectureForm({ ...lectureForm, lecture_number: Number.isNaN(val) ? 0 : val });
+                      }}
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
                     />
                   </div>
@@ -2187,9 +2281,10 @@ function AdminCoursesWorkspace() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">YouTube Video URL or ID</label>
                     <input
                       type="text"
+                      maxLength={500}
                       value={lectureForm.youtubeUrl}
                       onChange={(e) => setLectureForm({ ...lectureForm, youtubeUrl: e.target.value })}
-                      placeholder="https://www.youtube.com/watch?v=... or 11-char ID"
+                      placeholder="https://www.youtube.com/watch?v=... (up to 500 chars)"
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
                     />
                   </div>
@@ -2217,18 +2312,25 @@ function AdminCoursesWorkspace() {
                   </div>
                 )}
 
+                {lectureModalError && (
+                  <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                    <span>{lectureModalError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-2 pt-2">
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setIsLectureModalOpen(false)}
+                    onClick={closeLectureModal}
                     className="border-slate-700"
                   >
                     Cancel
                   </Button>
                   <Button
                     type="submit"
-                    disabled={isSavingItem || videoUploadState.isUploading}
+                    disabled={isSavingItem || (videoUploadState.isUploading && !videoUploadState.error)}
                     className="bg-brand-600 hover:bg-brand-500 text-white"
                   >
                     {isSavingItem ? 'Saving...' : 'Save Lecture'}
@@ -2268,7 +2370,7 @@ function AdminCoursesWorkspace() {
                 </div>
               )}
 
-              <form onSubmit={handleSaveDpp} className="space-y-4">
+              <form onSubmit={handleSaveDpp} noValidate className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-300 mb-1">DPP Title *</label>
@@ -2328,6 +2430,13 @@ function AdminCoursesWorkspace() {
                     })}
                   </div>
                 </div>
+
+                {dppModalError && (
+                  <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                    <span>{dppModalError}</span>
+                  </div>
+                )}
 
                 <div className="flex justify-end gap-2 pt-2">
                   <Button type="button" variant="outline" onClick={() => setIsDppModalOpen(false)} className="border-slate-700">
@@ -2447,12 +2556,28 @@ function AdminCoursesWorkspace() {
           <Button
             type="button"
             variant="outline"
-            onClick={() => setShowHomeCoursesView((v) => !v)}
+            onClick={() => {
+              setShowHomeCoursesView((v) => !v);
+              setShowOrderingView(false);
+            }}
             className={`border-slate-700 gap-1.5 ${
               showHomeCoursesView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
             }`}
           >
             <Layers className="w-4 h-4" /> Home Page Courses
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setShowOrderingView((v) => !v);
+              setShowHomeCoursesView(false);
+            }}
+            className={`border-slate-700 gap-1.5 ${
+              showOrderingView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" /> Order &amp; Display
           </Button>
           <Button
             type="button"
@@ -2506,6 +2631,11 @@ function AdminCoursesWorkspace() {
 
       {showHomeCoursesView ? (
         <HomePageCoursesPanel
+          onSuccess={(msg) => showFeedback('success', msg)}
+          onError={(msg) => showFeedback('error', msg)}
+        />
+      ) : showOrderingView ? (
+        <OrderAndDisplayPanel
           onSuccess={(msg) => showFeedback('success', msg)}
           onError={(msg) => showFeedback('error', msg)}
         />

@@ -16,7 +16,16 @@ import {
   Layers,
   GraduationCap,
   Share2,
-  Check
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Mail,
+  MessageCircle,
+  Send,
+  AlertCircle,
+  RefreshCw,
+  Package,
 } from 'lucide-react';
 import {
   BookPurchaseModal,
@@ -26,6 +35,12 @@ import {
 } from '@/components/books/BookPurchaseModal';
 import { getBookCoverImage } from '@/lib/book-covers';
 import { buildApiUrl } from '@/lib/api-client';
+import {
+  buildClassShareLinks,
+  buildClassShareUrl,
+  resolveTargetClassSlug,
+  splitBooksIntoRowsAndAvailable,
+} from '@/lib/books-rows';
 
 const OFFICIAL_BOOKS: BookItem[] = [
   {
@@ -125,17 +140,43 @@ const OFFICIAL_BOOKS: BookItem[] = [
   },
 ];
 
+export interface BookPackageItemData {
+  id: number | string;
+  slug: string;
+  title: string;
+  description: string;
+  cover_image: string;
+  package_price: string | number;
+  gst_percent: string | number;
+  includes: string[];
+  original_total: string | number;
+  savings_amount: string | number;
+  savings_percent: number;
+  book_count: number;
+  books: BookItem[];
+}
+
 export default function BooksPage() {
-  const [books, setBooks] = useState<BookItem[]>(OFFICIAL_BOOKS);
+  const [books, setBooks] = useState<BookItem[]>([]);
+  const [packages, setPackages] = useState<BookPackageItemData[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<string>('all');
   const [selectedType, setSelectedType] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'featured' | 'price-low' | 'price-high' | 'discount'>('featured');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalBook, setActiveModalBook] = useState<BookItem | null>(null);
+  const [activeModalPackage, setActiveModalPackage] = useState<BookPackageItemData | null>(null);
   const [modalFormat, setModalFormat] = useState<'DIGITAL' | 'HARDCOPY'>('DIGITAL');
   const [highlightedAlias, setHighlightedAlias] = useState<string | null>(null);
+  const [highlightedClassSlug, setHighlightedClassSlug] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [openShareClassSlug, setOpenShareClassSlug] = useState<string | null>(null);
+  const [copiedClassSlug, setCopiedClassSlug] = useState<string | null>(null);
   const isSharingInProgress = useRef(false);
+  const isClassSharingLocked = useRef(false);
+  const rowScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const sharePopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Check URL hash (#advanced-10, #pyq-10, #book-<slug>) or query param (?b=..., ?book=...) to auto-scroll & light up in gold
   useEffect(() => {
@@ -231,89 +272,182 @@ export default function BooksPage() {
     }
   };
 
-  useEffect(() => {
-    async function fetchBooks() {
-      try {
-        const res = await fetch(buildApiUrl('/api/books/'), { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          const items: BookItem[] = Array.isArray(data) ? data : (data.results || []);
-          if (items.length > 0) {
-            // Strictly filter out obsolete duplicates and ensure real book covers
-            const sanitized = items
-              .filter((b) => b.slug !== 'adv-qb-10' && b.slug !== 'pyq-cbse-10')
-              .map((b) => ({
-                ...b,
-                cover_image: getBookCoverImage(b),
-              }));
-            if (sanitized.length > 0) {
-              setBooks(sanitized);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Using seeded books catalog fallback:', err);
+  const loadBooks = React.useCallback(async () => {
+    setIsLoading(true);
+    setFetchError(null);
+    try {
+      const [booksRes, pkgRes] = await Promise.all([
+        fetch(buildApiUrl('/api/books/'), { cache: 'no-store' }),
+        fetch(buildApiUrl('/api/books/packages/'), { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (!booksRes.ok) {
+        throw new Error(`HTTP ${booksRes.status}`);
       }
+      const data = await booksRes.json();
+      const items: BookItem[] = Array.isArray(data) ? data : (data.results || []);
+      const sanitized = items
+        .filter((b) => b.slug !== 'adv-qb-10' && b.slug !== 'pyq-cbse-10')
+        .map((b) => ({
+          ...b,
+          cover_image: getBookCoverImage(b),
+        }));
+      setBooks(sanitized);
+
+      if (pkgRes && pkgRes.ok) {
+        const pkgData = await pkgRes.json();
+        setPackages(Array.isArray(pkgData) ? pkgData : (pkgData.results || []));
+      } else {
+        setPackages([]);
+      }
+    } catch (err) {
+      console.warn('Using seeded books catalog fallback:', err);
+      setFetchError('Could not refresh live catalog; showing official fallback titles.');
+      setBooks(OFFICIAL_BOOKS);
+    } finally {
+      setIsLoading(false);
     }
-    fetchBooks();
   }, []);
 
-  const filteredBooks = useMemo(() => {
-    return books
-      .filter((b) => {
-        const label = (b as { class_label?: string }).class_label || '';
-        const titleAndSub = `${b.title} ${b.subtitle || ''} ${label}`.toLowerCase();
-        const slug = (b.slug || '').toLowerCase();
-        
-        // Class filter
-        if (selectedClass !== 'all') {
-          if (selectedClass === 'class10') {
-            const isClass10 = titleAndSub.includes('10th') || titleAndSub.includes('class x') || titleAndSub.includes('cbse');
-            if (!isClass10) return false;
-          } else if (selectedClass === 'jee') {
-            const isJee = titleAndSub.includes('jee') || titleAndSub.includes('olympiad') || slug.includes('adv-prob');
-            if (!isJee) return false;
-          }
+  useEffect(() => {
+    loadBooks();
+  }, [loadBooks]);
+
+  const typeSearchBooks = useMemo(() => {
+    return books.filter((b) => {
+      const label = (b as { class_label?: string }).class_label || '';
+      const titleAndSub = `${b.title} ${b.subtitle || ''} ${label}`.toLowerCase();
+      const slug = (b.slug || '').toLowerCase();
+
+      // Type filter
+      if (selectedType !== 'all') {
+        if (selectedType === 'pyq' && !slug.includes('pyq') && !titleAndSub.includes('pyq') && !titleAndSub.includes('previous years')) {
+          return false;
         }
-
-        // Type filter
-        if (selectedType !== 'all') {
-          if (selectedType === 'pyq' && !slug.includes('pyq') && !titleAndSub.includes('pyq') && !titleAndSub.includes('previous years')) {
-            return false;
-          }
-          if (selectedType === 'textbook' && !slug.includes('complete') && !titleAndSub.includes('textbook') && !titleAndSub.includes('complete syllabus')) {
-            return false;
-          }
-          if (selectedType === 'reasoning' && !slug.includes('reasoning') && !slug.includes('mental-ability') && !titleAndSub.includes('reasoning')) {
-            return false;
-          }
-          if (selectedType === 'question-bank' && !slug.includes('question-bank') && !slug.includes('adv-prob') && !titleAndSub.includes('question bank')) {
-            return false;
-          }
+        if (selectedType === 'textbook' && !slug.includes('complete') && !titleAndSub.includes('textbook') && !titleAndSub.includes('complete syllabus')) {
+          return false;
         }
-
-        // Search filter
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase().trim();
-          return titleAndSub.includes(q);
+        if (selectedType === 'reasoning' && !slug.includes('reasoning') && !slug.includes('mental-ability') && !titleAndSub.includes('reasoning')) {
+          return false;
         }
+        if (selectedType === 'question-bank' && !slug.includes('question-bank') && !slug.includes('adv-prob') && !titleAndSub.includes('question bank')) {
+          return false;
+        }
+      }
 
-        return true;
-      })
-      .sort((a, b) => {
-        const priceA = Number(a.digital_price ?? a.digitalPrice ?? 299);
-        const priceB = Number(b.digital_price ?? b.digitalPrice ?? 299);
-        const origA = Number(a.original_price ?? a.originalPrice ?? 499);
-        const origB = Number(b.original_price ?? b.originalPrice ?? 499);
-        const discA = origA - priceA;
-        const discB = origB - priceB;
+      // Search filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        return titleAndSub.includes(q);
+      }
 
-        if (sortBy === 'price-low') return priceA - priceB;
-        if (sortBy === 'price-high') return priceB - priceA;
-        if (sortBy === 'discount') return discB - discA;
-        return 0; // featured default
+      return true;
+    });
+  }, [books, selectedType, searchQuery]);
+
+  const { classRows, availableBooks } = useMemo(() => {
+    return splitBooksIntoRowsAndAvailable(typeSearchBooks, sortBy);
+  }, [typeSearchBooks, sortBy]);
+
+  const visibleClassRows = useMemo(() => {
+    if (selectedClass === 'all') return classRows;
+    return classRows.filter((row) => row.slug === selectedClass);
+  }, [classRows, selectedClass]);
+
+  const showAvailableSection = selectedClass === 'all' && availableBooks.length > 0;
+
+  // Handle ?class=<slug> deep-link scroll & brief highlight
+  useEffect(() => {
+    if (isLoading || typeof window === 'undefined' || classRows.length === 0) return;
+    const rawClass = new URLSearchParams(window.location.search).get('class');
+    const matchedSlug = resolveTargetClassSlug(classRows, rawClass);
+    if (!matchedSlug) return;
+
+    setHighlightedClassSlug(matchedSlug);
+    const scrollTimer = setTimeout(() => {
+      document.getElementById(`class-row-${matchedSlug}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
       });
-  }, [books, selectedClass, selectedType, sortBy, searchQuery]);
+    }, 250);
+    const clearTimer = setTimeout(() => {
+      setHighlightedClassSlug((curr) => (curr === matchedSlug ? null : curr));
+    }, 3200);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [isLoading, classRows]);
+
+  // Close class share popover on outside click or Escape
+  useEffect(() => {
+    if (!openShareClassSlug) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sharePopoverRef.current && !sharePopoverRef.current.contains(e.target as Node)) {
+        setOpenShareClassSlug(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenShareClassSlug(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openShareClassSlug]);
+
+  const handleClassShareClick = async (classSlug: string, className: string) => {
+    if (isClassSharingLocked.current) return;
+    isClassSharingLocked.current = true;
+    setTimeout(() => {
+      isClassSharingLocked.current = false;
+    }, 1000);
+
+    if (typeof window === 'undefined') return;
+    const shareUrl = buildClassShareUrl(window.location.origin, classSlug);
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+    if (isMobile && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${className} Books | Adept Eduverse`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    setOpenShareClassSlug((prev) => (prev === classSlug ? null : classSlug));
+  };
+
+  const handleCopyClassLink = async (classSlug: string) => {
+    if (typeof window === 'undefined') return;
+    const shareUrl = buildClassShareUrl(window.location.origin, classSlug);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = shareUrl;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+      setCopiedClassSlug(classSlug);
+      setTimeout(() => setCopiedClassSlug((curr) => (curr === classSlug ? null : curr)), 2000);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
 
   const handleOpenModal = (book: BookItem, format: 'DIGITAL' | 'HARDCOPY') => {
     setActiveModalBook(book);
@@ -321,7 +455,7 @@ export default function BooksPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen overflow-x-hidden bg-[#070B14] text-slate-100 selection:bg-indigo-500 selection:text-white">
       {/* ====================================================================
            TOP NAV BAR
            ==================================================================== */}
@@ -389,38 +523,29 @@ export default function BooksPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedClass('all')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
                     selectedClass === 'all'
                       ? 'bg-amber-400 text-slate-950 shadow-md'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  All Classes ({books.length})
+                  All Classes ({typeSearchBooks.length})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedClass('class10')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedClass === 'class10'
-                      ? 'bg-amber-400 text-slate-950 shadow-md'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <GraduationCap className="w-3.5 h-3.5" />
-                  <span>CBSE Class X</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedClass('jee')}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedClass === 'jee'
-                      ? 'bg-amber-400 text-slate-950 shadow-md'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>JEE &amp; Olympiad</span>
-                </button>
+                {classRows.map((row) => (
+                  <button
+                    key={row.slug}
+                    type="button"
+                    onClick={() => setSelectedClass(row.slug)}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      selectedClass === row.slug
+                        ? 'bg-amber-400 text-slate-950 shadow-md'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>{row.name} ({row.books.length})</span>
+                  </button>
+                ))}
               </div>
 
               {/* Search Input */}
@@ -481,45 +606,332 @@ export default function BooksPage() {
       </section>
 
       {/* ====================================================================
-           E-COMMERCE BOOK CATALOG GRID (Testbook / Amazon Style)
+           PACKAGES ROW (BETWEEN TYPE FILTERS AND CLASS ROWS)
            ==================================================================== */}
-      <section className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
-              <BookOpen className="w-6 h-6 text-amber-400" />
-              <span>Available Textbooks &amp; Question Banks</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Showing {filteredBooks.length} titles authored by Ankit Sir with verified solutions.
-            </p>
+      {!isLoading && packages.length > 0 && (
+        <section className="pt-10 pb-2 max-w-7xl mx-auto px-4 sm:px-8">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <Package className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                  Packages <span className="text-xs font-semibold text-slate-400 ml-1">({packages.length} {packages.length === 1 ? 'bundle' : 'bundles'})</span>
+                </h2>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {/* E-Commerce Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-7">
-          {filteredBooks.map((book) => {
-            const rawDigital = Number(book.digital_price ?? book.digitalPrice ?? 299);
-            const rawHardcopy = Number(book.hardcopy_price ?? book.hardcopyPrice ?? 399);
-            const rawOriginal = Number(book.original_price ?? book.originalPrice ?? (rawHardcopy + 100));
-            const discountPercent = Math.round(((rawOriginal - rawDigital) / rawOriginal) * 100);
-            const coverUrl = getBookCoverImage(book);
-            const bookSlug = book.slug || book.id || '';
-            const shortAlias = getBookShortAlias(book);
-            const isHighlighted = highlightedAlias === shortAlias || isBookMatch(book, highlightedAlias || '');
+          <div className="flex gap-5 overflow-x-auto snap-x snap-mandatory pb-3 scrollbar-thin">
+            {packages.map((pkg) => {
+              const pkgPrice = Number(pkg.package_price || 0);
+              const origTotal = Number(pkg.original_total || 0);
+              return (
+                <div
+                  key={`pkg-${pkg.slug}`}
+                  className="w-[86vw] max-w-[350px] sm:w-[340px] shrink-0 snap-start rounded-3xl bg-[#0B1120] border border-slate-800 hover:border-amber-400/50 transition-all overflow-hidden flex flex-col shadow-xl"
+                >
+                  <Link href={`/books/package/${pkg.slug}`} className="block relative h-44 bg-slate-900 overflow-hidden">
+                    {pkg.cover_image ? (
+                      <Image
+                        src={pkg.cover_image}
+                        alt={pkg.title}
+                        fill
+                        unoptimized
+                        className="object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 to-slate-900 text-amber-400">
+                        <Package className="w-10 h-10 mb-1.5" />
+                        <span className="text-xs font-bold text-slate-300">{pkg.book_count} Books Bundle</span>
+                      </div>
+                    )}
+                    {pkg.savings_percent > 0 && (
+                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-500 text-slate-950 shadow">
+                        {pkg.savings_percent}% OFF
+                      </span>
+                    )}
+                    <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-950/80 text-amber-300 border border-amber-500/30">
+                      {pkg.book_count} {pkg.book_count === 1 ? 'Book' : 'Books'} Included
+                    </span>
+                  </Link>
 
-            return (
-              <div
-                key={bookSlug}
-                id={`book-${shortAlias}`}
-                data-slug={bookSlug}
-                data-alias={shortAlias}
-                className={`group relative rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
-                  isHighlighted
-                    ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
-                    : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
-                }`}
-              >
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                    <div className="space-y-2.5">
+                      <Link href={`/books/package/${pkg.slug}`} className="block">
+                        <h3 className="text-base font-extrabold text-white hover:text-amber-300 transition-colors line-clamp-2">
+                          {pkg.title}
+                        </h3>
+                      </Link>
+                      {pkg.includes && pkg.includes.length > 0 && (
+                        <ul className="space-y-1">
+                          {pkg.includes.slice(0, 3).map((inc, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5 text-[11px] text-slate-300">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span className="line-clamp-1">{inc}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-black text-white">₹{pkgPrice}</span>
+                        {origTotal > pkgPrice && (
+                          <span className="text-xs text-slate-500 line-through">₹{origTotal}</span>
+                        )}
+                        <span className="text-[10px] text-slate-400 ml-auto">Digital PDF Bundle</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link
+                          href={`/books/package/${pkg.slug}`}
+                          className="py-2.5 px-3 rounded-xl text-xs font-bold text-center border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors"
+                        >
+                          View Bundle
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setActiveModalPackage(pkg)}
+                          className="py-2.5 px-3 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors"
+                        >
+                          Buy Package
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ====================================================================
+           CLASS-WISE BOOK ROWS & AVAILABLE UNASSIGNED SECTION
+           ==================================================================== */}
+      <section className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-8 space-y-12">
+        {fetchError && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadBooks}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] hover:bg-amber-300"
+            >
+              <RefreshCw className="w-3 h-3" /> Retry
+            </button>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="space-y-8" aria-label="Loading books">
+            {[0, 1].map((rowIdx) => (
+              <div key={rowIdx} className="space-y-4">
+                <div className="h-7 w-44 rounded-lg bg-slate-800/80 animate-pulse" />
+                <div className="flex gap-5 overflow-hidden">
+                  {[0, 1, 2].map((cardIdx) => (
+                    <div
+                      key={cardIdx}
+                      className="w-[82vw] max-w-[320px] sm:w-[300px] shrink-0 h-[420px] rounded-3xl bg-slate-900/80 border border-slate-800 animate-pulse"
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : visibleClassRows.length === 0 && !showAvailableSection ? (
+          <div className="rounded-3xl bg-[#0B1120] border border-slate-800 p-10 text-center space-y-3">
+            <BookOpen className="w-10 h-10 text-slate-500 mx-auto" />
+            <p className="text-sm font-bold text-white">No books match your current filters.</p>
+            <p className="text-xs text-slate-400">Try clearing the search query or switching class/type filters.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedClass('all');
+                setSelectedType('all');
+                setSearchQuery('');
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-bold hover:bg-amber-300"
+            >
+              Reset Filters
+            </button>
+          </div>
+        ) : (
+          <>
+            {visibleClassRows.length > 0 && (
+              <div className="space-y-12">
+                {visibleClassRows.map((row) => {
+                  const isRowHighlighted = highlightedClassSlug === row.slug;
+                  const shareUrl =
+                    typeof window !== 'undefined' ? buildClassShareUrl(window.location.origin, row.slug) : `/books?class=${row.slug}`;
+                  const shareLinks = buildClassShareLinks(`${row.name} Books | Adept Eduverse`, shareUrl);
+
+                  return (
+                    <div
+                      key={row.slug}
+                      id={`class-row-${row.slug}`}
+                      className={`space-y-4 rounded-3xl transition-all duration-500 ${
+                        isRowHighlighted ? 'p-3 sm:p-4 ring-2 ring-amber-400 bg-amber-400/5' : ''
+                      }`}
+                    >
+                      {/* Row Header: Share button, class name, book count on left; arrows on right */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0 relative">
+                          <button
+                            type="button"
+                            onClick={() => handleClassShareClick(row.slug, row.name)}
+                            aria-label={`Share ${row.name} books`}
+                            aria-expanded={openShareClassSlug === row.slug}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-amber-400 border border-slate-800 hover:border-amber-400/50 text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Share</span>
+                          </button>
+                          <h3 className="text-lg sm:text-xl font-extrabold text-white truncate">
+                            {row.name}
+                          </h3>
+                          <span className="text-xs font-semibold text-slate-400 shrink-0">
+                            ({row.books.length} {row.books.length === 1 ? 'book' : 'books'})
+                          </span>
+
+                      {openShareClassSlug === row.slug && (
+                        <div
+                          ref={sharePopoverRef}
+                          role="dialog"
+                          aria-label={`Share ${row.name} books`}
+                          className="absolute left-0 top-11 z-50 w-64 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleCopyClassLink(row.slug)}
+                            aria-label={`Copy link for ${row.name} books`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 text-left cursor-pointer"
+                          >
+                            {copiedClassSlug === row.slug ? (
+                              <>
+                                <Check className="w-4 h-4 text-emerald-400" />
+                                <span className="text-emerald-300">Copied ✓</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-4 h-4 text-amber-400" />
+                                <span>Copy link</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={shareLinks.whatsapp}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on WhatsApp`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <MessageCircle className="w-4 h-4 text-emerald-400" />
+                            <span>WhatsApp</span>
+                          </a>
+                          <a
+                            href={shareLinks.gmail}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books via Gmail`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Mail className="w-4 h-4 text-rose-400" />
+                            <span>Gmail</span>
+                          </a>
+                          <a
+                            href={shareLinks.email}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books via Email`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Mail className="w-4 h-4 text-sky-400" />
+                            <span>Email</span>
+                          </a>
+                          <a
+                            href={shareLinks.telegram}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on Telegram`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Send className="w-4 h-4 text-sky-400" />
+                            <span>Telegram</span>
+                          </a>
+                          <a
+                            href={shareLinks.x}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on X`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Share2 className="w-4 h-4 text-slate-300" />
+                            <span>X (Twitter)</span>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          rowScrollRefs.current[row.slug]?.scrollBy({ left: -340, behavior: 'smooth' })
+                        }
+                        aria-label={`Scroll ${row.name} left`}
+                        className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          rowScrollRefs.current[row.slug]?.scrollBy({ left: 340, behavior: 'smooth' })
+                        }
+                        aria-label={`Scroll ${row.name} right`}
+                        className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Horizontal Scroll Row */}
+                  <div
+                    ref={(el) => {
+                      rowScrollRefs.current[row.slug] = el;
+                    }}
+                    className="flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3"
+                  >
+                    {row.books.map((book) => {
+                      const rawDigital = Number(book.digital_price ?? book.digitalPrice ?? 299);
+                      const rawHardcopy = Number(book.hardcopy_price ?? book.hardcopyPrice ?? 399);
+                      const rawOriginal = Number(book.original_price ?? book.originalPrice ?? (rawHardcopy + 100));
+                      const discountPercent = Math.round(((rawOriginal - rawDigital) / rawOriginal) * 100);
+                      const coverUrl = getBookCoverImage(book);
+                      const bookSlug = book.slug || book.id || '';
+                      const shortAlias = getBookShortAlias(book);
+                      const isHighlighted = highlightedAlias === shortAlias || isBookMatch(book, highlightedAlias || '');
+
+                      return (
+                        <div
+                          key={`${row.slug}-${bookSlug}`}
+                          id={`book-${shortAlias}`}
+                          data-slug={bookSlug}
+                          data-alias={shortAlias}
+                          className={`group relative w-[82vw] max-w-[320px] sm:w-[300px] shrink-0 snap-start rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
+                            isHighlighted
+                              ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
+                              : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
+                          }`}
+                        >
                 {/* Anchor target for clean native scroll */}
                 <div id={shortAlias} className="scroll-mt-28" />
 
@@ -694,9 +1106,198 @@ export default function BooksPage() {
                   </Link>
                 </div>
               </div>
-            );
-          })}
-        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+            )}
+
+            {showAvailableSection && (
+              <div className={`space-y-6 ${visibleClassRows.length > 0 ? 'border-t border-slate-800/80 pt-10' : 'pt-4'}`}>
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
+                    <BookOpen className="w-6 h-6 text-amber-400" />
+                    <span>Available Textbooks &amp; Question Banks</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Showing {availableBooks.length} {availableBooks.length === 1 ? 'title' : 'titles'} authored by Ankit Sir with verified solutions.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-7">
+                  {availableBooks.map((book) => {
+                    const rawDigital = Number(book.digital_price ?? book.digitalPrice ?? 299);
+                    const rawHardcopy = Number(book.hardcopy_price ?? book.hardcopyPrice ?? 399);
+                    const rawOriginal = Number(book.original_price ?? book.originalPrice ?? (rawHardcopy + 100));
+                    const discountPercent = Math.round(((rawOriginal - rawDigital) / rawOriginal) * 100);
+                    const coverUrl = getBookCoverImage(book);
+                    const bookSlug = book.slug || book.id || '';
+                    const shortAlias = getBookShortAlias(book);
+                    const isHighlighted = highlightedAlias === shortAlias || isBookMatch(book, highlightedAlias || '');
+
+                    return (
+                      <div
+                        key={`available-${bookSlug}`}
+                        id={`book-${shortAlias}`}
+                        data-slug={bookSlug}
+                        data-alias={shortAlias}
+                        className={`group relative rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
+                          isHighlighted
+                            ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
+                            : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
+                        }`}
+                      >
+                        <div id={shortAlias} className="scroll-mt-28" />
+                        {isHighlighted && (
+                          <div className="py-2 px-3 bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 text-slate-950 text-[11px] font-black text-center tracking-wider uppercase shadow-md flex items-center justify-center gap-1.5 animate-pulse">
+                            <Sparkles className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
+                            <span>Shared Book Selection • Direct View (No Login Required)</span>
+                          </div>
+                        )}
+                        <div>
+                          <div className="relative pt-6 pb-4 px-4 bg-gradient-to-b from-slate-950 to-[#0B1120] flex items-center justify-center border-b border-slate-800/60 overflow-hidden">
+                            <div className="absolute top-3 left-3 z-20 flex flex-col gap-1.5 items-start">
+                              <span className="px-2.5 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 shadow-md">
+                                ↓ {discountPercent}% OFF
+                              </span>
+                              {book.class_label && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                  {book.class_label}
+                                </span>
+                              )}
+                            </div>
+                            {book.badge && (
+                              <div className="absolute top-3 right-3 z-20 px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-amber-400 text-slate-950 shadow-md">
+                                {book.badge}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => handleShareBook(e, book)}
+                              title="Share this book"
+                              aria-label={`Share ${book.title}`}
+                              className="absolute bottom-3 left-3 z-20 p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-700/80 hover:border-amber-400/60 transition-all backdrop-blur-md shadow-md flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedSlug === shortAlias ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  <span className="text-[10px] text-emerald-400 font-bold pr-1">Copied!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Share2 className="w-3.5 h-3.5" />
+                                  <span className="text-[10px] font-semibold pr-1">Share</span>
+                                </>
+                              )}
+                            </button>
+                            <Link
+                              href={`/books/${book.slug || book.id}`}
+                              className="relative aspect-[3/4] w-full max-w-[210px] rounded-xl overflow-hidden shadow-2xl transition-transform duration-500 group-hover:scale-105 group-hover:-translate-y-1 bg-slate-950 block"
+                            >
+                              <Image
+                                src={coverUrl}
+                                alt={book.title}
+                                fill
+                                className="object-cover object-top"
+                                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
+                              />
+                            </Link>
+                          </div>
+                          <div className="p-5 space-y-3 min-w-0">
+                            <Link href={`/books/${book.slug || book.id}`} className="block min-w-0">
+                              <h3 className="text-base font-bold text-white group-hover:text-amber-300 transition-colors leading-snug break-words [overflow-wrap:anywhere]">
+                                {book.title}
+                              </h3>
+                            </Link>
+                            <div className="text-xs text-slate-400 flex items-start gap-1 min-w-0">
+                              <GraduationCap className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                              <span className="min-w-0 break-words">By Ankit Kumar Sir (IIT Kharagpur)</span>
+                            </div>
+                            {book.highlights && book.highlights.length > 0 && (
+                              <ul className="space-y-1.5 pt-2 border-t border-slate-800/60 min-w-0">
+                                {book.highlights.slice(0, 3).map((h, i) => (
+                                  <li key={i} className="flex items-start gap-1.5 text-[11px] text-slate-300 min-w-0">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" />
+                                    <span className="min-w-0 break-words [overflow-wrap:anywhere]">{h}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                        <div className="p-5 pt-0 space-y-3 mt-auto min-w-0">
+                          <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
+                            <div className="flex items-baseline justify-between">
+                              <div className="flex items-baseline gap-2">
+                                <span className="text-base font-black text-white">₹{rawDigital}</span>
+                                <span className="text-xs text-slate-500 line-through">₹{rawOriginal}</span>
+                              </div>
+                              <span className="text-[10px] text-emerald-400 font-semibold">Digital PDF</span>
+                            </div>
+                            <div className="flex items-baseline justify-between mt-1 pt-1 border-t border-slate-800/60 text-xs">
+                              <span className="text-slate-400">Printed Book:</span>
+                              <span className="font-extrabold text-amber-300">
+                                ₹{rawHardcopy} <span className="text-[10px] text-slate-500 font-normal">+18% GST</span>
+                              </span>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {book.has_pdf !== false ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenModal(book, 'DIGITAL')}
+                                className="py-2 px-2.5 rounded-xl font-bold text-xs bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition-all flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" /> Digital
+                              </button>
+                            ) : (
+                              <span className="py-2 px-2.5 rounded-xl font-medium text-[11px] bg-slate-900 text-slate-500 border border-slate-800 flex items-center justify-center gap-1 cursor-not-allowed">
+                                Printed Only
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenModal(book, 'HARDCOPY')}
+                              className="py-2 px-2.5 rounded-xl font-bold text-xs bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <Truck className="w-3.5 h-3.5" /> Hard Copy
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => handleShareBook(e, book)}
+                            className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-slate-300 hover:text-amber-300 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/50 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {copiedSlug === shortAlias ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                <span className="text-emerald-300 font-bold">✓ Direct Link Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Share2 className="w-3.5 h-3.5 text-amber-400" />
+                                <span>Share Book Link</span>
+                              </>
+                            )}
+                          </button>
+                          <Link
+                            href={`/books/${book.slug || book.id}`}
+                            className="block text-center text-[11px] font-semibold text-slate-400 hover:text-amber-400 transition-colors pt-0.5"
+                          >
+                            View Table of Contents &amp; Previews →
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </section>
 
       {/* ====================================================================
@@ -749,6 +1350,25 @@ export default function BooksPage() {
           book={activeModalBook}
           initialFormat={modalFormat}
           onClose={() => setActiveModalBook(null)}
+        />
+      )}
+      {activeModalPackage && (
+        <BookPurchaseModal
+          book={{
+            id: String(activeModalPackage.id),
+            slug: activeModalPackage.slug,
+            title: activeModalPackage.title,
+            badge: `${activeModalPackage.book_count} Books Bundle`,
+            digital_price: activeModalPackage.package_price,
+            gst_percent: activeModalPackage.gst_percent,
+          }}
+          initialFormat="DIGITAL"
+          isPackage
+          packageBooks={(activeModalPackage.books || []).map((b) => ({
+            slug: b.slug || String(b.id),
+            title: b.title,
+          }))}
+          onClose={() => setActiveModalPackage(null)}
         />
       )}
     </div>

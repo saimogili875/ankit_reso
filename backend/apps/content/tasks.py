@@ -352,12 +352,18 @@ def reap_stuck_video_processing_jobs():
     Finds videos stuck in PROCESSING or QUEUED status for more than 30 minutes, marks them QUEUED,
     and re-enqueues transcoding task.
     """
+    from django.db.models import Q
+
     cutoff = timezone.now() - timedelta(minutes=30)
-    stuck_videos = Video.objects.filter(
-        status__in=[Video.Status.PROCESSING, Video.Status.QUEUED],
-        updated_at__lte=cutoff,
-        hls_manifest_key='',
-    ).exclude(original_key='')
+    stuck_videos = (
+        Video.objects.filter(
+            Q(hls_manifest_key__isnull=True) | Q(hls_manifest_key=''),
+            status__in=[Video.Status.PROCESSING, Video.Status.QUEUED],
+            updated_at__lte=cutoff,
+        )
+        .exclude(original_key__isnull=True)
+        .exclude(original_key='')
+    )
 
     requeued_count = 0
     for vid in stuck_videos:
