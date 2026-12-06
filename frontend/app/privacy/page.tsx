@@ -54,6 +54,7 @@ export default function PrivacyPage() {
               <li><strong>Student &amp; Parent Details:</strong> Full name, student grade/class (VI to XII / Dropper), parent contact details.</li>
               <li><strong>Contact &amp; Delivery:</strong> Email address, mobile phone number, physical shipping address (for hardcopy textbook delivery).</li>
               <li><strong>Academic Progress:</strong> Test scores, question attempts, lecture completion, and doubt submissions.</li>
+              <li><strong>Learning Activity Telemetry:</strong> Authenticated page visits, book/course views, video plays, and test starts (collected only for logged-in students with analytics consent; URLs are stripped of query strings and personal identifiers, and telemetry is retained for up to 12 months).</li>
               <li><strong>Payment Records:</strong> Razorpay transaction IDs and order amounts (we do not store credit/debit card numbers or CVV).</li>
             </ul>
           </section>

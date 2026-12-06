@@ -2427,6 +2427,48 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         return get_students_queryset(self.request.query_params)
 
+    @action(detail=False, methods=['get'], url_path='export-preview')
+    def export_preview(self, request):
+        from .student_export import STUDENT_EXPORT_COLUMNS, build_preview_row
+
+        qs = self.get_queryset().order_by('student_profile__student_code', 'date_joined')
+        page = self.paginate_queryset(qs)
+        items = page if page is not None else list(qs[:25])
+        columns = [{'key': key, 'label': label, 'kind': kind} for key, label, kind in STUDENT_EXPORT_COLUMNS]
+        rows = [build_preview_row(u) for u in items]
+        if page is not None:
+            resp = self.get_paginated_response(rows)
+            resp.data['columns'] = columns
+            return resp
+        return Response({'columns': columns, 'results': rows, 'count': len(rows)})
+
+    @action(detail=False, methods=['get'], url_path='export')
+    def export_students(self, request):
+        from django.http import HttpResponse, StreamingHttpResponse
+        from django.utils import timezone
+        from .student_export import generate_students_xlsx_bytes, iter_students_csv_chunks
+
+        fmt = (request.query_params.get('file_format') or request.query_params.get('fmt') or 'xlsx').strip().lower()
+        group_by_class = (request.query_params.get('group_by_class') or '').strip().lower() in ('1', 'true', 'yes')
+        qs = self.get_queryset().order_by('student_profile__student_code', 'date_joined')
+        stamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+
+        if fmt == 'csv':
+            response = StreamingHttpResponse(
+                iter_students_csv_chunks(qs),
+                content_type='text/csv; charset=utf-8',
+            )
+            response['Content-Disposition'] = f'attachment; filename="students_{stamp}.csv"'
+            return response
+
+        xlsx_bytes = generate_students_xlsx_bytes(qs, group_by_class=group_by_class)
+        response = HttpResponse(
+            xlsx_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="students_{stamp}.xlsx"'
+        return response
+
     def retrieve(self, request, pk=None):
         student = self.get_object()
         return Response(build_student_overview(student), status=status.HTTP_200_OK)

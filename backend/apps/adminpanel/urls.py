@@ -44,6 +44,11 @@ from apps.academics.pricing_views import (
     CourseAddonAdminViewSet,
     PricingCardAdminViewSet,
 )
+from .activity_views import (
+    AdminActivityStudentsView,
+    AdminActivityShortcutsView,
+    AdminStudentTimelineView,
+)
 
 router = DefaultRouter()
 router.register('course-categories', CourseCategoryAdminViewSet, basename='admin-course-categories')
@@ -91,5 +96,8 @@ urlpatterns = [
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),
     path('overview/', OverviewView.as_view(), name='admin-overview'),
     path('options/', OptionsView.as_view(), name='admin-options'),
+    path('activity/students/', AdminActivityStudentsView.as_view(), name='admin-activity-students'),
+    path('activity/shortcuts/', AdminActivityShortcutsView.as_view(), name='admin-activity-shortcuts'),
+    path('activity/students/<uuid:user_id>/timeline/', AdminStudentTimelineView.as_view(), name='admin-activity-timeline'),
     path('', include(router.urls)),
 ]
