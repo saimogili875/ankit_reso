@@ -1,7 +1,7 @@
 const ID = '([A-Za-z0-9_-]{11})';
 
 export function extractYoutubeId(input: string): string | null {
-  const trimmed = (input || '').trim();
+  const trimmed = (input || '').trim().slice(0, 500);
   if (!trimmed) return null;
   if (new RegExp(`^${ID}$`).test(trimmed)) return trimmed;
 

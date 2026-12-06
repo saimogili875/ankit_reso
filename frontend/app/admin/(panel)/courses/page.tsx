@@ -2243,9 +2243,10 @@ function AdminCoursesWorkspace() {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">YouTube Video URL or ID</label>
                     <input
                       type="text"
+                      maxLength={500}
                       value={lectureForm.youtubeUrl}
                       onChange={(e) => setLectureForm({ ...lectureForm, youtubeUrl: e.target.value })}
-                      placeholder="https://www.youtube.com/watch?v=... or 11-char ID"
+                      placeholder="https://www.youtube.com/watch?v=... (up to 500 chars)"
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
                     />
                   </div>
