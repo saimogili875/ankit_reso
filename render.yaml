@@ -59,7 +59,7 @@ services:
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
       - key: R2_BUCKET_NAME
-        value: "adepteduverse-storage"
+        value: "adepteduverse-books"
       - key: R2_PUBLIC_BUCKET_NAME
         sync: false
       - key: R2_PUBLIC_URL
