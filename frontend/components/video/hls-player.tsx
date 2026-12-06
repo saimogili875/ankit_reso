@@ -176,21 +176,33 @@ export function HlsVideoPlayer({
     [videoId, selectedQuality, qualityLevels]
   );
 
-  // 2. Report Progress to backend
+  // 2. Report Progress to backend (keep mutable props in refs so reportProgress identity stays stable)
+  const onProgressUpdateRef = useRef(onProgressUpdate);
+  const durationRef = useRef(duration);
+  const videoIdRef = useRef(videoId);
+  const lectureIdRef = useRef(lectureId);
+
+  useEffect(() => {
+    onProgressUpdateRef.current = onProgressUpdate;
+    durationRef.current = duration;
+    videoIdRef.current = videoId;
+    lectureIdRef.current = lectureId;
+  }, [onProgressUpdate, duration, videoId, lectureId]);
+
   const reportProgress = useCallback(
-    (forceKeepalive = false) => {
+    (_forceKeepalive = false) => {
       const vid = videoRef.current;
       if (!vid) return;
 
       const pos = Math.floor(vid.currentTime);
-      const totalDur = Math.floor(vid.duration || duration || 1);
+      const totalDur = Math.floor(vid.duration || durationRef.current || 1);
       const pct = Math.min(100, (pos / totalDur) * 100);
 
-      onProgressUpdate?.(pos, pos, pct);
+      onProgressUpdateRef.current?.(pos, pos, pct);
 
       const payload = {
-        video_id: videoId,
-        lecture_id: lectureId,
+        video_id: videoIdRef.current,
+        lecture_id: lectureIdRef.current,
         last_position_seconds: pos,
         watched_seconds: pos,
         completion_percent: Math.round(pct * 10) / 10,
@@ -199,7 +211,7 @@ export function HlsVideoPlayer({
 
       apiClient.post('/progress/video/', payload).catch(() => {});
     },
-    [videoId, lectureId, duration, onProgressUpdate]
+    []
   );
 
   // 3. Periodic Progress Saver (every 30s while playing - cuts DB write load by 50% while preserving accuracy via pause/seek/visibility handlers)

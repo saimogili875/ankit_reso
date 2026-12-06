@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useEnrollment } from '@/hooks/use-enrollment';
 import { useActiveCourse } from '@/hooks/use-active-course';
@@ -249,6 +249,16 @@ export default function LearnPage() {
       isMounted = false;
     };
   }, [selectedChapter, activeCourse?.id]);
+
+  const activeLectureId = activeLecture?.id;
+  const handleProgressUpdate = useCallback(
+    (_watched: number, _lastPos: number, pct: number) => {
+      if (pct >= 90 && activeLectureId) {
+        setCompletedLectures((prev) => ({ ...prev, [activeLectureId]: true }));
+      }
+    },
+    [activeLectureId]
+  );
 
   // 4. Fetch Secure Playback data when lecture is active
   useEffect(() => {
@@ -674,11 +684,7 @@ export default function LearnPage() {
                   durationSeconds={playbackData.duration_seconds || activeLecture.duration_seconds}
                   watermarkText={user?.student_profile?.student_code || user?.email || ''}
                   onEnded={handleVideoEnded}
-                  onProgressUpdate={(watched, lastPos, pct) => {
-                    if (pct >= 90) {
-                      setCompletedLectures((prev) => ({ ...prev, [activeLecture.id]: true }));
-                    }
-                  }}
+                  onProgressUpdate={handleProgressUpdate}
                 />
               ) : (
                 <div className="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl aspect-video flex flex-col items-center justify-center text-center p-8 space-y-3">
