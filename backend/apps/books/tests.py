@@ -1382,4 +1382,169 @@ class BookPackageTests(APITestCase):
         )
 
 
+class LandingShowcaseTests(APITestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        from django.contrib.auth import get_user_model
+        from apps.books.models import BookPackage, BookPackageItem
+
+        cache.clear()
+        User = get_user_model()
+        self.admin = User.objects.create_user(
+            username='showcase_admin', email='showcase_admin@example.com', password='pw', role='ADMIN', is_staff=True
+        )
+        self.student = User.objects.create_user(
+            username='showcase_student', email='showcase_student@example.com', password='pw', role='STUDENT'
+        )
+
+        self.b1 = BookProduct.objects.create(
+            slug='sc-book-1',
+            title='Showcase Book 1',
+            digital_price=Decimal('200.00'),
+            pdf_key='books/pdfs/sc-1.pdf',
+            is_published=True,
+        )
+        self.b2 = BookProduct.objects.create(
+            slug='sc-book-2',
+            title='Showcase Book 2',
+            digital_price=Decimal('300.00'),
+            pdf_key='books/pdfs/sc-2.pdf',
+            is_published=True,
+        )
+        self.b3 = BookProduct.objects.create(
+            slug='sc-book-3',
+            title='Showcase Book 3',
+            digital_price=Decimal('400.00'),
+            pdf_key='books/pdfs/sc-3.pdf',
+            is_published=True,
+        )
+
+        self.pkg1 = BookPackage.objects.create(
+            slug='sc-pack-1', title='Pack 1', package_price=Decimal('180.00'), is_published=True, includes=['B1']
+        )
+        BookPackageItem.objects.create(package=self.pkg1, book=self.b1, position=0)
+
+        self.pkg2 = BookPackage.objects.create(
+            slug='sc-pack-2', title='Pack 2', package_price=Decimal('260.00'), is_published=True, includes=['B2']
+        )
+        BookPackageItem.objects.create(package=self.pkg2, book=self.b2, position=0)
+
+        self.pkg3 = BookPackage.objects.create(
+            slug='sc-pack-3', title='Pack 3', package_price=Decimal('350.00'), is_published=True, includes=['B3']
+        )
+        BookPackageItem.objects.create(package=self.pkg3, book=self.b3, position=0)
+
+    def test_admin_permissions_enforced(self):
+        # Unauthenticated -> 401
+        self.assertEqual(
+            self.client.get('/api/admin/books/landing-showcase/settings/').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        # Student -> 403
+        self.client.force_authenticate(user=self.student)
+        self.assertEqual(
+            self.client.get('/api/admin/books/landing-showcase/settings/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg1.id)}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_empty_state_and_ordering_1_to_n(self):
+        # Empty state initially
+        pub_empty = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual(pub_empty.status_code, status.HTTP_200_OK)
+        self.assertEqual(pub_empty.data['packages'], [])
+
+        self.client.force_authenticate(user=self.admin)
+        # Adding packages auto-assigns 1, 2, 3
+        r1 = self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg1.id)}, format='json')
+        r2 = self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg2.id)}, format='json')
+        r3 = self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg3.id)}, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r3.status_code, status.HTTP_201_CREATED)
+        self.assertEqual([it['position'] for it in r3.data['items']], [1, 2, 3])
+
+        id1 = r1.data['item']['id']
+        id2 = r2.data['item']['id']
+        id3 = r3.data['item']['id']
+
+        # Move item 3 to position 1 -> [id3, id1, id2] with positions [1, 2, 3]
+        move_res = self.client.post(f'/api/admin/books/landing-showcase/items/{id3}/move/', {'position': 1}, format='json')
+        self.assertEqual(move_res.status_code, status.HTTP_200_OK)
+        self.assertEqual([it['id'] for it in move_res.data['items']], [id3, id1, id2])
+        self.assertEqual([it['position'] for it in move_res.data['items']], [1, 2, 3])
+
+        # Invalid out-of-bounds move -> 400
+        bad_move = self.client.post(f'/api/admin/books/landing-showcase/items/{id3}/move/', {'position': 9}, format='json')
+        self.assertEqual(bad_move.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Bulk reorder -> [id2, id3, id1]
+        reorder_res = self.client.post(
+            '/api/admin/books/landing-showcase/items/reorder/',
+            {'ordered_ids': [id2, id3, id1]},
+            format='json',
+        )
+        self.assertEqual(reorder_res.status_code, status.HTTP_200_OK)
+        self.assertEqual([it['id'] for it in reorder_res.data['items']], [id2, id3, id1])
+        self.assertEqual([it['position'] for it in reorder_res.data['items']], [1, 2, 3])
+
+        # Delete middle item -> remaining renumbered 1..2 with no gaps
+        del_res = self.client.delete(f'/api/admin/books/landing-showcase/items/{id3}/')
+        self.assertEqual(del_res.status_code, status.HTTP_200_OK)
+        self.assertEqual([it['id'] for it in del_res.data['items']], [id2, id1])
+        self.assertEqual([it['position'] for it in del_res.data['items']], [1, 2])
+
+        # Public endpoint reflects exact admin order
+        pub_res = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual([p['slug'] for p in pub_res.data['packages']], ['sc-pack-2', 'sc-pack-1'])
+
+    def test_auto_hide_and_cache_refresh(self):
+        self.client.force_authenticate(user=self.admin)
+        self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg1.id)}, format='json')
+        self.client.post('/api/admin/books/landing-showcase/items/', {'package_id': str(self.pkg2.id)}, format='json')
+
+        # Warm public cache
+        pub1 = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual([p['slug'] for p in pub1.data['packages']], ['sc-pack-1', 'sc-pack-2'])
+
+        # Unpublish book inside pkg1 -> cache refreshes and pkg1 auto-hides
+        self.b1.is_published = False
+        self.b1.save()
+        pub2 = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual([p['slug'] for p in pub2.data['packages']], ['sc-pack-2'])
+
+        # Admin items list flags pkg1 as hidden with reason
+        admin_items = self.client.get('/api/admin/books/landing-showcase/items/').data['items']
+        self.assertFalse(admin_items[0]['is_visible'])
+        self.assertIn('unpublished', admin_items[0]['hidden_reason'].lower())
+
+        # Unpublish pkg2 -> public packages becomes empty
+        self.pkg2.is_published = False
+        self.pkg2.save()
+        pub3 = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual(pub3.data['packages'], [])
+
+        # Re-publish book & update settings -> cache refreshes immediately
+        self.b1.is_published = True
+        self.b1.save()
+        self.client.put(
+            '/api/admin/books/landing-showcase/settings/',
+            {
+                'is_enabled': True,
+                'badge': 'Curated Bundles',
+                'heading': 'Top Packages',
+                'description': 'Best bundles',
+                'cta_label': 'Explore All',
+                'cta_url': '/books',
+            },
+            format='json',
+        )
+        pub4 = self.client.get('/api/books/landing-showcase/')
+        self.assertEqual(pub4.data['badge'], 'Curated Bundles')
+        self.assertEqual([p['slug'] for p in pub4.data['packages']], ['sc-pack-1'])
+
+
 

@@ -24,7 +24,14 @@ from rest_framework.pagination import PageNumberPagination
 
 from apps.accounts.permissions import IsAdminRole
 from apps.academics.models import AcademicClass
-from .models import BookProduct, BookPackage, BookOrder, BookOrderEntitlement
+from .models import (
+    BookProduct,
+    BookPackage,
+    BookOrder,
+    BookOrderEntitlement,
+    LandingShowcaseSettings,
+    LandingShowcaseItem,
+)
 from .serializers import (
     BookAcademicClassSerializer,
     BookProductPublicSerializer,
@@ -35,6 +42,17 @@ from .serializers import (
     BookOrderPublicSerializer,
     BookOrderAdminSerializer,
     BookOrderUpdateShippingSerializer,
+    LandingShowcaseSettingsSerializer,
+    LandingShowcaseItemAdminSerializer,
+)
+from .showcase_services import (
+    PUBLIC_LANDING_SHOWCASE_CACHE_KEY,
+    add_showcase_package,
+    evaluate_package_visibility,
+    invalidate_landing_showcase_cache,
+    move_showcase_item,
+    remove_showcase_item,
+    reorder_showcase_items,
 )
 from .services import (
     get_book_download_url,
@@ -1077,3 +1095,169 @@ class BookPackageAdminViewSet(viewsets.ModelViewSet):
         if kind == 'IMAGE':
             payload['public_url'] = storage_service.normalize_public_url(key)
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class LandingShowcasePublicView(APIView):
+    """
+    GET /api/books/landing-showcase/
+    Returns landing section settings and visible featured BookPackages in admin-configured 1..n order.
+    Auto-hides any package that is unpublished or contains any deleted/unpublished book.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.core.cache import cache
+
+        cached = cache.get(PUBLIC_LANDING_SHOWCASE_CACHE_KEY)
+        if cached is not None:
+            return Response(cached)
+
+        settings_obj = LandingShowcaseSettings.get_solo()
+        visible_packages = []
+        if settings_obj.is_enabled:
+            items = (
+                LandingShowcaseItem.objects
+                .select_related('package')
+                .prefetch_related('package__items__book__academic_classes')
+                .order_by('position', 'id')
+            )
+            for item in items:
+                is_visible, _ = evaluate_package_visibility(item.package)
+                if is_visible:
+                    visible_packages.append(item.package)
+
+        payload = {
+            'is_enabled': settings_obj.is_enabled,
+            'badge': settings_obj.badge,
+            'heading': settings_obj.heading,
+            'description': settings_obj.description,
+            'cta_label': settings_obj.cta_label,
+            'cta_url': settings_obj.cta_url,
+            'packages': BookPackagePublicSerializer(visible_packages, many=True).data,
+        }
+        cache.set(PUBLIC_LANDING_SHOWCASE_CACHE_KEY, payload, timeout=300)
+        return Response(payload)
+
+
+def _serialize_admin_showcase_items():
+    items = (
+        LandingShowcaseItem.objects
+        .select_related('package')
+        .prefetch_related('package__items__book')
+        .order_by('position', 'id')
+    )
+    return LandingShowcaseItemAdminSerializer(items, many=True).data
+
+
+class LandingShowcaseAdminSettingsView(APIView):
+    """
+    GET / PUT / PATCH /api/admin/books/landing-showcase/settings/
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        settings_obj = LandingShowcaseSettings.get_solo()
+        return Response(LandingShowcaseSettingsSerializer(settings_obj).data)
+
+    def put(self, request):
+        settings_obj = LandingShowcaseSettings.get_solo()
+        serializer = LandingShowcaseSettingsSerializer(settings_obj, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        invalidate_landing_showcase_cache()
+        return Response(serializer.data)
+
+    def patch(self, request):
+        settings_obj = LandingShowcaseSettings.get_solo()
+        serializer = LandingShowcaseSettingsSerializer(settings_obj, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        invalidate_landing_showcase_cache()
+        return Response(serializer.data)
+
+
+class LandingShowcaseAdminItemsView(APIView):
+    """
+    GET /api/admin/books/landing-showcase/items/
+      Returns current featured items (with auto-hide status/reasons) + available published packages.
+    POST /api/admin/books/landing-showcase/items/
+      Adds a published package at position n.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        featured_items = _serialize_admin_showcase_items()
+        featured_pkg_ids = {str(it['package_id']) for it in featured_items}
+        available_qs = (
+            BookPackage.objects
+            .filter(is_published=True)
+            .prefetch_related('items__book')
+            .order_by('display_order', 'created_at')
+        )
+        available_packages = [
+            pkg for pkg in available_qs if str(pkg.id) not in featured_pkg_ids
+        ]
+        return Response({
+            'items': featured_items,
+            'available_packages': BookPackageAdminSerializer(available_packages, many=True).data,
+        })
+
+    def post(self, request):
+        package_id = request.data.get('package_id')
+        if not package_id:
+            return Response({'error': 'package_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        package = generics.get_object_or_404(BookPackage, id=package_id)
+        item = add_showcase_package(package)
+        item = (
+            LandingShowcaseItem.objects
+            .select_related('package')
+            .prefetch_related('package__items__book')
+            .get(pk=item.pk)
+        )
+        return Response({
+            'item': LandingShowcaseItemAdminSerializer(item).data,
+            'items': _serialize_admin_showcase_items(),
+        }, status=status.HTTP_201_CREATED)
+
+
+class LandingShowcaseAdminItemDetailView(APIView):
+    """
+    DELETE /api/admin/books/landing-showcase/items/<item_id>/
+    Removes a featured package and renumbers remaining items 1..n.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def delete(self, request, item_id):
+        remove_showcase_item(item_id)
+        return Response({'items': _serialize_admin_showcase_items()}, status=status.HTTP_200_OK)
+
+
+class LandingShowcaseAdminItemMoveView(APIView):
+    """
+    POST /api/admin/books/landing-showcase/items/<item_id>/move/
+    Moves a single showcase item to position p in 1..n inside one transaction.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request, item_id):
+        raw_pos = request.data.get('position')
+        try:
+            target_pos = int(raw_pos)
+        except (TypeError, ValueError):
+            return Response({'error': 'position must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        move_showcase_item(item_id, target_pos)
+        return Response({'items': _serialize_admin_showcase_items()}, status=status.HTTP_200_OK)
+
+
+class LandingShowcaseAdminReorderView(APIView):
+    """
+    POST /api/admin/books/landing-showcase/items/reorder/
+    Saves a bulk ordered list of showcase item IDs in one select_for_update transaction.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        ordered_ids = request.data.get('ordered_ids')
+        reorder_showcase_items(ordered_ids)
+        return Response({'items': _serialize_admin_showcase_items()}, status=status.HTTP_200_OK)

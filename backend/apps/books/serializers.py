@@ -5,7 +5,16 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from rest_framework import serializers
 from apps.academics.models import AcademicClass
-from .models import BookProduct, BookPackage, BookPackageItem, BookOrder, BookOrderEntitlement
+from .models import (
+    BookProduct,
+    BookPackage,
+    BookPackageItem,
+    BookOrder,
+    BookOrderEntitlement,
+    LandingShowcaseSettings,
+    LandingShowcaseItem,
+)
+from .showcase_services import evaluate_package_visibility
 from .services import normalize_indian_phone
 
 
@@ -727,3 +736,54 @@ class BookOrderUpdateShippingSerializer(serializers.Serializer):
     tracking_id = serializers.CharField(max_length=100, required=False, allow_blank=True)
     courier = serializers.CharField(max_length=100, required=False, allow_blank=True)
     admin_note = serializers.CharField(required=False, allow_blank=True)
+
+
+class LandingShowcaseSettingsSerializer(serializers.ModelSerializer):
+    """
+    Serializer for the LandingShowcaseSettings singleton.
+    """
+    class Meta:
+        model = LandingShowcaseSettings
+        fields = [
+            'badge',
+            'heading',
+            'description',
+            'cta_label',
+            'cta_url',
+            'is_enabled',
+            'updated_at',
+        ]
+        read_only_fields = ['updated_at']
+
+
+class LandingShowcaseItemAdminSerializer(serializers.ModelSerializer):
+    """
+    Admin serializer for a featured landing package item, including live visibility status.
+    """
+    package = BookPackageAdminSerializer(read_only=True)
+    is_visible = serializers.SerializerMethodField()
+    hidden_reason = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LandingShowcaseItem
+        fields = [
+            'id',
+            'package_id',
+            'position',
+            'is_visible',
+            'hidden_reason',
+            'package',
+        ]
+
+    def _visibility(self, obj):
+        if not hasattr(obj, '_cached_visibility'):
+            obj._cached_visibility = evaluate_package_visibility(obj.package)
+        return obj._cached_visibility
+
+    def get_is_visible(self, obj):
+        visible, _ = self._visibility(obj)
+        return visible
+
+    def get_hidden_reason(self, obj):
+        _, reason = self._visibility(obj)
+        return reason

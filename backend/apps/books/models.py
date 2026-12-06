@@ -227,3 +227,52 @@ class BookOrderEntitlement(TimeStampedModel):
 
     def __str__(self):
         return f"Entitlement #{self.order.public_id} -> {self.book_title_snapshot}"
+
+
+class LandingShowcaseSettings(TimeStampedModel):
+    """
+    Singleton settings for the landing page 'Official Publications' showcase section.
+    """
+    badge = models.CharField(max_length=120, default='Official Publications', blank=True)
+    heading = models.CharField(max_length=255, default='Study Books & Problem Banks by Ankit Sir', blank=True)
+    description = models.TextField(
+        default='Authored by Ankit Kumar Sir (B.Tech, IIT Kharagpur, 2019). Choose instant Digital PDF access or curated study packages. No login required.',
+        blank=True,
+    )
+    cta_label = models.CharField(max_length=255, default='View All Official Publications & Study Packages', blank=True)
+    cta_url = models.CharField(max_length=500, default='/books', blank=True)
+    is_enabled = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'Landing Showcase Settings'
+        verbose_name_plural = 'Landing Showcase Settings'
+
+    @classmethod
+    def get_solo(cls):
+        obj = cls.objects.order_by('created_at').first()
+        if obj is None:
+            obj = cls.objects.create()
+        return obj
+
+    def __str__(self):
+        return f"Landing Showcase Settings (enabled={self.is_enabled})"
+
+
+class LandingShowcaseItem(TimeStampedModel):
+    """
+    Featured BookPackage on the landing page, ordered 1..n without gaps or duplicates.
+    """
+    package = models.OneToOneField(
+        BookPackage,
+        on_delete=models.CASCADE,
+        related_name='landing_showcase_item',
+    )
+    position = models.PositiveIntegerField(default=1, db_index=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+        verbose_name = 'Landing Showcase Item'
+        verbose_name_plural = 'Landing Showcase Items'
+
+    def __str__(self):
+        return f"#{self.position}: {self.package.title}"
