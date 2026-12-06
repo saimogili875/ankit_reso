@@ -10,7 +10,7 @@ from .services import normalize_indian_phone
 class BookAcademicClassSerializer(serializers.ModelSerializer):
     class Meta:
         model = AcademicClass
-        fields = ['id', 'name', 'slug']
+        fields = ['id', 'name', 'slug', 'order']
         read_only_fields = fields
 
 

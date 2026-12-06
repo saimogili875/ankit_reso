@@ -16,7 +16,15 @@ import {
   Layers,
   GraduationCap,
   Share2,
-  Check
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Mail,
+  MessageCircle,
+  Send,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import {
   BookPurchaseModal,
@@ -26,6 +34,12 @@ import {
 } from '@/components/books/BookPurchaseModal';
 import { getBookCoverImage } from '@/lib/book-covers';
 import { buildApiUrl } from '@/lib/api-client';
+import {
+  buildClassShareLinks,
+  buildClassShareUrl,
+  groupBooksByClassRows,
+  resolveTargetClassSlug,
+} from '@/lib/books-rows';
 
 const OFFICIAL_BOOKS: BookItem[] = [
   {
@@ -126,7 +140,9 @@ const OFFICIAL_BOOKS: BookItem[] = [
 ];
 
 export default function BooksPage() {
-  const [books, setBooks] = useState<BookItem[]>(OFFICIAL_BOOKS);
+  const [books, setBooks] = useState<BookItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<string>('all');
   const [selectedType, setSelectedType] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'featured' | 'price-low' | 'price-high' | 'discount'>('featured');
@@ -134,8 +150,14 @@ export default function BooksPage() {
   const [activeModalBook, setActiveModalBook] = useState<BookItem | null>(null);
   const [modalFormat, setModalFormat] = useState<'DIGITAL' | 'HARDCOPY'>('DIGITAL');
   const [highlightedAlias, setHighlightedAlias] = useState<string | null>(null);
+  const [highlightedClassSlug, setHighlightedClassSlug] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [openShareClassSlug, setOpenShareClassSlug] = useState<string | null>(null);
+  const [copiedClassSlug, setCopiedClassSlug] = useState<string | null>(null);
   const isSharingInProgress = useRef(false);
+  const isClassSharingLocked = useRef(false);
+  const rowScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const sharePopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Check URL hash (#advanced-10, #pyq-10, #book-<slug>) or query param (?b=..., ?book=...) to auto-scroll & light up in gold
   useEffect(() => {
@@ -231,32 +253,39 @@ export default function BooksPage() {
     }
   };
 
-  useEffect(() => {
-    async function fetchBooks() {
-      try {
-        const res = await fetch(buildApiUrl('/api/books/'), { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          const items: BookItem[] = Array.isArray(data) ? data : (data.results || []);
-          if (items.length > 0) {
-            // Strictly filter out obsolete duplicates and ensure real book covers
-            const sanitized = items
-              .filter((b) => b.slug !== 'adv-qb-10' && b.slug !== 'pyq-cbse-10')
-              .map((b) => ({
-                ...b,
-                cover_image: getBookCoverImage(b),
-              }));
-            if (sanitized.length > 0) {
-              setBooks(sanitized);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Using seeded books catalog fallback:', err);
+  const loadBooks = React.useCallback(async () => {
+    setIsLoading(true);
+    setFetchError(null);
+    try {
+      const res = await fetch(buildApiUrl('/api/books/'), { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      const data = await res.json();
+      const items: BookItem[] = Array.isArray(data) ? data : (data.results || []);
+      if (items.length > 0) {
+        const sanitized = items
+          .filter((b) => b.slug !== 'adv-qb-10' && b.slug !== 'pyq-cbse-10')
+          .map((b) => ({
+            ...b,
+            cover_image: getBookCoverImage(b),
+          }));
+        setBooks(sanitized.length > 0 ? sanitized : OFFICIAL_BOOKS);
+      } else {
+        setBooks(OFFICIAL_BOOKS);
+      }
+    } catch (err) {
+      console.warn('Using seeded books catalog fallback:', err);
+      setFetchError('Could not refresh live catalog; showing official fallback titles.');
+      setBooks(OFFICIAL_BOOKS);
+    } finally {
+      setIsLoading(false);
     }
-    fetchBooks();
   }, []);
+
+  useEffect(() => {
+    loadBooks();
+  }, [loadBooks]);
 
   const filteredBooks = useMemo(() => {
     return books
@@ -315,13 +344,111 @@ export default function BooksPage() {
       });
   }, [books, selectedClass, selectedType, sortBy, searchQuery]);
 
+  const classRows = useMemo(() => {
+    return groupBooksByClassRows(filteredBooks, sortBy);
+  }, [filteredBooks, sortBy]);
+
+  // Handle ?class=<slug> deep-link scroll & brief highlight
+  useEffect(() => {
+    if (isLoading || typeof window === 'undefined' || classRows.length === 0) return;
+    const rawClass = new URLSearchParams(window.location.search).get('class');
+    const matchedSlug = resolveTargetClassSlug(classRows, rawClass);
+    if (!matchedSlug) return;
+
+    setHighlightedClassSlug(matchedSlug);
+    const scrollTimer = setTimeout(() => {
+      document.getElementById(`class-row-${matchedSlug}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 250);
+    const clearTimer = setTimeout(() => {
+      setHighlightedClassSlug((curr) => (curr === matchedSlug ? null : curr));
+    }, 3200);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [isLoading, classRows]);
+
+  // Close class share popover on outside click or Escape
+  useEffect(() => {
+    if (!openShareClassSlug) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sharePopoverRef.current && !sharePopoverRef.current.contains(e.target as Node)) {
+        setOpenShareClassSlug(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenShareClassSlug(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openShareClassSlug]);
+
+  const handleClassShareClick = async (classSlug: string, className: string) => {
+    if (isClassSharingLocked.current) return;
+    isClassSharingLocked.current = true;
+    setTimeout(() => {
+      isClassSharingLocked.current = false;
+    }, 1000);
+
+    if (typeof window === 'undefined') return;
+    const shareUrl = buildClassShareUrl(window.location.origin, classSlug);
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+    if (isMobile && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${className} Books | Adept Eduverse`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    setOpenShareClassSlug((prev) => (prev === classSlug ? null : classSlug));
+  };
+
+  const handleCopyClassLink = async (classSlug: string) => {
+    if (typeof window === 'undefined') return;
+    const shareUrl = buildClassShareUrl(window.location.origin, classSlug);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = shareUrl;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+      setCopiedClassSlug(classSlug);
+      setTimeout(() => setCopiedClassSlug((curr) => (curr === classSlug ? null : curr)), 2000);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
+
   const handleOpenModal = (book: BookItem, format: 'DIGITAL' | 'HARDCOPY') => {
     setActiveModalBook(book);
     setModalFormat(format);
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen overflow-x-hidden bg-[#070B14] text-slate-100 selection:bg-indigo-500 selection:text-white">
       {/* ====================================================================
            TOP NAV BAR
            ==================================================================== */}
@@ -481,10 +608,10 @@ export default function BooksPage() {
       </section>
 
       {/* ====================================================================
-           E-COMMERCE BOOK CATALOG GRID (Testbook / Amazon Style)
+           E-COMMERCE CLASS-WISE BOOK ROWS
            ==================================================================== */}
-      <section className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-8">
-        <div className="flex items-center justify-between mb-8">
+      <section className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-8 space-y-10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
               <BookOpen className="w-6 h-6 text-amber-400" />
@@ -494,32 +621,221 @@ export default function BooksPage() {
               Showing {filteredBooks.length} titles authored by Ankit Sir with verified solutions.
             </p>
           </div>
+          {fetchError && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{fetchError}</span>
+              <button
+                type="button"
+                onClick={loadBooks}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] hover:bg-amber-300"
+              >
+                <RefreshCw className="w-3 h-3" /> Retry
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* E-Commerce Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-7">
-          {filteredBooks.map((book) => {
-            const rawDigital = Number(book.digital_price ?? book.digitalPrice ?? 299);
-            const rawHardcopy = Number(book.hardcopy_price ?? book.hardcopyPrice ?? 399);
-            const rawOriginal = Number(book.original_price ?? book.originalPrice ?? (rawHardcopy + 100));
-            const discountPercent = Math.round(((rawOriginal - rawDigital) / rawOriginal) * 100);
-            const coverUrl = getBookCoverImage(book);
-            const bookSlug = book.slug || book.id || '';
-            const shortAlias = getBookShortAlias(book);
-            const isHighlighted = highlightedAlias === shortAlias || isBookMatch(book, highlightedAlias || '');
+        {isLoading ? (
+          <div className="space-y-8" aria-label="Loading books">
+            {[0, 1].map((rowIdx) => (
+              <div key={rowIdx} className="space-y-4">
+                <div className="h-7 w-44 rounded-lg bg-slate-800/80 animate-pulse" />
+                <div className="flex gap-5 overflow-hidden">
+                  {[0, 1, 2].map((cardIdx) => (
+                    <div
+                      key={cardIdx}
+                      className="w-[82vw] max-w-[320px] sm:w-[300px] shrink-0 h-[420px] rounded-3xl bg-slate-900/80 border border-slate-800 animate-pulse"
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : classRows.length === 0 ? (
+          <div className="rounded-3xl bg-[#0B1120] border border-slate-800 p-10 text-center space-y-3">
+            <BookOpen className="w-10 h-10 text-slate-500 mx-auto" />
+            <p className="text-sm font-bold text-white">No books match your current filters.</p>
+            <p className="text-xs text-slate-400">Try clearing the search query or switching class/type filters.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedClass('all');
+                setSelectedType('all');
+                setSearchQuery('');
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-bold hover:bg-amber-300"
+            >
+              Reset Filters
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-12">
+            {classRows.map((row) => {
+              const isRowHighlighted = highlightedClassSlug === row.slug;
+              const shareUrl =
+                typeof window !== 'undefined' ? buildClassShareUrl(window.location.origin, row.slug) : `/books?class=${row.slug}`;
+              const shareLinks = buildClassShareLinks(`${row.name} Books | Adept Eduverse`, shareUrl);
 
-            return (
-              <div
-                key={bookSlug}
-                id={`book-${shortAlias}`}
-                data-slug={bookSlug}
-                data-alias={shortAlias}
-                className={`group relative rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
-                  isHighlighted
-                    ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
-                    : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
-                }`}
-              >
+              return (
+                <div
+                  key={row.slug}
+                  id={`class-row-${row.slug}`}
+                  className={`space-y-4 rounded-3xl transition-all duration-500 ${
+                    isRowHighlighted ? 'p-3 sm:p-4 ring-2 ring-amber-400 bg-amber-400/5' : ''
+                  }`}
+                >
+                  {/* Row Header: Share button on left next to class name, desktop arrows on right */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0 relative">
+                      <button
+                        type="button"
+                        onClick={() => handleClassShareClick(row.slug, row.name)}
+                        aria-label={`Share ${row.name} books`}
+                        aria-expanded={openShareClassSlug === row.slug}
+                        className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-800 hover:border-amber-400/50 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                      <h3 className="text-lg sm:text-xl font-extrabold text-white truncate">
+                        {row.name}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-300 shrink-0">
+                        {row.books.length}
+                      </span>
+
+                      {openShareClassSlug === row.slug && (
+                        <div
+                          ref={sharePopoverRef}
+                          role="dialog"
+                          aria-label={`Share ${row.name} books`}
+                          className="absolute left-0 top-11 z-50 w-64 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleCopyClassLink(row.slug)}
+                            aria-label={`Copy link for ${row.name} books`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800 text-left cursor-pointer"
+                          >
+                            {copiedClassSlug === row.slug ? (
+                              <>
+                                <Check className="w-4 h-4 text-emerald-400" />
+                                <span className="text-emerald-300">Copied ✓</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-4 h-4 text-amber-400" />
+                                <span>Copy link</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={shareLinks.whatsapp}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on WhatsApp`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <MessageCircle className="w-4 h-4 text-emerald-400" />
+                            <span>WhatsApp</span>
+                          </a>
+                          <a
+                            href={shareLinks.gmail}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books via Gmail`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Mail className="w-4 h-4 text-rose-400" />
+                            <span>Gmail</span>
+                          </a>
+                          <a
+                            href={shareLinks.email}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books via Email`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Mail className="w-4 h-4 text-sky-400" />
+                            <span>Email</span>
+                          </a>
+                          <a
+                            href={shareLinks.telegram}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on Telegram`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Send className="w-4 h-4 text-sky-400" />
+                            <span>Telegram</span>
+                          </a>
+                          <a
+                            href={shareLinks.x}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Share ${row.name} books on X`}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          >
+                            <Share2 className="w-4 h-4 text-slate-300" />
+                            <span>X (Twitter)</span>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          rowScrollRefs.current[row.slug]?.scrollBy({ left: -340, behavior: 'smooth' })
+                        }
+                        aria-label={`Scroll ${row.name} left`}
+                        className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          rowScrollRefs.current[row.slug]?.scrollBy({ left: 340, behavior: 'smooth' })
+                        }
+                        aria-label={`Scroll ${row.name} right`}
+                        className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Horizontal Scroll Row */}
+                  <div
+                    ref={(el) => {
+                      rowScrollRefs.current[row.slug] = el;
+                    }}
+                    className="flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3"
+                  >
+                    {row.books.map((book) => {
+                      const rawDigital = Number(book.digital_price ?? book.digitalPrice ?? 299);
+                      const rawHardcopy = Number(book.hardcopy_price ?? book.hardcopyPrice ?? 399);
+                      const rawOriginal = Number(book.original_price ?? book.originalPrice ?? (rawHardcopy + 100));
+                      const discountPercent = Math.round(((rawOriginal - rawDigital) / rawOriginal) * 100);
+                      const coverUrl = getBookCoverImage(book);
+                      const bookSlug = book.slug || book.id || '';
+                      const shortAlias = getBookShortAlias(book);
+                      const isHighlighted = highlightedAlias === shortAlias || isBookMatch(book, highlightedAlias || '');
+
+                      return (
+                        <div
+                          key={`${row.slug}-${bookSlug}`}
+                          id={`book-${shortAlias}`}
+                          data-slug={bookSlug}
+                          data-alias={shortAlias}
+                          className={`group relative w-[82vw] max-w-[320px] sm:w-[300px] shrink-0 snap-start rounded-3xl bg-[#0B1120] transition-all duration-500 flex flex-col min-w-0 overflow-hidden shadow-lg ${
+                            isHighlighted
+                              ? 'border-2 border-amber-400 ring-4 ring-amber-400/90 shadow-[0_0_50px_rgba(245,200,66,0.85)] scale-[1.02] z-20'
+                              : 'border border-slate-800 hover:border-indigo-500/60 hover:shadow-2xl hover:shadow-indigo-950/40'
+                          }`}
+                        >
                 {/* Anchor target for clean native scroll */}
                 <div id={shortAlias} className="scroll-mt-28" />
 
@@ -694,9 +1010,14 @@ export default function BooksPage() {
                   </Link>
                 </div>
               </div>
-            );
-          })}
-        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* ====================================================================
