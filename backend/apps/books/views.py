@@ -23,8 +23,10 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 
 from apps.accounts.permissions import IsAdminRole
+from apps.academics.models import AcademicClass
 from .models import BookProduct, BookOrder
 from .serializers import (
+    BookAcademicClassSerializer,
     BookProductPublicSerializer,
     BookProductAdminSerializer,
     BookOrderCreateSerializer,
@@ -84,12 +86,32 @@ class BookProductListView(generics.ListAPIView):
     """
     GET /api/books/
     Returns list of all published books sorted by display_order.
+    Optional ?class=<slug> filters to books linked to that AcademicClass.
     Strictly excludes pdf_key.
     """
     permission_classes = [permissions.AllowAny]
     serializer_class = BookProductPublicSerializer
-    queryset = BookProduct.objects.filter(is_published=True).order_by('display_order', 'created_at')
     pagination_class = None
+
+    def get_queryset(self):
+        qs = BookProduct.objects.filter(is_published=True).prefetch_related('academic_classes').order_by('display_order', 'created_at')
+        class_slug = (self.request.query_params.get('class') or '').strip()
+        if class_slug:
+            qs = qs.filter(academic_classes__slug=class_slug).distinct()
+        return qs
+
+
+class BookClassListView(generics.ListAPIView):
+    """
+    GET /api/books/classes/
+    Returns academic classes that have at least one published book.
+    """
+    permission_classes = [permissions.AllowAny]
+    serializer_class = BookAcademicClassSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return AcademicClass.objects.filter(books__is_published=True).distinct().order_by('order', 'name')
 
 
 class BookProductDetailView(generics.RetrieveAPIView):
@@ -470,7 +492,7 @@ class BookProductAdminViewSet(viewsets.ModelViewSet):
     """
     permission_classes = [permissions.IsAuthenticated, IsAdminRole]
     serializer_class = BookProductAdminSerializer
-    queryset = BookProduct.objects.all().order_by('display_order', 'created_at')
+    queryset = BookProduct.objects.prefetch_related('academic_classes').all().order_by('display_order', 'created_at')
     pagination_class = None
 
     def destroy(self, request, *args, **kwargs):

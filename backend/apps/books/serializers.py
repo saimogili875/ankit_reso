@@ -2,8 +2,16 @@ import re
 import hmac
 import hashlib
 from rest_framework import serializers
+from apps.academics.models import AcademicClass
 from .models import BookProduct, BookOrder
 from .services import normalize_indian_phone
+
+
+class BookAcademicClassSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AcademicClass
+        fields = ['id', 'name', 'slug']
+        read_only_fields = fields
 
 
 class BookProductPublicSerializer(serializers.ModelSerializer):
@@ -13,6 +21,7 @@ class BookProductPublicSerializer(serializers.ModelSerializer):
     """
     has_cover = serializers.SerializerMethodField()
     has_pdf = serializers.SerializerMethodField()
+    academic_classes = BookAcademicClassSerializer(many=True, read_only=True)
 
     class Meta:
         model = BookProduct
@@ -24,6 +33,7 @@ class BookProductPublicSerializer(serializers.ModelSerializer):
             'description',
             'cover_image',
             'class_label',
+            'academic_classes',
             'book_type',
             'exam_board',
             'pages',
@@ -68,6 +78,9 @@ class BookProductAdminSerializer(serializers.ModelSerializer):
     """
     has_cover = serializers.SerializerMethodField()
     has_pdf = serializers.SerializerMethodField()
+    academic_classes = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=AcademicClass.objects.all(), required=False
+    )
 
     def get_has_cover(self, obj):
         return bool(obj.cover_image)
@@ -86,6 +99,7 @@ class BookProductAdminSerializer(serializers.ModelSerializer):
             'cover_image',
             'has_cover',
             'class_label',
+            'academic_classes',
             'book_type',
             'exam_board',
             'pages',

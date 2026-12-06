@@ -44,6 +44,7 @@ class BookProduct(TimeStampedModel):
     description = models.TextField(blank=True)
     cover_image = models.CharField(max_length=1000, blank=True, help_text="Cover image URL (R2 or public WebP)")
     class_label = models.CharField(max_length=100, blank=True, default='Class 10th', help_text="e.g. Class 10th, JEE Foundation")
+    academic_classes = models.ManyToManyField('academics.AcademicClass', blank=True, related_name='books')
     book_type = models.CharField(max_length=50, choices=BookType.choices, default=BookType.QUESTION_BANK)
     exam_board = models.CharField(max_length=50, choices=ExamBoard.choices, default=ExamBoard.CBSE)
     pages = models.PositiveIntegerField(default=0, help_text="Total printed page count")

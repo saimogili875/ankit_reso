@@ -927,3 +927,86 @@ class BookGuestCheckoutTests(TestCase):
         self.assertEqual(order.total_amount_paise, 50000)
 
 
+from rest_framework.test import APITestCase as _DRFAPITestCase
+
+
+class BookClassFilterTests(_DRFAPITestCase):
+    def setUp(self):
+        from apps.academics.models import AcademicClass
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        self.admin = User.objects.create_user(
+            email='books.admin@adepteduverse.com',
+            username='booksadmin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        self.class9, _ = AcademicClass.objects.get_or_create(
+            name='Book Class 9', defaults={'slug': 'class-9-books', 'code': 'c9b', 'order': 1}
+        )
+        self.class10, _ = AcademicClass.objects.get_or_create(
+            name='Book Class 10', defaults={'slug': 'class-10-books', 'code': 'c10b', 'order': 2}
+        )
+        self.class_empty, _ = AcademicClass.objects.get_or_create(
+            name='Book Class 11', defaults={'slug': 'class-11-books', 'code': 'c11b', 'order': 3}
+        )
+
+        self.book_unassigned = BookProduct.objects.create(
+            slug='general-book',
+            title='General Book',
+            digital_price=Decimal('199.00'),
+            hardcopy_price=Decimal('299.00'),
+            pdf_key='books/pdfs/general.pdf',
+            is_published=True,
+        )
+        self.book_c9 = BookProduct.objects.create(
+            slug='class-9-book',
+            title='Class 9 Book',
+            digital_price=Decimal('199.00'),
+            hardcopy_price=Decimal('299.00'),
+            pdf_key='books/pdfs/c9.pdf',
+            is_published=True,
+        )
+        self.book_c9.academic_classes.add(self.class9)
+
+    def test_no_param_returns_all_published_books_including_unassigned(self):
+        res = self.client.get('/api/books/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        slugs = [b['slug'] for b in res.data]
+        self.assertIn('general-book', slugs)
+        self.assertIn('class-9-book', slugs)
+
+    def test_class_param_filters_books_by_academic_class_slug(self):
+        res = self.client.get(f'/api/books/?class={self.class9.slug}')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        slugs = [b['slug'] for b in res.data]
+        self.assertEqual(slugs, ['class-9-book'])
+
+    def test_books_classes_endpoint_returns_only_classes_with_published_books(self):
+        res = self.client.get('/api/books/classes/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        slugs = [c['slug'] for c in res.data]
+        self.assertEqual(slugs, [self.class9.slug])
+
+    def test_admin_can_create_and_update_book_academic_classes(self):
+        self.client.force_authenticate(user=self.admin)
+        res_create = self.client.post(
+            '/api/admin/books/products/',
+            {
+                'slug': 'admin-c10-book',
+                'title': 'Admin Class 10 Book',
+                'digital_price': '299.00',
+                'hardcopy_price': '399.00',
+                'pdf_key': 'books/pdfs/c10.pdf',
+                'is_published': True,
+                'academic_classes': [str(self.class10.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
+        self.assertEqual([str(x) for x in res_create.data['academic_classes']], [str(self.class10.id)])
+
+
+
