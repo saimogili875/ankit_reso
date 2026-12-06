@@ -23,9 +23,19 @@ export function ActivityTrackerProvider() {
       (user.role === 'STUDENT' || !user.role)
   );
 
+  const isEligibleGuest = Boolean(!isLoading && !user && pathname.startsWith('/books'));
+
   useEffect(() => {
+    if (isEligibleGuest) {
+      const guestOptOut =
+        typeof window !== 'undefined' && window.localStorage.getItem('adept_guest_consent') === '0';
+      setActivityTrackingEnabled(!guestOptOut, true);
+      consentCheckedRef.current = null;
+      return;
+    }
+
     if (!isEligibleStudent || !user) {
-      setActivityTrackingEnabled(false);
+      setActivityTrackingEnabled(false, false);
       consentCheckedRef.current = null;
       return;
     }
@@ -39,19 +49,19 @@ export function ActivityTrackerProvider() {
       .then((res) => {
         if (cancelled) return;
         consentCheckedRef.current = uid;
-        setActivityTrackingEnabled(Boolean(res?.consent_analytics ?? true));
+        setActivityTrackingEnabled(Boolean(res?.consent_analytics ?? true), false);
       })
       .catch(() => {
-        if (!cancelled) setActivityTrackingEnabled(true);
+        if (!cancelled) setActivityTrackingEnabled(true, false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [isEligibleStudent, user]);
+  }, [isEligibleGuest, isEligibleStudent, user]);
 
   useEffect(() => {
-    if (!isEligibleStudent) return;
+    if (!isEligibleStudent && !isEligibleGuest) return;
     if (pathname.startsWith('/admin')) return;
     if (lastTrackedPathRef.current === pathname) return;
     lastTrackedPathRef.current = pathname;
@@ -84,10 +94,10 @@ export function ActivityTrackerProvider() {
     } else {
       trackActivityEvent({ event_type: 'PAGE_VIEW', path: pathname });
     }
-  }, [isEligibleStudent, pathname]);
+  }, [isEligibleGuest, isEligibleStudent, pathname]);
 
   useEffect(() => {
-    if (!isEligibleStudent) return;
+    if (!isEligibleStudent && !isEligibleGuest) return;
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         flushActivityQueue(true);
@@ -100,7 +110,7 @@ export function ActivityTrackerProvider() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onUnload);
     };
-  }, [isEligibleStudent]);
+  }, [isEligibleGuest, isEligibleStudent]);
 
   return null;
 }

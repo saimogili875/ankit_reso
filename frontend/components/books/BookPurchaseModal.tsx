@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { X, CheckCircle2, Download, Truck, ShieldCheck, Loader2, BookOpen, AlertCircle, ArrowRight } from 'lucide-react';
 import { loadRazorpayScript, RazorpayOptions } from '@/lib/razorpay';
 import { buildApiUrl } from '@/lib/api-client';
 import { getUploadHeaders } from '@/lib/upload-headers';
 import { getBookCoverImage, getLocalBookCoverFallback } from '@/lib/book-covers';
+import { getOrCreateVisitorId, trackActivityEvent } from '@/lib/activity-tracker';
 
 export { getBookCoverImage, getLocalBookCoverFallback };
 
@@ -117,12 +118,29 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
       : 'DIGITAL';
   const [format, setFormat] = useState<'DIGITAL' | 'HARDCOPY'>(normalizedInitial);
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [academicClassId, setAcademicClassId] = useState('');
+  const [classOptions, setClassOptions] = useState<Array<{ id: string; name: string; slug: string }>>([]);
   const [shippingAddress, setShippingAddress] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [pincode, setPincode] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetch(buildApiUrl('/api/books/all-classes/'))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data) ? data : data?.results || [];
+        setClassOptions(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -167,6 +185,11 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
       return;
     }
 
+    if (!academicClassId) {
+      setErrorMessage('Please select the student class.');
+      return;
+    }
+
     if (format === 'HARDCOPY') {
       if (!shippingAddress.trim() || shippingAddress.trim().length < 5) {
         setErrorMessage('Please provide your complete delivery street address.');
@@ -201,6 +224,12 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
       }
 
       // Step 1: Create Guest Order on Django backend
+      trackActivityEvent({
+        event_type: 'CLICK',
+        path: '/books',
+        entity_type: isPackage ? 'book_package_checkout' : 'book_checkout',
+        entity_id: String(bookSlug),
+      });
       const orderHeaders = await getUploadHeaders();
       const createRes = await fetch(buildApiUrl('/api/books/orders/'), {
         method: 'POST',
@@ -212,6 +241,8 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
         },
         body: JSON.stringify({
           ...(isPackage ? { package_slug: bookSlug } : { product_slug: bookSlug }),
+          academic_class_id: academicClassId,
+          visitor_id: getOrCreateVisitorId(),
           format,
           buyer_name: fullName.trim(),
           buyer_phone: cleanPhone.slice(-10),
@@ -528,6 +559,23 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                       className="w-full px-3.5 py-2.5 rounded-xl text-xs border border-[#E3E7EE] dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2B2FB8]/30"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <select
+                    required
+                    aria-label="Student Class"
+                    value={academicClassId}
+                    onChange={(e) => setAcademicClassId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-xs border border-[#E3E7EE] dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#2B2FB8]/30"
+                  >
+                    <option value="">Select Student Class *</option>
+                    {classOptions.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {/* Hardcopy Shipping Address */}

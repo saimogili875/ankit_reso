@@ -16,15 +16,34 @@ export interface ActivityEventPayload {
   entity_id?: string;
   metadata?: Record<string, string | number | boolean | null>;
   session_id?: string;
+  visitor_id?: string;
 }
 
 const BOT_RE = /bot|crawler|spider|headless|lighthouse/i;
 const SESSION_KEY = 'adept_activity_sid';
+const VISITOR_COOKIE = 'adept_vid';
 
 let queue: ActivityEventPayload[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let trackingEnabled = false;
+let guestMode = false;
 let retryCount = 0;
+
+export function getOrCreateVisitorId(): string {
+  if (typeof document === 'undefined') return '';
+  try {
+    const match = document.cookie.match(new RegExp(`(?:^|; )${VISITOR_COOKIE}=([^;]+)`));
+    if (match && match[1]) return decodeURIComponent(match[1]);
+    const vid =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    document.cookie = `${VISITOR_COOKIE}=${encodeURIComponent(vid)}; Max-Age=31536000; Path=/; SameSite=Lax`;
+    return vid;
+  } catch {
+    return '';
+  }
+}
 
 function getSessionId(): string {
   if (typeof window === 'undefined') return '';
@@ -48,8 +67,9 @@ export function sanitizeActivityPath(rawPath: string): string {
     .slice(0, 500);
 }
 
-export function setActivityTrackingEnabled(enabled: boolean): void {
+export function setActivityTrackingEnabled(enabled: boolean, isGuest = false): void {
   trackingEnabled = enabled;
+  guestMode = isGuest;
   if (!enabled) {
     queue = [];
     if (flushTimer) {
@@ -73,8 +93,13 @@ export function flushActivityQueue(useBeacon = false): void {
   }
 
   const batch = queue.splice(0, 25);
-  const body = JSON.stringify({ events: batch });
-  const endpoint = buildApiUrl('/api/auth/activity/batch/');
+  const visitorId = getOrCreateVisitorId();
+  const body = JSON.stringify(
+    guestMode ? { visitor_id: visitorId, events: batch } : { events: batch }
+  );
+  const endpoint = buildApiUrl(
+    guestMode ? '/api/auth/activity/guest-batch/' : '/api/auth/activity/batch/'
+  );
 
   if (useBeacon && typeof navigator.sendBeacon === 'function') {
     const blob = new Blob([body], { type: 'application/json' });
@@ -128,6 +153,7 @@ export function trackActivityEvent(event: ActivityEventPayload): void {
     ...event,
     path: sanitizeActivityPath(event.path),
     session_id: event.session_id || getSessionId(),
+    visitor_id: event.visitor_id || getOrCreateVisitorId(),
   });
 
   if (queue.length >= 10) {
