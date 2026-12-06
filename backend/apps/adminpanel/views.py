@@ -2162,6 +2162,14 @@ class VideoViewSet(viewsets.ModelViewSet):
             qs = qs.filter(video_source_type=source_type)
         return qs
 
+    @action(detail=True, methods=['get'], url_path='diagnostics')
+    def diagnostics(self, request, pk=None):
+        video = self.get_object()
+        user_id = request.query_params.get('user')
+        from apps.content.management.commands.check_video_pipeline import run_video_pipeline_diagnostics
+        report = run_video_pipeline_diagnostics(video_id=str(video.id), user_id=user_id)
+        return Response(report, status=status.HTTP_200_OK)
+
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         serializer = self.get_serializer(instance)

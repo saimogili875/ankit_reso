@@ -58,3 +58,11 @@ When creating the R2 API token in Cloudflare Dashboard:
 
 - **Permissions**: **Object Read & Write**
 - **Scope**: Apply to both `adepteduverse-books` and `adepteduverse-public` (or account-wide R2 buckets).
+
+## Video pipeline checklist
+
+- **Worker bucket binding == `R2_BUCKET_NAME`**: `cloudflare-worker/wrangler.toml` `bucket_name` (`adepteduverse-books`) must match `R2_BUCKET_NAME` on Render web and workers.
+- **`VIDEO_STREAMING_SECRET` identical everywhere**: must be identical on Render web, Render workers, and the Cloudflare Worker (`wrangler secret put VIDEO_STREAMING_SECRET`).
+- **`VIDEO_STREAMING_DOMAIN` set**: configured on Render web and pointing to the deployed Cloudflare Worker.
+- **Video worker service running**: Render Celery `video` queue worker + `ffmpeg` active for HLS transcoding.
+- **Diagnose any lecture end-to-end**: `python manage.py check_video_pipeline --lecture <id>`

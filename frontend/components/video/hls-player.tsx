@@ -18,7 +18,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
-import { API_BASE } from '@/lib/config';
+import {
+  classifyHlsError,
+  classifyNativeVideoError,
+  createBoundedRetryScheduler,
+  VideoErrorDetails,
+} from './video-error-utils';
 
 export interface HlsPlayerProps {
   videoId?: string;
@@ -94,10 +99,42 @@ export function HlsVideoPlayer({
   const [isLoading, setIsLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<VideoErrorDetails | null>(null);
+  const reportedErrorVideosRef = useRef<Set<string>>(new Set());
 
   // Quality levels
   const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1); // -1 = Auto
+
+  const reportFinalErrorOnce = useCallback(
+    (details: VideoErrorDetails, message: string) => {
+      if (!videoId || reportedErrorVideosRef.current.has(videoId)) return;
+      reportedErrorVideosRef.current.add(videoId);
+      apiClient
+        .post(`/content/videos/${videoId}/stats/`, {
+          rebuffer_count: rebufferCountRef.current,
+          total_rebuffer_duration_ms: totalRebufferMsRef.current,
+          selected_quality:
+            selectedQuality === -1
+              ? 'Auto'
+              : `${qualityLevels.find((q) => q.index === selectedQuality)?.height}p`,
+          device_info: {
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+            screen: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : '',
+            error: {
+              kind: details.kind,
+              code: details.code,
+              httpStatus: details.httpStatus,
+              urlHost: details.urlHost,
+              urlExt: details.urlExt,
+              message,
+            },
+          },
+        })
+        .catch(() => {});
+    },
+    [videoId, selectedQuality, qualityLevels]
+  );
 
   // UI menu popovers
   const [isSpeedMenuOpen, setIsSpeedMenuOpen] = useState(false);
@@ -139,21 +176,33 @@ export function HlsVideoPlayer({
     [videoId, selectedQuality, qualityLevels]
   );
 
-  // 2. Report Progress to backend
+  // 2. Report Progress to backend (keep mutable props in refs so reportProgress identity stays stable)
+  const onProgressUpdateRef = useRef(onProgressUpdate);
+  const durationRef = useRef(duration);
+  const videoIdRef = useRef(videoId);
+  const lectureIdRef = useRef(lectureId);
+
+  useEffect(() => {
+    onProgressUpdateRef.current = onProgressUpdate;
+    durationRef.current = duration;
+    videoIdRef.current = videoId;
+    lectureIdRef.current = lectureId;
+  }, [onProgressUpdate, duration, videoId, lectureId]);
+
   const reportProgress = useCallback(
-    (forceKeepalive = false) => {
+    (_forceKeepalive = false) => {
       const vid = videoRef.current;
       if (!vid) return;
 
       const pos = Math.floor(vid.currentTime);
-      const totalDur = Math.floor(vid.duration || duration || 1);
+      const totalDur = Math.floor(vid.duration || durationRef.current || 1);
       const pct = Math.min(100, (pos / totalDur) * 100);
 
-      onProgressUpdate?.(pos, pos, pct);
+      onProgressUpdateRef.current?.(pos, pos, pct);
 
       const payload = {
-        video_id: videoId,
-        lecture_id: lectureId,
+        video_id: videoIdRef.current,
+        lecture_id: lectureIdRef.current,
         last_position_seconds: pos,
         watched_seconds: pos,
         completion_percent: Math.round(pct * 10) / 10,
@@ -162,7 +211,7 @@ export function HlsVideoPlayer({
 
       apiClient.post('/progress/video/', payload).catch(() => {});
     },
-    [videoId, lectureId, duration, onProgressUpdate]
+    []
   );
 
   // 3. Periodic Progress Saver (every 30s while playing - cuts DB write load by 50% while preserving accuracy via pause/seek/visibility handlers)
@@ -243,9 +292,12 @@ export function HlsVideoPlayer({
 
     const controller = new AbortController();
     const { signal } = controller;
+    const retryScheduler = createBoundedRetryScheduler();
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     setIsLoading(true);
     setErrorMsg(null);
+    setErrorDetails(null);
     loadStartTimeRef.current = Date.now();
     firstFrameReportedRef.current = false;
 
@@ -290,7 +342,10 @@ export function HlsVideoPlayer({
             } catch {}
           }
           if (signal.aborted) return;
-          setErrorMsg('Failed to load video stream. Please check your connection or retry.');
+          const classified = classifyNativeVideoError(video.error?.code, urlToPlay, null);
+          setErrorMsg(classified.message);
+          setErrorDetails(classified.details);
+          reportFinalErrorOnce(classified.details, classified.message);
           setIsLoading(false);
         },
         { once: true, signal }
@@ -336,51 +391,59 @@ export function HlsVideoPlayer({
       });
 
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              if (data.response && data.response.code === 403) {
-                setErrorMsg('Playback token expired. Please refresh the page to obtain a fresh token.');
-              } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                hls.destroy();
-                hlsRef.current = null;
-                attachNativeVideo(activeManifestUrl);
-              } else {
+        if (!data.fatal || signal.aborted) return;
+        const httpStatus = (data.response as { code?: number } | undefined)?.code ?? null;
+        const errUrl = (data as { url?: string; context?: { url?: string } }).url || data.context?.url || activeManifestUrl;
+        const classified = classifyHlsError(data.type, data.details, httpStatus, errUrl);
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && httpStatus !== 403 && httpStatus !== 404) {
+          const delayMs = retryScheduler.nextDelayMs();
+          if (delayMs !== null) {
+            retryTimer = setTimeout(() => {
+              if (!signal.aborted && hlsRef.current === hls) {
                 hls.startLoad();
               }
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              hls.destroy();
-              if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                hlsRef.current = null;
-                attachNativeVideo(activeManifestUrl);
-              } else {
-                setErrorMsg('A fatal playback error occurred. Please try again.');
-              }
-              break;
+            }, delayMs);
+            return;
           }
         }
+
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          const delayMs = retryScheduler.nextDelayMs();
+          if (delayMs !== null) {
+            hls.recoverMediaError();
+            return;
+          }
+        }
+
+        hls.destroy();
+        hlsRef.current = null;
+        setErrorMsg(classified.message);
+        setErrorDetails(classified.details);
+        reportFinalErrorOnce(classified.details, classified.message);
+        setIsLoading(false);
       });
     } else if (!isHlsStream || video.canPlayType('application/vnd.apple.mpegurl')) {
       // Direct MP4/WebM presigned playback OR native Safari iOS HLS playback
       attachNativeVideo(activeManifestUrl);
     } else {
+      const classified = classifyNativeVideoError(4, activeManifestUrl, null);
       setErrorMsg('Your browser does not support HLS video streaming.');
+      setErrorDetails(classified.details);
+      reportFinalErrorOnce(classified.details, 'Your browser does not support HLS video streaming.');
       setIsLoading(false);
     }
 
     return () => {
       controller.abort();
+      if (retryTimer) clearTimeout(retryTimer);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
       video.removeAttribute('src');
     };
-  }, [activeManifestUrl, initialPositionSeconds, lectureId]);
+  }, [activeManifestUrl, initialPositionSeconds, lectureId, reportFinalErrorOnce]);
 
   const handleRetry = useCallback(async () => {
     setErrorMsg(null);
@@ -778,6 +841,16 @@ export function HlsVideoPlayer({
             <RefreshCw className="w-4 h-4" />
             Retry Playback
           </button>
+          {errorDetails && (
+            <details className="text-[11px] text-slate-400 max-w-md pt-1">
+              <summary className="cursor-pointer hover:text-slate-200 select-none">
+                Technical details
+              </summary>
+              <div className="mt-1.5 px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[10px] text-slate-300 select-all break-all">
+                kind={errorDetails.kind} | code={String(errorDetails.code)} | status={errorDetails.httpStatus ?? 'none'} | host={errorDetails.urlHost ?? 'none'} | ext={errorDetails.urlExt ?? 'none'} | videoId={videoId ?? 'none'}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
