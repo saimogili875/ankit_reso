@@ -692,15 +692,23 @@ class CourseViewSet(viewsets.ModelViewSet):
         clear_pricing_cache()
 
     def perform_update(self, serializer):
-        serializer.save()
+        old_cat_id = serializer.instance.category_id
+        course = serializer.save()
+        if str(course.category_id) != str(old_cat_id):
+            from apps.academics.ordering import renumber_courses_for_category
+            renumber_courses_for_category(old_cat_id)
+            renumber_courses_for_category(course.category_id)
         from apps.academics.pricing_views import clear_pricing_cache
         clear_pricing_cache()
 
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            old_cat_id = instance.category_id
             with transaction.atomic():
                 self.perform_destroy(instance)
+            from apps.academics.ordering import renumber_courses_for_category
+            renumber_courses_for_category(old_cat_id)
             from apps.academics.pricing_views import clear_pricing_cache
             clear_pricing_cache()
             return Response(status=status.HTTP_204_NO_CONTENT)

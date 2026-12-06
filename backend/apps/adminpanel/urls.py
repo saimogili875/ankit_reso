@@ -1,5 +1,11 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from apps.academics.pricing_views import (
+    CourseOrderingOverviewView,
+    MoveCategoryOrderingView,
+    MoveCourseOrderingView,
+    ReorderCoursesAndCategoriesView,
+)
 from .views import (
     OverviewView,
     OverviewTrendsView,
@@ -88,6 +94,10 @@ urlpatterns = [
     path('assets/abort/', AssetUploadAbortView.as_view(), name='admin-assets-abort'),
     path('storage-status/', StorageStatusView.as_view(), name='admin-storage-status'),
     path('landing-banner-settings/', LandingBannerSettingsView.as_view(), name='admin-landing-banner-settings'),
+    path('course-ordering/', CourseOrderingOverviewView.as_view(), name='admin-course-ordering'),
+    path('course-ordering/move-category/', MoveCategoryOrderingView.as_view(), name='admin-course-ordering-move-category'),
+    path('course-ordering/move-course/', MoveCourseOrderingView.as_view(), name='admin-course-ordering-move-course'),
+    path('course-ordering/reorder/', ReorderCoursesAndCategoriesView.as_view(), name='admin-course-ordering-reorder'),
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),
     path('overview/', OverviewView.as_view(), name='admin-overview'),
     path('options/', OptionsView.as_view(), name='admin-options'),
