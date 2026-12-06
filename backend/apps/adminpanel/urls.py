@@ -49,6 +49,13 @@ from .activity_views import (
     AdminActivityShortcutsView,
     AdminStudentTimelineView,
 )
+from .lead_views import (
+    AdminVisitorLeadDetailView,
+    AdminVisitorLeadExportView,
+    AdminVisitorLeadListView,
+    AdminVisitorLeadPurgeView,
+    AdminVisitorLeadSettingsView,
+)
 
 router = DefaultRouter()
 router.register('course-categories', CourseCategoryAdminViewSet, basename='admin-course-categories')
@@ -99,5 +106,10 @@ urlpatterns = [
     path('activity/students/', AdminActivityStudentsView.as_view(), name='admin-activity-students'),
     path('activity/shortcuts/', AdminActivityShortcutsView.as_view(), name='admin-activity-shortcuts'),
     path('activity/students/<uuid:user_id>/timeline/', AdminStudentTimelineView.as_view(), name='admin-activity-timeline'),
+    path('leads/settings/', AdminVisitorLeadSettingsView.as_view(), name='admin-leads-settings'),
+    path('leads/purge-expired/', AdminVisitorLeadPurgeView.as_view(), name='admin-leads-purge'),
+    path('leads/export/', AdminVisitorLeadExportView.as_view(), name='admin-leads-export'),
+    path('leads/<uuid:lead_id>/', AdminVisitorLeadDetailView.as_view(), name='admin-leads-detail'),
+    path('leads/', AdminVisitorLeadListView.as_view(), name='admin-leads-list'),
     path('', include(router.urls)),
 ]

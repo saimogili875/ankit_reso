@@ -4,7 +4,7 @@ from django.dispatch import receiver
 
 from apps.academics.models import AcademicClass
 from .class_linking import match_academic_class_for_book
-from .models import BookPackage, BookPackageItem, BookProduct
+from .models import BookOrder, BookPackage, BookPackageItem, BookProduct
 
 PUBLIC_PACKAGES_CACHE_KEY = 'books:packages:public:v1'
 
@@ -14,6 +14,12 @@ PUBLIC_PACKAGES_CACHE_KEY = 'books:packages:public:v1'
 @receiver([post_save, post_delete], sender=BookProduct)
 def _invalidate_public_packages_cache(sender, **kwargs):
     cache.delete(PUBLIC_PACKAGES_CACHE_KEY)
+
+
+@receiver(post_save, sender=BookOrder)
+def _link_visitor_leads_on_book_order(sender, instance, **kwargs):
+    from apps.accounts.lead_services import link_leads_for_book_order
+    link_leads_for_book_order(instance)
 
 
 @receiver(pre_save, sender=BookProduct)

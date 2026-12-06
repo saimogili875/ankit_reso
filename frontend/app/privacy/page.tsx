@@ -41,7 +41,7 @@ export default function PrivacyPage() {
             Data Protection &amp; Student Privacy
           </div>
           <h1 className="text-3xl md:text-4xl font-extrabold text-white mb-3">Privacy Policy</h1>
-          <p className="text-sm text-slate-400">Last updated: November 2024 • Strictly adhering to Indian Digital Personal Data Protection Act</p>
+          <p className="text-sm text-slate-400">Last updated: December 2026 • Strictly adhering to Indian Digital Personal Data Protection Act</p>
         </div>
 
         <div className="space-y-8 text-sm md:text-base leading-relaxed text-slate-300">
@@ -56,6 +56,7 @@ export default function PrivacyPage() {
               <li><strong>Academic Progress:</strong> Test scores, question attempts, lecture completion, and doubt submissions.</li>
               <li><strong>Learning Activity Telemetry:</strong> Authenticated page visits, book/course views, video plays, and test starts (collected only for logged-in students with analytics consent; URLs are stripped of query strings and personal identifiers, and telemetry is retained for up to 12 months).</li>
               <li><strong>Payment Records:</strong> Razorpay transaction IDs and order amounts (we do not store credit/debit card numbers or CVV).</li>
+              <li><strong>Visitor Inquiry &amp; Lead Details:</strong> Name, phone number, email address, optional class, city, and learning interest submitted with your explicit consent for free demo classes, offers, and book updates, along with a first-party visitor identifier cookie (`adept_vid`) and page source/UTM parameters.</li>
             </ul>
           </section>
 
@@ -90,14 +91,14 @@ export default function PrivacyPage() {
           <section className="bg-slate-900/60 p-6 rounded-2xl border border-slate-800">
             <h2 className="text-xl font-bold text-white mb-3">4. Security &amp; Storage</h2>
             <p>
-              Your data is stored securely on cloud infrastructure with encrypted TLS connections in transit and encrypted databases at rest. Access to administrative controls is restricted to authorized institute personnel.
+              Your data is stored securely on cloud infrastructure with encrypted TLS connections in transit and encrypted databases at rest. Access to administrative controls is restricted to authorized institute personnel. Visitor inquiry leads are retained for up to 365 days (configurable by the institute) unless you request earlier deletion or convert into a registered student/buyer account.
             </p>
           </section>
 
           <section className="bg-slate-900/60 p-6 rounded-2xl border border-slate-800">
             <h2 className="text-xl font-bold text-white mb-3">5. Contact Data Protection Desk</h2>
             <p className="mb-4">
-              To request data correction, account deletion, or revoke result consent, contact our support desk:
+              To request data correction, account deletion, visitor lead deletion (by phone or email), or to revoke result consent, contact our support desk:
             </p>
             <div className="flex flex-col sm:flex-row gap-4 text-slate-300">
               <div className="flex items-center gap-2">
