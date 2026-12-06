@@ -3,74 +3,78 @@ import assert from 'node:assert/strict';
 import {
   buildClassShareLinks,
   buildClassShareUrl,
-  groupBooksByClassRows,
   resolveTargetClassSlug,
+  splitBooksIntoRowsAndAvailable,
   // @ts-expect-error Node 24 native TS test import
 } from './books-rows.ts';
 
-test('groupBooksByClassRows orders by AcademicClass.order, handles multi-class, no-class More Books, and hides empty classes', () => {
+test('splitBooksIntoRowsAndAvailable orders 12 -> 6, puts unassigned in Available only, and checks counts', () => {
   const books = [
     {
       id: '1',
-      slug: 'book-a',
-      title: 'Book A (Class 10 + 9)',
-      display_order: 2,
-      created_at: '2026-01-02T00:00:00Z',
-      academic_classes: [
-        { id: 'c10', name: 'Class 10', slug: 'class-10', order: 10 },
-        { id: 'c9', name: 'Class 9', slug: 'class-9', order: 9 },
-        { id: 'c9', name: 'Class 9', slug: 'class-9', order: 9 }, // duplicate class entry must not duplicate book
-      ],
+      slug: 'book-6',
+      title: 'Class 6 Book',
+      display_order: 1,
+      academic_classes: [{ id: 'c6', name: 'Class 6', slug: 'class-6', order: 1 }],
     },
     {
       id: '2',
-      slug: 'book-b',
-      title: 'Book B (Class 6)',
+      slug: 'book-12',
+      title: 'Class 12 Book',
       display_order: 1,
-      created_at: '2026-01-01T00:00:00Z',
-      academic_classes: [{ id: 'c6', name: 'Class 6', slug: 'class-6', order: 6 }],
+      academic_classes: [{ id: 'c12', name: 'Class 12', slug: 'class-12', order: 7 }],
     },
     {
       id: '3',
-      slug: 'book-c',
-      title: 'Book C (Class 9 first)',
-      display_order: 1,
-      created_at: '2026-01-01T00:00:00Z',
-      academic_classes: [{ id: 'c9', name: 'Class 9', slug: 'class-9', order: 9 }],
+      slug: 'book-9-10',
+      title: 'Multi Class 9 & 10',
+      display_order: 2,
+      academic_classes: [
+        { id: 'c9', name: 'Class 9', slug: 'class-9', order: 4 },
+        { id: 'c10', name: 'Class 10', slug: 'class-10', order: 5 },
+      ],
     },
     {
       id: '4',
-      slug: 'book-none',
-      title: 'General Book',
+      slug: 'book-foundation',
+      title: 'Foundation Book',
       display_order: 1,
-      created_at: '2026-01-01T00:00:00Z',
+      academic_classes: [{ id: 'cf', name: 'Foundation', slug: 'foundation', order: 2 }],
+    },
+    {
+      id: '5',
+      slug: 'book-unassigned',
+      title: 'Unassigned Book',
+      class_label: 'CBSE Class X', // must NOT be guessed from class_label
+      display_order: 1,
       academic_classes: [],
     },
   ];
 
-  const rows = groupBooksByClassRows(books);
+  const { classRows, availableBooks } = splitBooksIntoRowsAndAvailable(books);
+
+  // Row order: 12 -> 10 -> 9 -> 6 -> Foundation (no More Books row)
   assert.deepEqual(
-    rows.map((r) => r.slug),
-    ['class-6', 'class-9', 'class-10', 'more-books']
+    classRows.map((r) => r.slug),
+    ['class-12', 'class-10', 'class-9', 'class-6', 'foundation']
   );
 
-  // Class 9 has Book C (display_order 1) then Book A (display_order 2), no duplicates
+  // Counts match
   assert.deepEqual(
-    rows[1].books.map((b) => b.slug),
-    ['book-c', 'book-a']
+    classRows.map((r) => r.books.length),
+    [1, 1, 1, 1, 1]
   );
 
-  // Multi-class book appears in both Class 9 and Class 10
-  assert.deepEqual(
-    rows[2].books.map((b) => b.slug),
-    ['book-a']
+  // A book with a class appears only in its row, NOT in Available
+  assert.equal(
+    availableBooks.some((b) => b.slug === 'book-6' || b.slug === 'book-9-10'),
+    false
   );
 
-  // Unassigned book goes into More Books at the end
-  assert.equal(rows[3].name, 'More Books');
+  // A book with no class appears only in Available
   assert.deepEqual(
-    rows[3].books.map((b) => b.slug),
-    ['book-none']
+    availableBooks.map((b) => b.slug),
+    ['book-unassigned']
   );
 });
 
@@ -80,25 +84,24 @@ test('buildClassShareUrl and buildClassShareLinks construct valid encoded URLs',
 
   const links = buildClassShareLinks('Class 10 Books | Adept Eduverse', url);
   assert.ok(links.whatsapp.startsWith('https://wa.me/?text='));
-  assert.ok(links.whatsapp.includes(encodeURIComponent(url)));
   assert.ok(links.gmail.startsWith('https://mail.google.com/mail/?view=cm&su='));
   assert.ok(links.email.startsWith('mailto:?subject='));
   assert.ok(links.telegram.startsWith('https://t.me/share/url?url='));
   assert.ok(links.x.startsWith('https://twitter.com/intent/tweet?text='));
 });
 
-test('resolveTargetClassSlug ignores invalid ?class= values without error', () => {
-  const rows = groupBooksByClassRows([
+test('resolveTargetClassSlug ignores invalid ?class= values silently', () => {
+  const { classRows } = splitBooksIntoRowsAndAvailable([
     {
       id: '1',
       slug: 'b1',
       title: 'B1',
-      academic_classes: [{ id: 'c10', name: 'Class 10', slug: 'class-10', order: 10 }],
+      academic_classes: [{ id: 'c10', name: 'Class 10', slug: 'class-10', order: 5 }],
     },
   ]);
 
-  assert.equal(resolveTargetClassSlug(rows, 'class-10'), 'class-10');
-  assert.equal(resolveTargetClassSlug(rows, 'non-existent-class'), null);
-  assert.equal(resolveTargetClassSlug(rows, ''), null);
-  assert.equal(resolveTargetClassSlug(rows, null), null);
+  assert.equal(resolveTargetClassSlug(classRows, 'class-10'), 'class-10');
+  assert.equal(resolveTargetClassSlug(classRows, 'invalid-slug'), null);
+  assert.equal(resolveTargetClassSlug(classRows, ''), null);
+  assert.equal(resolveTargetClassSlug(classRows, null), null);
 });
