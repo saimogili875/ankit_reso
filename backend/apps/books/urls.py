@@ -6,6 +6,7 @@ from .views import (
     BookProductDetailView,
     BookPackageListView,
     BookPackageDetailView,
+    LandingShowcasePublicView,
     BookOrderCreateView,
     BookOrderVerifyView,
     BookWebhookView,
@@ -20,6 +21,7 @@ urlpatterns = [
     path('all-classes/', BookAllClassesListView.as_view(), name='book-all-classes'),
     path('packages/', BookPackageListView.as_view(), name='book-package-list'),
     path('packages/<slug:slug>/', BookPackageDetailView.as_view(), name='book-package-detail'),
+    path('landing-showcase/', LandingShowcasePublicView.as_view(), name='book-landing-showcase'),
     
     # Orders & Checkout
     path('orders/', BookOrderCreateView.as_view(), name='book-order-create'),

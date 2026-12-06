@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.urls import path, include
+from apps.academics.home_courses_views import HomeCoursesPublicView
 from apps.accounts.lead_views import (
     LeadCaptureView,
     LeadConfigPublicView,
@@ -63,6 +64,7 @@ urlpatterns = [
     path('api/leads/', LeadCaptureView.as_view(), name='leads-capture'),
     path('api/academics/', include('apps.academics.urls')),
     path('api/pricing/', include('apps.academics.pricing_urls')),
+    path('api/home-courses/', HomeCoursesPublicView.as_view(), name='home-courses-public'),
     path('api/enrollment/', include('apps.academics.enrollment_urls')),
     path('api/content/', include('apps.content.urls')),
     path('api/courses/', CourseListView.as_view(), name='courses-list'),

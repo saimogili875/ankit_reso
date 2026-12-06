@@ -4,16 +4,20 @@ from django.dispatch import receiver
 
 from apps.academics.models import AcademicClass
 from .class_linking import match_academic_class_for_book
-from .models import BookOrder, BookPackage, BookPackageItem, BookProduct
+from .models import BookOrder, BookPackage, BookPackageItem, BookProduct, LandingShowcaseItem, LandingShowcaseSettings
 
 PUBLIC_PACKAGES_CACHE_KEY = 'books:packages:public:v1'
+PUBLIC_LANDING_SHOWCASE_CACHE_KEY = 'books:landing_showcase:public:v1'
 
 
 @receiver([post_save, post_delete], sender=BookPackage)
 @receiver([post_save, post_delete], sender=BookPackageItem)
 @receiver([post_save, post_delete], sender=BookProduct)
+@receiver([post_save, post_delete], sender=LandingShowcaseItem)
+@receiver([post_save, post_delete], sender=LandingShowcaseSettings)
 def _invalidate_public_packages_cache(sender, **kwargs):
     cache.delete(PUBLIC_PACKAGES_CACHE_KEY)
+    cache.delete(PUBLIC_LANDING_SHOWCASE_CACHE_KEY)
 
 
 @receiver(post_save, sender=BookOrder)

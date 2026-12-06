@@ -555,3 +555,103 @@ class CourseAddon(TimeStampedModel):
     def __str__(self):
         return f"{self.course.title}: {self.title} - ₹{self.price}"
 
+
+class HomeCoursesSettings(TimeStampedModel):
+    """
+    Singleton configuration for the home page 'Select Your Class' section.
+    """
+    badge = models.CharField(max_length=120, default='Interactive Class Curriculum Selector', blank=True)
+    heading = models.CharField(max_length=255, default='Select Your Class', blank=True)
+    description = models.TextField(
+        default='Every class is structured by Ankit Kumar (B.Tech Mechanical, IIT Kharagpur, 2019). Select your class below to see all included modules, problem banks, optional add-ons, and computed bundle savings.',
+        blank=True,
+    )
+    whatsapp_number = models.CharField(max_length=32, default='919382557693', blank=True)
+    whatsapp_message_template = models.CharField(
+        max_length=500,
+        default='Hi Ankit Sir, I want to enroll in {class_name} ({course_name}) for ₹{price}',
+        blank=True,
+    )
+    is_enabled = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'Home Courses Settings'
+        verbose_name_plural = 'Home Courses Settings'
+
+    @classmethod
+    def get_solo(cls):
+        obj = cls.objects.order_by('created_at').first()
+        if obj is None:
+            obj = cls.objects.create()
+        return obj
+
+    def __str__(self):
+        return f"HomeCoursesSettings(enabled={self.is_enabled})"
+
+
+class HomeCourseClass(TimeStampedModel):
+    """
+    Ordered AcademicClass tab displayed on the home page (1..n).
+    """
+    academic_class = models.OneToOneField(
+        AcademicClass,
+        on_delete=models.CASCADE,
+        related_name='home_course_class',
+    )
+    position = models.PositiveIntegerField(default=0, db_index=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+        verbose_name = 'Home Course Class'
+        verbose_name_plural = 'Home Course Classes'
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.position is None or self.position <= 0):
+            with transaction.atomic():
+                count = HomeCourseClass.objects.select_for_update().count()
+                self.position = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"#{self.position}: {self.academic_class.name}"
+
+
+class HomeCourse(TimeStampedModel):
+    """
+    Ordered Course entry inside a HomeCourseClass tab (1..n per class).
+    A Course can appear in multiple classes, each with its own position.
+    """
+    home_class = models.ForeignKey(
+        HomeCourseClass,
+        on_delete=models.CASCADE,
+        related_name='home_courses',
+    )
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.CASCADE,
+        related_name='home_entries',
+    )
+    position = models.PositiveIntegerField(default=0, db_index=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['home_class', 'course'], name='uniq_home_class_course'),
+        ]
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.position is None or self.position <= 0):
+            with transaction.atomic():
+                count = HomeCourse.objects.select_for_update().filter(home_class_id=self.home_class_id).count()
+                self.position = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.home_class.academic_class.name} #{self.position}: {self.course.title}"
+

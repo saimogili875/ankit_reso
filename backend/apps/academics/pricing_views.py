@@ -29,6 +29,8 @@ CACHE_TTL = 60  # seconds
 def clear_pricing_cache():
     cache.delete(PRICING_CACHE_KEY)
     cache.delete("pricing_cards_public")
+    from .home_courses_services import clear_home_courses_cache
+    clear_home_courses_cache()
 
 
 # ---------------------------------------------------------------------------
