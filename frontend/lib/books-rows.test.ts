@@ -44,8 +44,15 @@ test('splitBooksIntoRowsAndAvailable orders 12 -> 6, puts unassigned in Availabl
     {
       id: '5',
       slug: 'book-unassigned',
-      title: 'Unassigned Book',
-      class_label: 'CBSE Class X', // must NOT be guessed from class_label
+      title: 'General Aptitude Guide',
+      class_label: 'All Exams',
+      display_order: 1,
+      academic_classes: [],
+    },
+    {
+      id: '6',
+      slug: 'book-unlinked-13',
+      title: 'Advanced Calculus - Class XIII',
       display_order: 1,
       academic_classes: [],
     },
@@ -53,16 +60,16 @@ test('splitBooksIntoRowsAndAvailable orders 12 -> 6, puts unassigned in Availabl
 
   const { classRows, availableBooks } = splitBooksIntoRowsAndAvailable(books);
 
-  // Row order: 12 -> 10 -> 9 -> 6 -> Foundation (no More Books row)
+  // Row order: 13 (derived) -> 12 -> 10 -> 9 -> 6 -> Foundation
   assert.deepEqual(
     classRows.map((r) => r.slug),
-    ['class-12', 'class-10', 'class-9', 'class-6', 'foundation']
+    ['class-13', 'class-12', 'class-10', 'class-9', 'class-6', 'foundation']
   );
 
   // Counts match
   assert.deepEqual(
     classRows.map((r) => r.books.length),
-    [1, 1, 1, 1, 1]
+    [1, 1, 1, 1, 1, 1]
   );
 
   // A book with a class appears only in its row, NOT in Available
@@ -104,4 +111,22 @@ test('resolveTargetClassSlug ignores invalid ?class= values silently', () => {
   assert.equal(resolveTargetClassSlug(classRows, 'invalid-slug'), null);
   assert.equal(resolveTargetClassSlug(classRows, ''), null);
   assert.equal(resolveTargetClassSlug(classRows, null), null);
+});
+
+test('false-positive tokens (Plan C, Section D, Part 2, Vol. I, JEE Main 2025) stay in Available', () => {
+  const books = [
+    { id: 'c10', slug: 'c10', title: 'Class 10 Maths', academic_classes: [{ id: '10', name: 'Class 10', slug: 'class-10', order: 5 }] },
+    { id: 'fp1', slug: 'plan-c', title: 'Plan C', academic_classes: [] },
+    { id: 'fp2', slug: 'section-d', title: 'Section D', academic_classes: [] },
+    { id: 'fp3', slug: 'part-2', title: 'Part 2', academic_classes: [] },
+    { id: 'fp4', slug: 'vol-i', title: 'Vol. I', academic_classes: [] },
+    { id: 'fp5', slug: 'jee-2025', title: 'JEE Main 2025', academic_classes: [] },
+  ];
+
+  const { classRows, availableBooks } = splitBooksIntoRowsAndAvailable(books);
+  assert.deepEqual(classRows.map((r) => r.slug), ['class-10']);
+  assert.deepEqual(
+    availableBooks.map((b) => b.slug),
+    ['plan-c', 'section-d', 'part-2', 'vol-i', 'jee-2025']
+  );
 });

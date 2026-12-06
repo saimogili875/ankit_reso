@@ -956,6 +956,7 @@ class BookClassFilterTests(_DRFAPITestCase):
         self.book_unassigned = BookProduct.objects.create(
             slug='general-book',
             title='General Book',
+            class_label='All Exams',
             digital_price=Decimal('199.00'),
             hardcopy_price=Decimal('299.00'),
             pdf_key='books/pdfs/general.pdf',
@@ -1007,6 +1008,120 @@ class BookClassFilterTests(_DRFAPITestCase):
         )
         self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
         self.assertEqual([str(x) for x in res_create.data['academic_classes']], [str(self.class10.id)])
+
+    def test_dynamic_class_13_auto_link_and_move_on_change(self):
+        from apps.academics.models import AcademicClass
+
+        class13 = AcademicClass.objects.create(name='Class 13', slug='class-13', code='c13', order=13)
+        book = BookProduct.objects.create(
+            slug='class-13-physics',
+            title='Physics Mastery - Class XIII',
+            digital_price=Decimal('299.00'),
+            hardcopy_price=Decimal('399.00'),
+            pdf_key='books/pdfs/c13.pdf',
+            is_published=True,
+        )
+        # Auto-linked to Class 13 via post_save
+        self.assertEqual(list(book.academic_classes.values_list('id', flat=True)), [class13.id])
+
+        # Changing title moves auto-linked book to Class 9 and replaces old Class 13 link
+        book.title = 'Physics Mastery - Class 9'
+        book.save()
+        self.assertEqual(list(book.academic_classes.values_list('id', flat=True)), [self.class9.id])
+
+        # Admin changing class via API replaces old link with Class 10
+        self.client.force_authenticate(user=self.admin)
+        res_patch = self.client.patch(
+            f'/api/admin/books/products/{book.id}/',
+            {'academic_classes': [str(self.class10.id)]},
+            format='json',
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK, res_patch.data)
+        book.refresh_from_db()
+        self.assertEqual(list(book.academic_classes.values_list('id', flat=True)), [self.class10.id])
+
+    def test_false_positive_tokens_do_not_match_classes(self):
+        from apps.academics.models import AcademicClass
+        from apps.books.class_linking import match_academic_class_for_book
+
+        # Ensure classes 1..5 exist so any accidental parse of C=100, D=500, 2, I=1 would match if unguarded
+        for num in (1, 2, 3, 4, 5):
+            AcademicClass.objects.get_or_create(
+                slug=f'class-{num}',
+                defaults={'name': f'Class {num}', 'code': f'c{num}', 'order': num},
+            )
+
+        for title in ('Plan C', 'Section D', 'Part 2', 'Vol. I', 'JEE Main 2025'):
+            self.assertIsNone(
+                match_academic_class_for_book(title, '', AcademicClass.objects.all()),
+                f'Should not match: {title}',
+            )
+
+    def test_deliberately_unlinked_and_explicit_admin_classes(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Creating via admin API with explicit academic_classes keeps exact classes even if title says Class 9
+        res_create = self.client.post(
+            '/api/admin/books/products/',
+            {
+                'slug': 'explicit-class-override',
+                'title': 'Class 9 Science Guide',
+                'class_label': 'Class IX',
+                'digital_price': '199.00',
+                'hardcopy_price': '299.00',
+                'pdf_key': 'books/pdfs/explicit.pdf',
+                'is_published': True,
+                'academic_classes': [str(self.class10.id)],
+            },
+            format='json',
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED, res_create.data)
+        self.assertEqual([str(x) for x in res_create.data['academic_classes']], [str(self.class10.id)])
+
+        # 2. Admin deliberately clears academic_classes -> stays empty even on subsequent save()
+        book_id = res_create.data['id']
+        res_clear = self.client.patch(
+            f'/api/admin/books/products/{book_id}/',
+            {'academic_classes': []},
+            format='json',
+        )
+        self.assertEqual(res_clear.status_code, status.HTTP_200_OK, res_clear.data)
+        book = BookProduct.objects.get(id=book_id)
+        self.assertEqual(list(book.academic_classes.values_list('id', flat=True)), [])
+
+        # Re-saving without changing title/class_label does NOT re-link
+        book.is_featured = True
+        book.save()
+        book.refresh_from_db()
+        self.assertEqual(list(book.academic_classes.values_list('id', flat=True)), [])
+
+    def test_dry_run_book_classes_command_is_read_only(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        book = BookProduct.objects.create(
+            slug='unlinked-dry-run-test',
+            title='Foundation Maths',
+            class_label='',
+            digital_price=Decimal('149.00'),
+            hardcopy_price=Decimal('249.00'),
+            pdf_key='books/pdfs/dryrun.pdf',
+            is_published=True,
+        )
+        # Rename via queryset update so post_save does not auto-link, simulating a legacy unlinked row
+        BookProduct.objects.filter(id=book.id).update(title='Class 10 Dry Run Book')
+        book.refresh_from_db()
+        self.assertEqual(book.academic_classes.count(), 0)
+
+        out = StringIO()
+        call_command('dry_run_book_classes', stdout=out)
+        output = out.getvalue()
+        self.assertIn('Class 10 Dry Run Book', output)
+        self.assertIn('Class 10', output)
+
+        # Must remain unlinked in DB
+        book.refresh_from_db()
+        self.assertEqual(book.academic_classes.count(), 0)
 
 
 

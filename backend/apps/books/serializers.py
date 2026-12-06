@@ -127,6 +127,22 @@ class BookProductAdminSerializer(serializers.ModelSerializer):
     def get_has_pdf(self, obj):
         return bool(obj.pdf_key)
 
+    def create(self, validated_data):
+        has_explicit_classes = 'academic_classes' in validated_data
+        academic_classes = validated_data.pop('academic_classes', None)
+        instance = BookProduct(**validated_data)
+        if has_explicit_classes:
+            instance._skip_auto_class_link = True
+        instance.save()
+        if academic_classes is not None:
+            instance.academic_classes.set(academic_classes)
+        return instance
+
+    def update(self, instance, validated_data):
+        if 'academic_classes' in validated_data:
+            instance._skip_auto_class_link = True
+        return super().update(instance, validated_data)
+
     def validate(self, attrs):
         data = super().validate(attrs)
         # Digital safety check: if publishing as digital-only (no hardcopy) without a PDF attached, reject
@@ -173,6 +189,22 @@ class BookOrderCreateSerializer(serializers.Serializer):
 
     def validate_buyer_phone(self, value):
         return normalize_indian_phone(value)
+
+    def create(self, validated_data):
+        has_explicit_classes = 'academic_classes' in validated_data
+        academic_classes = validated_data.pop('academic_classes', None)
+        instance = BookProduct(**validated_data)
+        if has_explicit_classes:
+            instance._skip_auto_class_link = True
+        instance.save()
+        if academic_classes is not None:
+            instance.academic_classes.set(academic_classes)
+        return instance
+
+    def update(self, instance, validated_data):
+        if 'academic_classes' in validated_data:
+            instance._skip_auto_class_link = True
+        return super().update(instance, validated_data)
 
     def validate(self, attrs):
         order_format = attrs.get('format')

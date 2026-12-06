@@ -10,13 +10,67 @@ export interface BookClassRow {
 
 export type BookSortBy = 'featured' | 'price-low' | 'price-high' | 'discount';
 
+const ROMAN_VALUES: Record<string, number> = {
+  I: 1,
+  V: 5,
+  X: 10,
+  L: 50,
+  C: 100,
+  D: 500,
+  M: 1000,
+};
+const CANONICAL_ROMAN_RE = /^(?=[MDCLXVI])M*(C[MD]|D?C{0,3})(X[CL]|L?X{0,3})(I[XV]|V?I{0,3})$/;
+const CLASS_PREFIX_RE = /\b(?:class|std\.?)\s+([ivxlcdm]+|\d+)(?:st|nd|rd|th)?\b/i;
+const DISALLOWED_NUM_PREFIX_RE = /\b(?:part|vol\.?|volume|phase|paper|set|edition|plan|section|level|book)\s+$/i;
+const ARABIC_RE = /\b(\d+)(?:st|nd|rd|th)?\b/gi;
+const ROMAN_TOKEN_RE = /\b([IVXLCDM]+)\b/g;
+
+export function romanToInt(token?: string | null): number | null {
+  const upper = (token || '').trim().toUpperCase();
+  if (!upper || !CANONICAL_ROMAN_RE.test(upper)) return null;
+  let total = 0;
+  let prev = 0;
+  for (let i = upper.length - 1; i >= 0; i -= 1) {
+    const val = ROMAN_VALUES[upper[i]];
+    if (val < prev) total -= val;
+    else {
+      total += val;
+      prev = val;
+    }
+  }
+  return total > 0 ? total : null;
+}
+
 export function extractClassNumber(name?: string | null, slug?: string | null): number | null {
   for (const raw of [name, slug]) {
     if (!raw) continue;
-    const match = raw.match(/\d+/);
-    if (match) {
-      const n = parseInt(match[0], 10);
-      if (Number.isFinite(n)) return n;
+    const normalized = raw.replace(/-/g, ' ');
+    const prefixMatch = normalized.match(CLASS_PREFIX_RE);
+    if (prefixMatch) {
+      const val = prefixMatch[1];
+      if (/^\d+$/.test(val)) {
+        const n = parseInt(val, 10);
+        if (Number.isFinite(n) && n > 0) return n;
+      } else {
+        const r = romanToInt(val);
+        if (r !== null) return r;
+      }
+    }
+    for (const arabicMatch of normalized.matchAll(ARABIC_RE)) {
+      const rawNum = arabicMatch[1];
+      if (rawNum.length >= 4) continue;
+      const before = normalized.slice(0, arabicMatch.index ?? 0);
+      if (DISALLOWED_NUM_PREFIX_RE.test(before)) continue;
+      const n = parseInt(rawNum, 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    for (const romanMatch of normalized.matchAll(ROMAN_TOKEN_RE)) {
+      const tok = romanMatch[1];
+      if (tok === 'I') continue;
+      const before = normalized.slice(0, romanMatch.index ?? 0);
+      if (DISALLOWED_NUM_PREFIX_RE.test(before)) continue;
+      const r = romanToInt(tok);
+      if (r !== null) return r;
     }
   }
   return null;
@@ -60,6 +114,30 @@ export function splitBooksIntoRowsAndAvailable(
       : [];
 
     if (classes.length === 0) {
+      const derivedNum = extractClassNumber(book.title, book.class_label);
+      if (derivedNum !== null) {
+        const existingByNum = Array.from(rowMap.values()).find((r) => r.numericClass === derivedNum);
+        const slug = existingByNum ? existingByNum.slug : `class-${derivedNum}`;
+        const name = existingByNum ? existingByNum.name : `Class ${derivedNum}`;
+        let row = rowMap.get(slug);
+        if (!row) {
+          row = {
+            slug,
+            name,
+            order: derivedNum,
+            numericClass: derivedNum,
+            books: [],
+          };
+          rowMap.set(slug, row);
+          seenPerRow.set(slug, new Set());
+        }
+        const seen = seenPerRow.get(slug)!;
+        if (!seen.has(bookKey)) {
+          seen.add(bookKey);
+          row.books.push(book);
+        }
+        continue;
+      }
       if (!availableSeen.has(bookKey)) {
         availableSeen.add(bookKey);
         availableRaw.push(book);

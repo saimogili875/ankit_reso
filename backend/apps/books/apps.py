@@ -9,6 +9,7 @@ class BooksConfig(AppConfig):
     verbose_name = 'Books & Publications'
 
     def ready(self):
+        import apps.books.signals  # noqa: F401
         from django.conf import settings
         frontend_url = getattr(settings, 'FRONTEND_URL', '') or ''
         is_prod = not getattr(settings, 'DEBUG', True) or getattr(settings, 'ENVIRONMENT', '') == 'production'
