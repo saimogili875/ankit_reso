@@ -29,6 +29,7 @@ import {
   errMsg 
 } from '@/components/admin/ui';
 import { apiClient, ApiError } from '@/lib/api-client';
+import { AdminBookPackagesPanel } from '@/components/admin/books/AdminBookPackagesPanel';
 
 interface BookProductAdmin {
   id: number;
@@ -94,6 +95,7 @@ function BookThumbnail({ src, title }: { src?: string; title: string }) {
 
 export default function AdminBooksPage() {
   const { notice, success, error, clear } = useNotice();
+  const [activeTab, setActiveTab] = useState<'books' | 'packages'>('books');
   const [books, setBooks] = useState<BookProductAdmin[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -453,6 +455,41 @@ export default function AdminBooksPage() {
         }
       />
 
+      {/* Tabs: Books vs Book Packages */}
+      <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('books')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeTab === 'books'
+              ? 'bg-indigo-600 text-white'
+              : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+          }`}
+        >
+          Individual Books ({books.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('packages')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeTab === 'packages'
+              ? 'bg-amber-400 text-slate-950'
+              : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+          }`}
+        >
+          Book Packages
+        </button>
+      </div>
+
+      {activeTab === 'packages' ? (
+        <AdminBookPackagesPanel
+          existingBooks={books}
+          onRefreshBooks={fetchBooks}
+          onSuccess={success}
+          onError={error}
+        />
+      ) : (
+      <>
       {/* Books Table */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden shadow-sm">
         {loading && books.length === 0 ? (
@@ -961,6 +998,8 @@ export default function AdminBooksPage() {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -25,6 +25,7 @@ import {
   Send,
   AlertCircle,
   RefreshCw,
+  Package,
 } from 'lucide-react';
 import {
   BookPurchaseModal,
@@ -139,8 +140,25 @@ const OFFICIAL_BOOKS: BookItem[] = [
   },
 ];
 
+export interface BookPackageItemData {
+  id: number | string;
+  slug: string;
+  title: string;
+  description: string;
+  cover_image: string;
+  package_price: string | number;
+  gst_percent: string | number;
+  includes: string[];
+  original_total: string | number;
+  savings_amount: string | number;
+  savings_percent: number;
+  book_count: number;
+  books: BookItem[];
+}
+
 export default function BooksPage() {
   const [books, setBooks] = useState<BookItem[]>([]);
+  const [packages, setPackages] = useState<BookPackageItemData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<string>('all');
@@ -148,6 +166,7 @@ export default function BooksPage() {
   const [sortBy, setSortBy] = useState<'featured' | 'price-low' | 'price-high' | 'discount'>('featured');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalBook, setActiveModalBook] = useState<BookItem | null>(null);
+  const [activeModalPackage, setActiveModalPackage] = useState<BookPackageItemData | null>(null);
   const [modalFormat, setModalFormat] = useState<'DIGITAL' | 'HARDCOPY'>('DIGITAL');
   const [highlightedAlias, setHighlightedAlias] = useState<string | null>(null);
   const [highlightedClassSlug, setHighlightedClassSlug] = useState<string | null>(null);
@@ -257,11 +276,14 @@ export default function BooksPage() {
     setIsLoading(true);
     setFetchError(null);
     try {
-      const res = await fetch(buildApiUrl('/api/books/'), { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      const [booksRes, pkgRes] = await Promise.all([
+        fetch(buildApiUrl('/api/books/'), { cache: 'no-store' }),
+        fetch(buildApiUrl('/api/books/packages/'), { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (!booksRes.ok) {
+        throw new Error(`HTTP ${booksRes.status}`);
       }
-      const data = await res.json();
+      const data = await booksRes.json();
       const items: BookItem[] = Array.isArray(data) ? data : (data.results || []);
       const sanitized = items
         .filter((b) => b.slug !== 'adv-qb-10' && b.slug !== 'pyq-cbse-10')
@@ -270,6 +292,13 @@ export default function BooksPage() {
           cover_image: getBookCoverImage(b),
         }));
       setBooks(sanitized);
+
+      if (pkgRes && pkgRes.ok) {
+        const pkgData = await pkgRes.json();
+        setPackages(Array.isArray(pkgData) ? pkgData : (pkgData.results || []));
+      } else {
+        setPackages([]);
+      }
     } catch (err) {
       console.warn('Using seeded books catalog fallback:', err);
       setFetchError('Could not refresh live catalog; showing official fallback titles.');
@@ -575,6 +604,110 @@ export default function BooksPage() {
           </div>
         </div>
       </section>
+
+      {/* ====================================================================
+           PACKAGES ROW (BETWEEN TYPE FILTERS AND CLASS ROWS)
+           ==================================================================== */}
+      {!isLoading && packages.length > 0 && (
+        <section className="pt-10 pb-2 max-w-7xl mx-auto px-4 sm:px-8">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <Package className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                  Packages <span className="text-xs font-semibold text-slate-400 ml-1">({packages.length} {packages.length === 1 ? 'bundle' : 'bundles'})</span>
+                </h2>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-5 overflow-x-auto snap-x snap-mandatory pb-3 scrollbar-thin">
+            {packages.map((pkg) => {
+              const pkgPrice = Number(pkg.package_price || 0);
+              const origTotal = Number(pkg.original_total || 0);
+              return (
+                <div
+                  key={`pkg-${pkg.slug}`}
+                  className="w-[86vw] max-w-[350px] sm:w-[340px] shrink-0 snap-start rounded-3xl bg-[#0B1120] border border-slate-800 hover:border-amber-400/50 transition-all overflow-hidden flex flex-col shadow-xl"
+                >
+                  <Link href={`/books/package/${pkg.slug}`} className="block relative h-44 bg-slate-900 overflow-hidden">
+                    {pkg.cover_image ? (
+                      <Image
+                        src={pkg.cover_image}
+                        alt={pkg.title}
+                        fill
+                        unoptimized
+                        className="object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 to-slate-900 text-amber-400">
+                        <Package className="w-10 h-10 mb-1.5" />
+                        <span className="text-xs font-bold text-slate-300">{pkg.book_count} Books Bundle</span>
+                      </div>
+                    )}
+                    {pkg.savings_percent > 0 && (
+                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-500 text-slate-950 shadow">
+                        {pkg.savings_percent}% OFF
+                      </span>
+                    )}
+                    <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-950/80 text-amber-300 border border-amber-500/30">
+                      {pkg.book_count} {pkg.book_count === 1 ? 'Book' : 'Books'} Included
+                    </span>
+                  </Link>
+
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                    <div className="space-y-2.5">
+                      <Link href={`/books/package/${pkg.slug}`} className="block">
+                        <h3 className="text-base font-extrabold text-white hover:text-amber-300 transition-colors line-clamp-2">
+                          {pkg.title}
+                        </h3>
+                      </Link>
+                      {pkg.includes && pkg.includes.length > 0 && (
+                        <ul className="space-y-1">
+                          {pkg.includes.slice(0, 3).map((inc, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5 text-[11px] text-slate-300">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span className="line-clamp-1">{inc}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-black text-white">₹{pkgPrice}</span>
+                        {origTotal > pkgPrice && (
+                          <span className="text-xs text-slate-500 line-through">₹{origTotal}</span>
+                        )}
+                        <span className="text-[10px] text-slate-400 ml-auto">Digital PDF Bundle</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link
+                          href={`/books/package/${pkg.slug}`}
+                          className="py-2.5 px-3 rounded-xl text-xs font-bold text-center border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors"
+                        >
+                          View Bundle
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setActiveModalPackage(pkg)}
+                          className="py-2.5 px-3 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors"
+                        >
+                          Buy Package
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* ====================================================================
            CLASS-WISE BOOK ROWS & AVAILABLE UNASSIGNED SECTION
@@ -1217,6 +1350,25 @@ export default function BooksPage() {
           book={activeModalBook}
           initialFormat={modalFormat}
           onClose={() => setActiveModalBook(null)}
+        />
+      )}
+      {activeModalPackage && (
+        <BookPurchaseModal
+          book={{
+            id: String(activeModalPackage.id),
+            slug: activeModalPackage.slug,
+            title: activeModalPackage.title,
+            badge: `${activeModalPackage.book_count} Books Bundle`,
+            digital_price: activeModalPackage.package_price,
+            gst_percent: activeModalPackage.gst_percent,
+          }}
+          initialFormat="DIGITAL"
+          isPackage
+          packageBooks={(activeModalPackage.books || []).map((b) => ({
+            slug: b.slug || String(b.id),
+            title: b.title,
+          }))}
+          onClose={() => setActiveModalPackage(null)}
         />
       )}
     </div>

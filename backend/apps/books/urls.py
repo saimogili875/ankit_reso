@@ -3,6 +3,8 @@ from .views import (
     BookProductListView,
     BookClassListView,
     BookProductDetailView,
+    BookPackageListView,
+    BookPackageDetailView,
     BookOrderCreateView,
     BookOrderVerifyView,
     BookWebhookView,
@@ -14,6 +16,8 @@ urlpatterns = [
     # Catalog
     path('', BookProductListView.as_view(), name='book-list'),
     path('classes/', BookClassListView.as_view(), name='book-classes'),
+    path('packages/', BookPackageListView.as_view(), name='book-package-list'),
+    path('packages/<slug:slug>/', BookPackageDetailView.as_view(), name='book-package-detail'),
     
     # Orders & Checkout
     path('orders/', BookOrderCreateView.as_view(), name='book-order-create'),

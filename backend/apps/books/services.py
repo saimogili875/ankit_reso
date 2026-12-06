@@ -104,12 +104,12 @@ def finalize_book_order(order_or_id, payment_id: str, signature: Optional[str] =
     - Dispatches confirmation email (with raw token) and admin notification.
     - Returns (locked_order, raw_download_token).
     """
-    from .models import BookOrder, BookProduct
+    from .models import BookOrder, BookProduct, BookOrderEntitlement
     order_id = order_or_id.id if hasattr(order_or_id, 'id') else order_or_id
     raw_token = None
 
     with transaction.atomic():
-        locked = BookOrder.objects.select_for_update().select_related('product').get(id=order_id)
+        locked = BookOrder.objects.select_for_update().select_related('product', 'package').get(id=order_id)
 
         # Idempotency check: if already PAID, return without duplicating invoice, tokens, or stock
         if locked.status == BookOrder.Status.PAID:
@@ -117,8 +117,8 @@ def finalize_book_order(order_or_id, payment_id: str, signature: Optional[str] =
             return locked, cached_token
 
         is_out_of_stock = False
-        # Check hardcopy stock
-        if locked.format == BookOrder.Format.HARDCOPY:
+        # Check hardcopy stock (single physical book only; packages are digital-only)
+        if locked.format == BookOrder.Format.HARDCOPY and locked.product_id:
             if locked.product.stock_hardcopy is not None:
                 if locked.product.stock_hardcopy <= 0:
                     locked.admin_note = (locked.admin_note + "\nREFUND_REQUIRED: Out of stock at payment verification.").strip()
@@ -153,6 +153,37 @@ def finalize_book_order(order_or_id, payment_id: str, signature: Optional[str] =
                 locked.shipping_status = BookOrder.ShippingStatus.PENDING
 
             locked.save()
+
+            # Grant digital entitlements for every book in a package order (idempotent)
+            if locked.package_id:
+                snapshot = locked.package_books_snapshot or []
+                if snapshot:
+                    for entry in snapshot:
+                        book_id = entry.get('book_id')
+                        if not book_id:
+                            continue
+                        BookOrderEntitlement.objects.get_or_create(
+                            order=locked,
+                            book_id=book_id,
+                            defaults={
+                                'book_title_snapshot': entry.get('title') or '',
+                                'book_slug_snapshot': entry.get('slug') or '',
+                                'max_downloads': locked.max_downloads,
+                            },
+                        )
+                else:
+                    for item in locked.package.items.select_related('book').all():
+                        if not item.book.is_published:
+                            continue
+                        BookOrderEntitlement.objects.get_or_create(
+                            order=locked,
+                            book=item.book,
+                            defaults={
+                                'book_title_snapshot': item.book.title,
+                                'book_slug_snapshot': item.book.slug,
+                                'max_downloads': locked.max_downloads,
+                            },
+                        )
 
     if is_out_of_stock:
         raise ValidationError("Hard copy is currently out of stock. Order flagged for manual refund.")
@@ -433,7 +464,7 @@ def send_order_confirmation_email(order, raw_download_token: Optional[str] = Non
         return False
 
     try:
-        product_title = order.product.title
+        product_title = order.package.title if order.package_id else (order.product.title if order.product_id else 'Book Order')
         total_inr = f"₹{order.total_amount_paise / 100:.2f}"
         base_url = (getattr(settings, 'FRONTEND_URL', None) or 'https://adepteduverse.com').strip().rstrip('/')
         if not base_url:
@@ -579,14 +610,15 @@ def send_admin_order_notification(order) -> bool:
     try:
         from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'ANKIT JEE <no-reply@adepteduverse.com>')
         admin_email = getattr(settings, 'ORDER_NOTIFICATION_EMAIL', 'orders@adepteduverse.com')
-        subject = f"[New Book Order] {order.product.title} - {order.get_format_display()} - {order.buyer_name}"
+        item_title = order.package.title if order.package_id else (order.product.title if order.product_id else 'Book Order')
+        subject = f"[New Book Order] {item_title} - {order.get_format_display()} - {order.buyer_name}"
         total_inr = f"₹{order.total_amount_paise / 100:.2f}"
         
         body = f"""New Book Order Received!
 
 Order ID: {order.public_id}
 Invoice No: {order.invoice_number}
-Product: {order.product.title}
+Product: {item_title}
 Format: {order.get_format_display()}
 Amount: {total_inr}
 Payment ID: {order.razorpay_payment_id}

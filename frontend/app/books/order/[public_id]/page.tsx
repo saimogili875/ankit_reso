@@ -14,8 +14,21 @@ import {
 } from 'lucide-react';
 import { buildApiUrl } from '@/lib/api-client';
 
+interface OrderEntitlement {
+  book_id: string;
+  book_slug: string;
+  book_title: string;
+  download_count: number;
+  max_downloads: number;
+  can_download: boolean;
+  download_url?: string | null;
+}
+
 interface OrderDetail {
   public_id: string;
+  is_package?: boolean;
+  package_slug?: string | null;
+  entitlements?: OrderEntitlement[];
   product_title: string;
   product_slug: string;
   product_cover_image?: string;
@@ -59,7 +72,9 @@ export default function BookOrderReceiptPage() {
       try {
         setLoading(true);
         setError(null);
-        const res = await fetch(buildApiUrl(`/api/books/orders/${publicId}/`), { cache: 'no-store' });
+        const token = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token') : null;
+        const query = token ? `?token=${encodeURIComponent(token)}` : '';
+        const res = await fetch(buildApiUrl(`/api/books/orders/${publicId}/${query}`), { cache: 'no-store' });
         if (!res.ok) {
           throw new Error('Order not found or link has expired.');
         }
@@ -212,7 +227,37 @@ export default function BookOrderReceiptPage() {
                 <Download className="w-4 h-4 text-indigo-400" /> Digital PDF Delivery
               </div>
 
-              {order.status === 'PAID' && order.can_download && order.download_url ? (
+              {order.status === 'PAID' && order.is_package && order.entitlements && order.entitlements.length > 0 ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-300">
+                    Your package books are unlocked below. Click any book to download its PDF.
+                  </p>
+                  <div className="space-y-2">
+                    {order.entitlements.map((ent) => (
+                      <div key={ent.book_id} className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
+                        <div>
+                          <div className="text-xs font-bold text-white">{ent.book_title}</div>
+                          <div className="text-[11px] text-slate-400">
+                            Downloads remaining: {Math.max(0, ent.max_downloads - ent.download_count)} of {ent.max_downloads}
+                          </div>
+                        </div>
+                        {ent.can_download && ent.download_url ? (
+                          <a
+                            href={buildApiUrl(ent.download_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs bg-[#2B2FB8] hover:bg-indigo-700 text-white shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Download PDF
+                          </a>
+                        ) : (
+                          <span className="text-[11px] text-amber-400 font-semibold">Link expired or limit reached</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : order.status === 'PAID' && order.can_download && order.download_url ? (
                 <div className="space-y-3">
                   <p className="text-xs text-slate-300">
                     Your digital book is ready for secure download. Click below to save the PDF directly to your device.

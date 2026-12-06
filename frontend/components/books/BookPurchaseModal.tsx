@@ -98,15 +98,23 @@ export function isBookMatch(book: BookItem, target: string): boolean {
 interface BookPurchaseModalProps {
   book: BookItem | null;
   initialFormat?: 'DIGITAL' | 'HARDCOPY' | 'digital' | 'hardcopy';
+  isPackage?: boolean;
+  packageBooks?: Array<{ slug: string; title: string }>;
   onClose: () => void;
 }
 
 export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
   book,
   initialFormat = 'DIGITAL',
+  isPackage = false,
+  packageBooks = [],
   onClose,
 }) => {
-  const normalizedInitial = String(initialFormat).toUpperCase() === 'HARDCOPY' ? 'HARDCOPY' : 'DIGITAL';
+  const normalizedInitial = isPackage
+    ? 'DIGITAL'
+    : String(initialFormat).toUpperCase() === 'HARDCOPY'
+      ? 'HARDCOPY'
+      : 'DIGITAL';
   const [format, setFormat] = useState<'DIGITAL' | 'HARDCOPY'>(normalizedInitial);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -203,7 +211,7 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
           ...orderHeaders,
         },
         body: JSON.stringify({
-          product_slug: bookSlug,
+          ...(isPackage ? { package_slug: bookSlug } : { product_slug: bookSlug }),
           format,
           buyer_name: fullName.trim(),
           buyer_phone: cleanPhone.slice(-10),
@@ -282,8 +290,9 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
         format: verifyData.format,
         invoiceNumber: verifyData.invoice_number,
         downloadUrl: verifyData.download_url ? buildApiUrl(verifyData.download_url) : null,
+        downloadToken: verifyData.download_token || null,
         paymentId: paymentResponse.razorpay_payment_id,
-      });
+      } as typeof successData & { downloadToken?: string | null });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Payment process failed. Please try again.';
       setErrorMessage(msg);
@@ -339,7 +348,39 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                 </p>
               </div>
 
-              {successData.format === 'DIGITAL' && successData.downloadUrl ? (
+              {successData.format === 'DIGITAL' && isPackage && packageBooks.length > 0 ? (
+                <div className="p-5 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 space-y-3 text-left">
+                  <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                    Your package is unlocked! Download each included book below:
+                  </p>
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {packageBooks.map((pb) => {
+                      const token = (successData as { downloadToken?: string | null }).downloadToken;
+                      const href = token
+                        ? buildApiUrl(`/api/books/orders/${successData.orderPublicId}/download/?token=${token}&book=${pb.slug}`)
+                        : null;
+                      return (
+                        <div key={pb.slug} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-indigo-100 dark:border-slate-800">
+                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{pb.title}</span>
+                          {href && (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[#2B2FB8] hover:bg-indigo-700 text-white shrink-0"
+                            >
+                              <Download className="w-3.5 h-3.5" /> PDF
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Links are valid for 7 days (up to 5 downloads per book). A copy has also been sent to <strong>{email}</strong>.
+                  </p>
+                </div>
+              ) : successData.format === 'DIGITAL' && successData.downloadUrl ? (
                 <div className="p-5 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 space-y-3">
                   <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
                     Your digital edition is ready! Click below to download your secure PDF:
@@ -393,7 +434,7 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-2">
                   Select Format
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className={`grid ${isPackage ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
                   <button
                     type="button"
                     onClick={() => setFormat('DIGITAL')}
@@ -419,14 +460,15 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setFormat('HARDCOPY')}
-                    className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'HARDCOPY'
-                        ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
-                        : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                  >
+                  {!isPackage && (
+                    <button
+                      type="button"
+                      onClick={() => setFormat('HARDCOPY')}
+                      className={`p-3.5 rounded-2xl border text-left transition-all relative ${format === 'HARDCOPY'
+                          ? 'border-[#2B2FB8] bg-indigo-50/50 dark:bg-indigo-950/30 ring-2 ring-[#2B2FB8]/20'
+                          : 'border-[#E3E7EE] dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                    >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                         <Truck className="w-3.5 h-3.5 text-indigo-600" /> Hard Copy
@@ -443,6 +485,7 @@ export const BookPurchaseModal: React.FC<BookPurchaseModalProps> = ({
                       Printed Book Delivery
                     </span>
                   </button>
+                  )}
                 </div>
               </div>
 
