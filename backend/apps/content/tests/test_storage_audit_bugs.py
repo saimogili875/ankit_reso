@@ -498,9 +498,14 @@ class StorageAuditBugTests(APITestCase):
             )
         self.assertEqual(r_comp.status_code, status.HTTP_200_OK)
         self.assertEqual(r_comp.data['status'], 'QUEUED')
-        self.assertIn('warning', r_comp.data)
+        self.assertIn('Could not enqueue transcoding job', r_comp.data['warning'])
         lecture.refresh_from_db()
         self.assertEqual(str(lecture.video_id), vid2_id)
+        vid2_obj = Video.objects.get(id=vid2_id)
+        self.assertEqual(
+            vid2_obj.error_message,
+            'Could not enqueue transcoding job; use Reprocess once the worker is running.',
+        )
 
         # 4. AdminLectureSerializer.get_video includes status, processing_progress, error_message, hls_ready
         ser_video = AdminLectureSerializer(lecture).data['video']
@@ -574,24 +579,32 @@ class StorageAuditBugTests(APITestCase):
         r_out = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
         self.assertEqual(r_out.status_code, status.HTTP_403_FORBIDDEN)
 
-        # 2. Enrolled student sees processing state while QUEUED, plus direct R2 fallback_url
+        # 2. Enrolled student sees processing state while QUEUED, and fallback_url is None (even for .mp4 or .mkv)
         self.client.force_authenticate(user=enrolled_student)
-        with patch.object(
-            storage_service.provider,
-            'generate_presigned_url',
-            return_value='https://r2.example.com/originals/e2e_lec.mp4?response-content-type=video%2Fmp4',
-        ) as mock_presign:
-            r_proc = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        r_proc = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
         self.assertEqual(r_proc.status_code, status.HTTP_200_OK)
         self.assertEqual(r_proc.data['playback_state'], 'processing')
         self.assertIsNone(r_proc.data['manifest_url'])
-        self.assertEqual(
-            r_proc.data['fallback_url'],
-            'https://r2.example.com/originals/e2e_lec.mp4?response-content-type=video%2Fmp4',
-        )
-        mock_presign.assert_called_once_with(
-            'originals/e2e_lec.mp4', expiration=3600, content_type='video/mp4'
-        )
+        self.assertIsNone(r_proc.data['fallback_url'])
+
+        # 2b. QUEUED .mkv also returns fallback_url is None
+        vid.original_key = 'originals/e2e_lec.mkv'
+        vid.save()
+        r_mkv_queued = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_mkv_queued.status_code, status.HTTP_200_OK)
+        self.assertEqual(r_mkv_queued.data['playback_state'], 'processing')
+        self.assertIsNone(r_mkv_queued.data['fallback_url'])
+
+        # 2c. READY .mkv without HLS must still return fallback_url is None
+        vid.status = Video.Status.READY
+        vid.save()
+        r_mkv_ready = self.client.get(f'/api/content/lectures/{lecture.id}/playback/')
+        self.assertEqual(r_mkv_ready.status_code, status.HTTP_200_OK)
+        self.assertIsNone(r_mkv_ready.data['fallback_url'])
+
+        # Restore .mp4 for remaining checks
+        vid.original_key = 'originals/e2e_lec.mp4'
+        vid.save()
 
         # 3. READY with HLS + VIDEO_STREAMING_DOMAIN -> ready + master.m3u8
         vid.status = Video.Status.READY
@@ -667,3 +680,33 @@ class StorageAuditBugTests(APITestCase):
                 format='json',
             )
         self.assertEqual(r_comp.status_code, status.HTTP_200_OK, r_comp.data)
+
+    def test_reap_stuck_video_processing_jobs_matches_null_hls_and_excludes_null_original(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.content.tasks import reap_stuck_video_processing_jobs
+
+        old_time = timezone.now() - timedelta(minutes=45)
+        stuck_null_hls = Video.objects.create(
+            title='Stuck Null HLS',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            status=Video.Status.QUEUED,
+            original_key='originals/stuck.mkv',
+            hls_manifest_key=None,
+        )
+        stuck_no_orig = Video.objects.create(
+            title='Stuck No Orig',
+            video_source_type=Video.VideoSourceType.CLOUD,
+            status=Video.Status.QUEUED,
+            original_key=None,
+            hls_manifest_key=None,
+        )
+        Video.objects.filter(id__in=[stuck_null_hls.id, stuck_no_orig.id]).update(updated_at=old_time)
+
+        with patch('apps.content.tasks.transcode_video_hls_task.delay') as mock_delay:
+            res = reap_stuck_video_processing_jobs()
+
+        self.assertIn('Reaped 1 stuck video jobs', res)
+        mock_delay.assert_called_once_with(str(stuck_null_hls.id))
+        stuck_null_hls.refresh_from_db()
+        self.assertEqual(stuck_null_hls.error_message, 'Automatically recovered after processing timeout.')

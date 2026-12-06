@@ -283,9 +283,14 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
     setIsLoadingPlayback(true);
     try {
       const res = await apiClient.get<LecturePlaybackPayload>(`/content/lectures/${lec.id}/playback/`);
+      const isPendingProcessing =
+        res.playback_state === 'processing' ||
+        res.status === 'QUEUED' ||
+        res.status === 'UPLOADED' ||
+        res.status === 'PROCESSING';
       setPlayback({
         ...res,
-        manifest_url: res.manifest_url || res.fallback_url,
+        manifest_url: res.manifest_url || (!isPendingProcessing ? res.fallback_url : undefined),
       });
     } catch (err) {
       setFeedback({ type: 'error', message: err instanceof ApiError ? err.message : 'Could not load video.' });

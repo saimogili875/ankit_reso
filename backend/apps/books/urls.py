@@ -1,7 +1,11 @@
 from django.urls import path, re_path
 from .views import (
     BookProductListView,
+    BookClassListView,
+    BookAllClassesListView,
     BookProductDetailView,
+    BookPackageListView,
+    BookPackageDetailView,
     BookOrderCreateView,
     BookOrderVerifyView,
     BookWebhookView,
@@ -12,6 +16,10 @@ from .views import (
 urlpatterns = [
     # Catalog
     path('', BookProductListView.as_view(), name='book-list'),
+    path('classes/', BookClassListView.as_view(), name='book-classes'),
+    path('all-classes/', BookAllClassesListView.as_view(), name='book-all-classes'),
+    path('packages/', BookPackageListView.as_view(), name='book-package-list'),
+    path('packages/<slug:slug>/', BookPackageDetailView.as_view(), name='book-package-detail'),
     
     # Orders & Checkout
     path('orders/', BookOrderCreateView.as_view(), name='book-order-create'),

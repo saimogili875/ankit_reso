@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('academics', '0022_coursecategory_access_label_and_more'),
+        ('academics', '0023_renumber_category_course_ordering'),
     ]
 
     operations = [

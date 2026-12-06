@@ -6,12 +6,16 @@ import { useRouter } from 'next/navigation';
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
+  FileSpreadsheet,
   Loader2,
+  Printer,
   Search,
   Users,
+  X,
 } from 'lucide-react';
-import { apiClient, ApiError } from '@/lib/api-client';
+import { apiClient, ApiError, buildApiUrl } from '@/lib/api-client';
 import { asList } from '@/lib/api-utils';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +32,7 @@ interface StudentRow {
   phone_number?: string;
   phone_masked: string;
   last_login?: string | null;
+  ip_address?: string;
   academic_class: string;
   is_active: boolean;
   date_joined: string;
@@ -72,6 +77,14 @@ export default function AdminStudentsDirectoryPage() {
   const [courses, setCourses] = useState<CourseOption[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
 
+  const [groupByClass, setGroupByClass] = useState(false);
+  const [showExportPreview, setShowExportPreview] = useState(false);
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewCols, setPreviewCols] = useState<Array<{ key: string; label: string }>>([]);
+  const [previewRows, setPreviewRows] = useState<Array<Record<string, string>>>([]);
+  const [previewCount, setPreviewCount] = useState(0);
+
   useEffect(() => {
     Promise.all([
       apiClient.get<CourseOption[]>('/admin/courses/').catch(() => []),
@@ -115,6 +128,56 @@ export default function AdminStudentsDirectoryPage() {
 
   const totalPages = Math.max(1, Math.ceil(totalCount / 25));
 
+  const buildFilterQuery = useCallback(
+    (extra: Record<string, string> = {}) => {
+      const qs = new URLSearchParams();
+      if (search.trim()) qs.set('search', search.trim());
+      if (courseFilter) qs.set('course', courseFilter);
+      if (classFilter) qs.set('class', classFilter);
+      if (enrolledFilter) qs.set('enrolled', enrolledFilter);
+      if (activeFilter) qs.set('active', activeFilter);
+      Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
+      return qs.toString();
+    },
+    [search, courseFilter, classFilter, enrolledFilter, activeFilter]
+  );
+
+  const loadExportPreview = useCallback(
+    async (targetPage = previewPage) => {
+      setPreviewLoading(true);
+      try {
+        const query = buildFilterQuery({ page: String(targetPage) });
+        const res = await apiClient.get<{
+          columns: Array<{ key: string; label: string }>;
+          results: Array<Record<string, string>>;
+          count: number;
+        }>(`/admin/students/export-preview/?${query}`);
+        setPreviewCols(res.columns || []);
+        setPreviewRows(res.results || []);
+        setPreviewCount(res.count || 0);
+      } catch (err) {
+        setErrorMsg(err instanceof ApiError ? err.message : 'Failed to load export preview.');
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [buildFilterQuery, previewPage]
+  );
+
+  useEffect(() => {
+    if (showExportPreview) {
+      loadExportPreview(previewPage);
+    }
+  }, [showExportPreview, previewPage, loadExportPreview]);
+
+  const xlsxUrl = buildApiUrl(
+    `/api/admin/students/export/?${buildFilterQuery({
+      file_format: 'xlsx',
+      group_by_class: groupByClass ? '1' : '0',
+    })}`
+  );
+  const csvUrl = buildApiUrl(`/api/admin/students/export/?${buildFilterQuery({ file_format: 'csv' })}`);
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -126,9 +189,55 @@ export default function AdminStudentsDirectoryPage() {
             Search by name, email, phone, or Student ID (ANK26-XXXXXX). Click a student to open their workspace.
           </p>
         </div>
-        <Badge variant="slate" className="text-xs px-3 py-1">
-          {totalCount} total students
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900 border border-slate-800 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input
+              type="checkbox"
+              checked={groupByClass}
+              onChange={(e) => setGroupByClass(e.target.checked)}
+              className="rounded border-slate-700"
+            />
+            One sheet per class
+          </label>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setPreviewPage(1);
+              setShowExportPreview(true);
+            }}
+            className="border-slate-700 text-slate-200 h-8 text-xs"
+          >
+            <Eye className="w-3.5 h-3.5 mr-1" /> Preview
+          </Button>
+          <a
+            href={xlsxUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> Download Excel
+          </a>
+          <a
+            href={csvUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+          >
+            <Download className="w-3.5 h-3.5" /> Download CSV
+          </a>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => window.print()}
+            className="border-slate-700 text-slate-200 h-8 text-xs"
+          >
+            <Printer className="w-3.5 h-3.5 mr-1" /> Print
+          </Button>
+          <Badge variant="slate" className="text-xs px-3 py-1">
+            {totalCount} total students
+          </Badge>
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -234,6 +343,7 @@ export default function AdminStudentsDirectoryPage() {
                   <th className="px-4 py-3 font-semibold">Contact (Email &amp; Phone)</th>
                   <th className="px-4 py-3 font-semibold">Courses</th>
                   <th className="px-4 py-3 font-semibold">Last Login</th>
+                  <th className="px-4 py-3 font-semibold">IP Address</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Workspace</th>
                 </tr>
@@ -269,6 +379,9 @@ export default function AdminStudentsDirectoryPage() {
                     </td>
                     <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
                       {s.last_login ? new Date(s.last_login).toLocaleString() : 'Never'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                      {s.ip_address || '—'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge variant={s.is_active ? 'emerald' : 'rose'}>
@@ -317,6 +430,86 @@ export default function AdminStudentsDirectoryPage() {
           </div>
         </div>
       </Card>
+
+      {/* Export Preview Panel (matches exact export columns and rows) */}
+      {showExportPreview && (
+        <Card className="bg-slate-900 border-slate-800 overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                Export Preview ({previewCount} matching students)
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Showing exact columns and rows that will be written to Excel / CSV.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowExportPreview(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {previewLoading ? (
+            <div className="p-8 text-center text-xs text-slate-400">
+              <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-400" /> Loading preview...
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-[420px]">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead className="bg-slate-950 text-slate-300 sticky top-0">
+                  <tr>
+                    {previewCols.map((c) => (
+                      <th key={c.key} className="px-3 py-2 border-b border-slate-800 whitespace-nowrap font-bold">
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {previewRows.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-slate-800/30">
+                      {previewCols.map((c) => (
+                        <td key={c.key} className="px-3 py-2 text-slate-200 whitespace-nowrap">
+                          {row[c.key] || '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="px-4 py-2.5 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+            <span>
+              Page {previewPage} of {Math.max(1, Math.ceil(previewCount / 25))}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={previewPage <= 1 || previewLoading}
+                onClick={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                className="border-slate-800 text-slate-200 h-7 px-2"
+              >
+                Prev
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={previewPage * 25 >= previewCount || previewLoading}
+                onClick={() => setPreviewPage((p) => p + 1)}
+                className="border-slate-800 text-slate-200 h-7 px-2"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

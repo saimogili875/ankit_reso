@@ -331,10 +331,19 @@ export function HlsVideoPlayer({
           if (lectureId && !autoRetriedRef.current) {
             autoRetriedRef.current = true;
             try {
-              const refreshed = await apiClient.get<{ manifest_url?: string; fallback_url?: string }>(
-                `/content/lectures/${lectureId}/playback/`
-              );
-              const freshUrl = refreshed.manifest_url || refreshed.fallback_url;
+              const refreshed = await apiClient.get<{
+                manifest_url?: string;
+                fallback_url?: string;
+                status?: string;
+                playback_state?: string;
+              }>(`/content/lectures/${lectureId}/playback/`);
+              const isPendingProcessing =
+                refreshed.playback_state === 'processing' ||
+                refreshed.status === 'QUEUED' ||
+                refreshed.status === 'UPLOADED' ||
+                refreshed.status === 'PROCESSING';
+              const freshUrl =
+                refreshed.manifest_url || (!isPendingProcessing ? refreshed.fallback_url : undefined);
               if (freshUrl && freshUrl !== urlToPlay && !signal.aborted) {
                 setActiveManifestUrl(freshUrl);
                 return;
@@ -450,10 +459,18 @@ export function HlsVideoPlayer({
     autoRetriedRef.current = false;
     if (lectureId) {
       try {
-        const data = await apiClient.get<{ manifest_url?: string; fallback_url?: string }>(
-          `/content/lectures/${lectureId}/playback/`
-        );
-        const freshUrl = data.manifest_url || data.fallback_url;
+        const data = await apiClient.get<{
+          manifest_url?: string;
+          fallback_url?: string;
+          status?: string;
+          playback_state?: string;
+        }>(`/content/lectures/${lectureId}/playback/`);
+        const isPendingProcessing =
+          data.playback_state === 'processing' ||
+          data.status === 'QUEUED' ||
+          data.status === 'UPLOADED' ||
+          data.status === 'PROCESSING';
+        const freshUrl = data.manifest_url || (!isPendingProcessing ? data.fallback_url : undefined);
         if (freshUrl) {
           if (freshUrl.includes('.m3u8') && hlsRef.current) {
             hlsRef.current.loadSource(freshUrl);

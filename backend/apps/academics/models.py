@@ -127,8 +127,15 @@ class Course(TimeStampedModel):
 
     def save(self, *args, **kwargs):
         from decimal import Decimal
+        from django.db import transaction
         price_val = Decimal(str(self.price or 0))
         self.is_free = price_val <= Decimal('0')
+        if self._state.adding and (self.display_order is None or self.display_order <= 0):
+            with transaction.atomic():
+                count = Course.objects.select_for_update().filter(category_id=self.category_id).count()
+                self.display_order = count + 1
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -466,6 +473,16 @@ class CourseCategory(TimeStampedModel):
     class Meta:
         ordering = ['order', 'created_at']
         verbose_name_plural = "Course Categories"
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.order is None or self.order <= 0):
+            with transaction.atomic():
+                count = CourseCategory.objects.select_for_update().count()
+                self.order = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.name} [{self.slug}]"

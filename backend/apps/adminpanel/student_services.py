@@ -7,7 +7,7 @@ from django.db.models.functions import Coalesce
 
 from apps.academics.models import Course, Enrollment
 from apps.accounts.clerk_sync import revoke_clerk_session
-from apps.accounts.models import AdminAuditLog, User
+from apps.accounts.models import ActivityEvent, AdminAuditLog, ConsentRecord, User
 from apps.progress.models import DPPAttempt, VideoProgress
 from apps.tests.models import TestAttempt
 
@@ -107,6 +107,16 @@ def get_students_queryset(params):
                     output_field=IntegerField(),
                 ),
                 Value(0),
+            ),
+            ann_last_ip=Subquery(
+                ActivityEvent.objects.filter(user_id=OuterRef('pk'), ip_address__isnull=False)
+                .order_by('-created_at')
+                .values('ip_address')[:1]
+            ),
+            ann_consent_ip=Subquery(
+                ConsentRecord.objects.filter(user_id=OuterRef('pk'), ip_address__isnull=False)
+                .order_by('-timestamp')
+                .values('ip_address')[:1]
             ),
         )
     )

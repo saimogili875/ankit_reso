@@ -7,6 +7,8 @@ import 'katex/dist/katex.min.css';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 import { AuthProvider } from '@/hooks/use-auth';
 import { ThemeProvider } from '@/providers/theme-provider';
+import { VisitorLeadPopup } from '@/components/leads/VisitorLeadPopup';
+import { ActivityTrackerProvider } from '@/components/activity/ActivityTrackerProvider';
 
 const inter = localFont({
   src: [
@@ -79,8 +81,10 @@ export default function RootLayout({
           }}
         >
           <AuthProvider>
+            <ActivityTrackerProvider />
             <ThemeProvider>
               <DashboardShell>{children}</DashboardShell>
+              <VisitorLeadPopup />
             </ThemeProvider>
           </AuthProvider>
         </ClerkProvider>

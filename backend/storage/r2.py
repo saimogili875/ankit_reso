@@ -283,6 +283,8 @@ class R2StorageClient:
         if not raw_url:
             return ""
         url = str(raw_url).strip()
+        if not url:
+            return ""
         public_base = (getattr(settings, 'R2_PUBLIC_URL', '') or self.public_url or '').rstrip('/')
         if not public_base:
             return url
@@ -301,6 +303,8 @@ class R2StorageClient:
                         key = key[len(b_name) + 1:]
                         break
                 return f"{public_base}/{key}"
+        if "://" not in url and not url.startswith(("/", "data:", "blob:")):
+            return f"{public_base}/{url.lstrip('/')}"
         return url
 
     def delete_object(self, object_key: str, bucket: Optional[str] = None) -> dict:

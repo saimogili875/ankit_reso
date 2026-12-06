@@ -1,5 +1,10 @@
 from django.contrib import admin
 from django.urls import path, include
+from apps.accounts.lead_views import (
+    LeadCaptureView,
+    LeadConfigPublicView,
+    LeadDeleteRequestView,
+)
 from django.conf import settings
 from django.conf.urls.static import static
 from drf_spectacular.views import (
@@ -53,6 +58,9 @@ urlpatterns = [
 
     # Application API endpoints
     path('api/auth/', include('apps.accounts.urls')),
+    path('api/leads/config/', LeadConfigPublicView.as_view(), name='leads-config'),
+    path('api/leads/delete-request/', LeadDeleteRequestView.as_view(), name='leads-delete-request'),
+    path('api/leads/', LeadCaptureView.as_view(), name='leads-capture'),
     path('api/academics/', include('apps.academics.urls')),
     path('api/pricing/', include('apps.academics.pricing_urls')),
     path('api/enrollment/', include('apps.academics.enrollment_urls')),

@@ -12,6 +12,12 @@ from .chapter_order_views import (
     AdminReorderChapterContentView,
     AdminReorderChaptersView,
 )
+from apps.academics.pricing_views import (
+    CourseOrderingOverviewView,
+    MoveCategoryOrderingView,
+    MoveCourseOrderingView,
+    ReorderCoursesAndCategoriesView,
+)
 from .views import (
     OverviewView,
     OverviewTrendsView,
@@ -55,6 +61,18 @@ from apps.academics.pricing_views import (
     CourseFeatureAdminViewSet,
     CourseAddonAdminViewSet,
     PricingCardAdminViewSet,
+)
+from .activity_views import (
+    AdminActivityStudentsView,
+    AdminActivityShortcutsView,
+    AdminStudentTimelineView,
+)
+from .lead_views import (
+    AdminVisitorLeadDetailView,
+    AdminVisitorLeadExportView,
+    AdminVisitorLeadListView,
+    AdminVisitorLeadPurgeView,
+    AdminVisitorLeadSettingsView,
 )
 
 router = DefaultRouter()
@@ -100,6 +118,10 @@ urlpatterns = [
     path('assets/abort/', AssetUploadAbortView.as_view(), name='admin-assets-abort'),
     path('storage-status/', StorageStatusView.as_view(), name='admin-storage-status'),
     path('landing-banner-settings/', LandingBannerSettingsView.as_view(), name='admin-landing-banner-settings'),
+    path('course-ordering/', CourseOrderingOverviewView.as_view(), name='admin-course-ordering'),
+    path('course-ordering/move-category/', MoveCategoryOrderingView.as_view(), name='admin-course-ordering-move-category'),
+    path('course-ordering/move-course/', MoveCourseOrderingView.as_view(), name='admin-course-ordering-move-course'),
+    path('course-ordering/reorder/', ReorderCoursesAndCategoriesView.as_view(), name='admin-course-ordering-reorder'),
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),
     path('overview/', OverviewView.as_view(), name='admin-overview'),
     path('options/', OptionsView.as_view(), name='admin-options'),
@@ -113,5 +135,13 @@ urlpatterns = [
     path('chapter-ordering/cleanup/apply/', AdminCleanupApplyView.as_view(), name='admin-chapter-cleanup-apply'),
     path('chapter-ordering/cleanup/undo/', AdminCleanupUndoView.as_view(), name='admin-chapter-cleanup-undo'),
     path('chapter-ordering/', AdminChapterOrderingOverviewView.as_view(), name='admin-chapter-ordering'),
+    path('activity/students/', AdminActivityStudentsView.as_view(), name='admin-activity-students'),
+    path('activity/shortcuts/', AdminActivityShortcutsView.as_view(), name='admin-activity-shortcuts'),
+    path('activity/students/<uuid:user_id>/timeline/', AdminStudentTimelineView.as_view(), name='admin-activity-timeline'),
+    path('leads/settings/', AdminVisitorLeadSettingsView.as_view(), name='admin-leads-settings'),
+    path('leads/purge-expired/', AdminVisitorLeadPurgeView.as_view(), name='admin-leads-purge'),
+    path('leads/export/', AdminVisitorLeadExportView.as_view(), name='admin-leads-export'),
+    path('leads/<uuid:lead_id>/', AdminVisitorLeadDetailView.as_view(), name='admin-leads-detail'),
+    path('leads/', AdminVisitorLeadListView.as_view(), name='admin-leads-list'),
     path('', include(router.urls)),
 ]

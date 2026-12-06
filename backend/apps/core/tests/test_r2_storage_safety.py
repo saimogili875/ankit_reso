@@ -369,3 +369,41 @@ class R2StorageSafetyTests(TestCase):
         json_output = out_json.getvalue()
         self.assertIn('Bad Book', json_output)
         self.assertIn('cover_image', json_output)
+
+    @override_settings(R2_PUBLIC_URL='https://pub-test.r2.dev')
+    def test_normalize_public_url_handles_bare_keys_and_existing_urls(self):
+        from storage.r2 import R2StorageClient
+
+        provider = R2StorageClient(public_url='https://pub-test.r2.dev')
+
+        self.assertEqual(
+            provider.normalize_public_url('images/books/abc_cover.jpg'),
+            'https://pub-test.r2.dev/images/books/abc_cover.jpg',
+        )
+        self.assertEqual(
+            provider.normalize_public_url('https://cdn.example.com/images/books/abc.jpg'),
+            'https://cdn.example.com/images/books/abc.jpg',
+        )
+        self.assertEqual(
+            provider.normalize_public_url('/media/books/abc.jpg'),
+            '/media/books/abc.jpg',
+        )
+        self.assertEqual(
+            provider.normalize_public_url('data:image/png;base64,AAA'),
+            'data:image/png;base64,AAA',
+        )
+        self.assertEqual(
+            provider.normalize_public_url('blob:https://example.com/123'),
+            'blob:https://example.com/123',
+        )
+        self.assertEqual(
+            provider.normalize_public_url('https://bucket.r2.cloudflarestorage.com/images/books/x.webp'),
+            'https://pub-test.r2.dev/images/books/x.webp',
+        )
+
+        with override_settings(R2_PUBLIC_URL=''):
+            empty_provider = R2StorageClient(public_url='')
+            self.assertEqual(
+                empty_provider.normalize_public_url('images/books/abc_cover.jpg'),
+                'images/books/abc_cover.jpg',
+            )

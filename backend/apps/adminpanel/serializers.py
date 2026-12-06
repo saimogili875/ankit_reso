@@ -27,28 +27,22 @@ from apps.analytics.models import RankPredictor
 
 def extract_youtube_id(value: str) -> str:
     """
-    Extracts an 11-character YouTube video ID from various YouTube URL formats
+    Extracts an 11-character YouTube video ID from YouTube URLs (up to 500 chars)
     or validates an existing 11-character ID.
     """
     if not value:
         return ""
-    val = value.strip()
+    val = value.strip()[:500]
     if len(val) == 11 and re.match(r'^[a-zA-Z0-9_-]{11}$', val):
         return val
 
-    # Match common YouTube URL patterns:
-    # - https://www.youtube.com/watch?v=VIDEO_ID
-    # - https://youtu.be/VIDEO_ID
-    # - https://www.youtube.com/embed/VIDEO_ID
-    # - https://www.youtube.com/shorts/VIDEO_ID
-    # - https://www.youtube.com/v/VIDEO_ID
-    pattern = r'(?:v=|\/youtu\.be\/|\/embed\/|\/shorts\/|\/v\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)'
+    pattern = r'(?:v=|\/youtu\.be\/|youtu\.be\/|\/embed\/|\/shorts\/|\/live\/|\/video\/|\/v\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)'
     match = re.search(pattern, val)
     if match:
         return match.group(1)
 
     raise serializers.ValidationError(
-        "Invalid YouTube video ID or URL. Please provide an 11-character ID or standard YouTube URL."
+        "Invalid YouTube video ID or URL. Please provide a valid YouTube URL (up to 500 chars)."
     )
 
 
@@ -1622,13 +1616,15 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     overall_accuracy = serializers.SerializerMethodField()
     target_exam = serializers.CharField(source='student_profile.target_exam', read_only=True)
     target_year = serializers.IntegerField(source='student_profile.target_year', read_only=True)
+    ip_address = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'student_code', 'email', 'email_masked', 'username', 'full_name',
             'first_name', 'last_name', 'phone_number', 'phone_masked', 'academic_class',
-            'is_active', 'is_verified', 'last_login', 'date_joined', 'target_exam', 'target_year',
+            'is_active', 'is_verified', 'last_login', 'date_joined', 'ip_address',
+            'target_exam', 'target_year',
             'enrolled_courses', 'test_attempts_count', 'dpp_attempts_count',
             'completed_videos_count', 'overall_accuracy'
         ]
@@ -1649,6 +1645,12 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     def get_phone_masked(self, obj):
         from .student_services import mask_phone
         return mask_phone(obj.phone_number or obj.phone or '')
+
+    def get_ip_address(self, obj):
+        ip = getattr(obj, 'ann_last_ip', None) or getattr(obj, 'ann_consent_ip', None)
+        if ip:
+            return str(ip)
+        return ''
 
     def get_enrolled_courses(self, obj):
         prefetched = getattr(obj, 'prefetched_active_enrollments', None)

@@ -146,7 +146,8 @@ class CourseCategoryAdminViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         instance.delete()
-        clear_pricing_cache()
+        from .ordering import renumber_all_categories
+        renumber_all_categories()
 
 
 # Backward compatibility alias
@@ -195,3 +196,132 @@ class CourseAddonAdminViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         instance.delete()
         clear_pricing_cache()
+
+
+def build_course_ordering_payload():
+    categories = list(
+        CourseCategory.objects.prefetch_related('courses')
+        .order_by('order', 'created_at', 'id')
+    )
+    serialized_cats = []
+    for cat in categories:
+        cat_courses = sorted(
+            cat.courses.all(),
+            key=lambda c: (c.display_order, c.created_at, str(c.id)),
+        )
+        published_count = sum(1 for c in cat_courses if c.is_published)
+        serialized_cats.append({
+            'id': str(cat.id),
+            'name': cat.name,
+            'slug': cat.slug,
+            'order': cat.order,
+            'is_published': cat.is_published,
+            'highlight_price': cat.highlight_price,
+            'published_courses_count': published_count,
+            'courses': [
+                {
+                    'id': str(c.id),
+                    'title': c.title,
+                    'slug': c.slug,
+                    'price': str(c.price),
+                    'original_price': str(c.original_price) if c.original_price is not None else None,
+                    'is_published': c.is_published,
+                    'display_order': c.display_order,
+                    'category': str(c.category_id) if c.category_id else None,
+                }
+                for c in cat_courses
+            ],
+        })
+
+    uncategorized = list(
+        Course.objects.filter(category__isnull=True).order_by('display_order', 'created_at', 'id')
+    )
+    return {
+        'categories': serialized_cats,
+        'uncategorized_courses': [
+            {
+                'id': str(c.id),
+                'title': c.title,
+                'slug': c.slug,
+                'price': str(c.price),
+                'is_published': c.is_published,
+                'display_order': c.display_order,
+            }
+            for c in uncategorized
+        ],
+    }
+
+
+class CourseOrderingOverviewView(APIView):
+    """
+    GET /api/admin-panel/course-ordering/
+    Returns all categories (1..n) with their courses (1..n) and uncategorized courses.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        return Response(build_course_ordering_payload())
+
+
+class MoveCategoryOrderingView(APIView):
+    """
+    POST /api/admin-panel/course-ordering/move-category/
+    Payload: { category_id, position }
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        from .ordering import move_category
+        category_id = request.data.get('category_id')
+        raw_pos = request.data.get('position')
+        if not category_id:
+            return Response({'error': 'category_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            position = int(raw_pos)
+        except (TypeError, ValueError):
+            return Response({'error': 'position must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        move_category(str(category_id), position)
+        return Response(build_course_ordering_payload())
+
+
+class MoveCourseOrderingView(APIView):
+    """
+    POST /api/admin-panel/course-ordering/move-course/
+    Payload: { course_id, position?, target_category_id? }
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        from .ordering import move_course
+        course_id = request.data.get('course_id')
+        if not course_id:
+            return Response({'error': 'course_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_pos = request.data.get('position')
+        position = None
+        if raw_pos is not None and raw_pos != '':
+            try:
+                position = int(raw_pos)
+            except (TypeError, ValueError):
+                return Response({'error': 'position must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_cat_id = request.data.get('target_category_id')
+        move_course(str(course_id), target_position=position, target_category_id=target_cat_id)
+        return Response(build_course_ordering_payload())
+
+
+class ReorderCoursesAndCategoriesView(APIView):
+    """
+    POST /api/admin-panel/course-ordering/reorder/
+    Payload: { category_ids: [...], courses_by_category?: {...}, confirm_empty?: bool }
+    """
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        from .ordering import reorder_all
+        category_ids = request.data.get('category_ids')
+        courses_by_category = request.data.get('courses_by_category')
+        confirm_empty = bool(request.data.get('confirm_empty', False))
+        reorder_all(category_ids, courses_by_category=courses_by_category, confirm_empty=confirm_empty)
+        return Response(build_course_ordering_payload())
