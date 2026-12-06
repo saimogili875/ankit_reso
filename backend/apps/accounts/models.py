@@ -347,7 +347,9 @@ class ActivityEvent(models.Model):
         LOGIN = 'LOGIN', 'Login'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='activity_events')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='activity_events')
+    visitor_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    order_public_id = models.UUIDField(null=True, blank=True, db_index=True)
     session_id = models.CharField(max_length=128, blank=True, default='')
     event_type = models.CharField(max_length=40, choices=EventType.choices)
     path = models.CharField(max_length=500, blank=True, default='')
@@ -364,6 +366,7 @@ class ActivityEvent(models.Model):
         indexes = [
             models.Index(fields=['user', 'created_at'], name='act_evt_user_created_idx'),
             models.Index(fields=['event_type', 'created_at'], name='act_evt_type_created_idx'),
+            models.Index(fields=['visitor_id', 'created_at'], name='act_evt_visitor_created_idx'),
         ]
 
     def __str__(self):

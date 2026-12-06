@@ -23,7 +23,7 @@ from .views import (
     AccountDeleteView,
     SelectCourseView,
 )
-from .activity_views import ActivityBatchIngestView, ActivityConsentView
+from .activity_views import ActivityBatchIngestView, GuestActivityBatchIngestView, ActivityConsentView
 
 urlpatterns = [
     # System & CSRF
@@ -33,6 +33,7 @@ urlpatterns = [
     re_path(r'^me/?$', CurrentUserView.as_view(), name='current-user'),
     re_path(r'^me/consent/?$', ActivityConsentView.as_view(), name='activity-consent'),
     re_path(r'^activity/batch/?$', ActivityBatchIngestView.as_view(), name='activity-batch'),
+    re_path(r'^activity/guest-batch/?$', GuestActivityBatchIngestView.as_view(), name='activity-guest-batch'),
     re_path(r'^select-course/?$', SelectCourseView.as_view(), name='select-course'),
     re_path(r'^me/export-data/?$', AccountDataExportView.as_view(), name='account-export-data'),
     re_path(r'^me/delete-account/?$', AccountDeleteView.as_view(), name='account-delete'),

@@ -65,6 +65,12 @@ class BookGuestCheckoutTests(TestCase):
             role=User.Role.STUDENT,
         )
 
+        from apps.academics.models import AcademicClass
+        self.default_class, _ = AcademicClass.objects.get_or_create(
+            slug='class-10',
+            defaults={'name': 'Class 10', 'code': 'c10', 'order': 5},
+        )
+
     def test_catalog_list_excludes_pdf_key(self):
         """Public catalog must NEVER leak private pdf_key."""
         res = self.client.get('/api/books/')
@@ -100,6 +106,7 @@ class BookGuestCheckoutTests(TestCase):
 
         payload = {
             'product_slug': self.book.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'DIGITAL',
             'buyer_name': 'Aarav Sharma',
             'buyer_phone': '9876543210',
@@ -149,6 +156,7 @@ class BookGuestCheckoutTests(TestCase):
         # Valid payload
         good_payload = {
             'product_slug': self.book.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'HARDCOPY',
             'buyer_name': 'Rohan Gupta',
             'buyer_phone': '9123456789',
@@ -166,6 +174,7 @@ class BookGuestCheckoutTests(TestCase):
         """Validates phone number format strictly (10-digit Indian mobile starting with 6-9)."""
         payload = {
             'product_slug': self.book.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'DIGITAL',
             'buyer_name': 'Test User',
             'buyer_phone': '12345',  # invalid
@@ -191,6 +200,7 @@ class BookGuestCheckoutTests(TestCase):
         for i in range(5):
             payload = {
                 'product_slug': self.book.slug,
+                'academic_class_id': str(self.default_class.id),
                 'format': 'DIGITAL',
                 'buyer_name': f'Buyer {i}',
                 'buyer_phone': f'987654321{i}',
@@ -207,6 +217,7 @@ class BookGuestCheckoutTests(TestCase):
         # 6th request from the same IP -> throttled with 429
         payload_6 = {
             'product_slug': self.book.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'DIGITAL',
             'buyer_name': 'Buyer 6',
             'buyer_phone': '9876543299',
@@ -234,6 +245,7 @@ class BookGuestCheckoutTests(TestCase):
         for i in range(3):
             payload = {
                 'product_slug': self.book.slug,
+                'academic_class_id': str(self.default_class.id),
                 'format': 'DIGITAL',
                 'buyer_name': f'Same Phone Buyer {i}',
                 'buyer_phone': same_phone,
@@ -251,6 +263,7 @@ class BookGuestCheckoutTests(TestCase):
         # 4th attempt with same phone -> 429
         payload_4 = {
             'product_slug': self.book.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'DIGITAL',
             'buyer_name': 'Same Phone Buyer 4',
             'buyer_phone': same_phone,
@@ -798,6 +811,7 @@ class BookGuestCheckoutTests(TestCase):
 
         payload = {
             'product_slug': book_no_pdf.slug,
+            'academic_class_id': str(self.default_class.id),
             'format': 'DIGITAL',
             'buyer_name': 'Test Buyer',
             'buyer_phone': '+919876543210',
@@ -914,6 +928,7 @@ class BookGuestCheckoutTests(TestCase):
                 '/api/books/orders/',
                 {
                     'product_slug': book.slug,
+                    'academic_class_id': str(self.default_class.id),
                     'format': 'DIGITAL',
                     'buyer_name': 'Student Zero',
                     'buyer_email': 'zero@example.com',
@@ -1238,6 +1253,7 @@ class BookPackageTests(APITestCase):
             '/api/books/orders/',
             {
                 'package_slug': 'class-10-bundle',
+                'academic_class_id': str(self.class10.id),
                 'format': 'DIGITAL',
                 'buyer_name': 'Aarav',
                 'buyer_phone': '9876543210',

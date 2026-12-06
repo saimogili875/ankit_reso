@@ -82,9 +82,69 @@ class ActivityBatchIngestView(APIView):
             to_create.append(
                 ActivityEvent(
                     user=user,
+                    visitor_id=str(item.get('visitor_id') or '')[:64],
                     session_id=str(item.get('session_id') or '')[:128],
                     event_type=event_type,
                     path=sanitize_activity_path(item.get('path') or '/'),
+                    entity_type=str(item.get('entity_type') or '')[:50],
+                    entity_id=str(item.get('entity_id') or '')[:128],
+                    metadata=sanitize_metadata(item.get('metadata')),
+                    device_browser=device_browser,
+                    ip_address=ip,
+                )
+            )
+
+        if to_create:
+            ActivityEvent.objects.bulk_create(to_create)
+
+        return Response({'accepted': len(to_create)}, status=status.HTTP_201_CREATED)
+
+
+class GuestActivityBatchIngestView(APIView):
+    """
+    POST /api/auth/activity/guest-batch/
+    Accepts anonymous visitor_id (first-party cookie) page views on /books, book detail,
+    package detail, and checkout interactions. Ignores bots and never stores PII in URLs.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        if request.user.is_authenticated and (
+            request.user.role != User.Role.STUDENT or request.user.is_staff or request.user.is_superuser
+        ):
+            return Response({'accepted': 0, 'ignored': 'non_student'}, status=status.HTTP_200_OK)
+
+        ua = str(request.META.get('HTTP_USER_AGENT') or '')
+        if BOT_UA_RE.search(ua):
+            return Response({'accepted': 0, 'ignored': 'bot'}, status=status.HTTP_200_OK)
+
+        visitor_id = str(request.data.get('visitor_id') or '').strip()[:64]
+        raw_events = request.data.get('events')
+        if not visitor_id or not isinstance(raw_events, list):
+            return Response({'error': 'visitor_id and events list are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        ip = _get_client_ip(request)
+        device_browser = ua[:255]
+        linked_user = request.user if request.user.is_authenticated else None
+
+        to_create = []
+        for item in raw_events[:25]:
+            if not isinstance(item, dict):
+                continue
+            event_type = str(item.get('event_type') or 'BOOK_VIEW').upper().strip()
+            if event_type not in ALLOWED_EVENT_TYPES:
+                event_type = ActivityEvent.EventType.BOOK_VIEW
+            clean_path = sanitize_activity_path(item.get('path') or '/books')
+            if not clean_path.startswith('/books'):
+                continue
+
+            to_create.append(
+                ActivityEvent(
+                    user=linked_user,
+                    visitor_id=str(item.get('visitor_id') or visitor_id)[:64],
+                    session_id=str(item.get('session_id') or '')[:128],
+                    event_type=event_type,
+                    path=clean_path,
                     entity_type=str(item.get('entity_type') or '')[:50],
                     entity_id=str(item.get('entity_id') or '')[:128],
                     metadata=sanitize_metadata(item.get('metadata')),

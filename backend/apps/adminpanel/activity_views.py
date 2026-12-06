@@ -31,7 +31,19 @@ def _parse_date(val: str):
 def _build_student_timeline(student: User, date_from=None, date_to=None) -> list[dict]:
     items = []
 
-    evt_qs = ActivityEvent.objects.filter(user=student)
+    order_qs = BookOrder.objects.filter(
+        Q(user=student) | Q(buyer_email__iexact=student.email)
+    ).select_related('product', 'package')
+    order_public_ids = list(order_qs.values_list('public_id', flat=True))
+    order_visitor_ids = [vid for vid in order_qs.values_list('visitor_id', flat=True) if vid]
+
+    evt_filter = Q(user=student)
+    if order_public_ids:
+        evt_filter |= Q(order_public_id__in=order_public_ids)
+    if order_visitor_ids:
+        evt_filter |= Q(visitor_id__in=order_visitor_ids)
+
+    evt_qs = ActivityEvent.objects.filter(evt_filter).distinct()
     if date_from:
         evt_qs = evt_qs.filter(created_at__date__gte=date_from)
     if date_to:
@@ -62,9 +74,6 @@ def _build_student_timeline(student: User, date_from=None, date_to=None) -> list
                 'ip_address': '',
             })
 
-    order_qs = BookOrder.objects.filter(
-        Q(user=student) | Q(buyer_email__iexact=student.email)
-    ).select_related('product', 'package')
     if date_from:
         order_qs = order_qs.filter(created_at__date__gte=date_from)
     if date_to:

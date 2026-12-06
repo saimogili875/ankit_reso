@@ -116,6 +116,19 @@ class BookClassListView(generics.ListAPIView):
         return AcademicClass.objects.filter(books__is_published=True).distinct().order_by('order', 'name')
 
 
+class BookAllClassesListView(generics.ListAPIView):
+    """
+    GET /api/books/all-classes/
+    Returns all AcademicClass options for checkout student class dropdown.
+    """
+    permission_classes = [permissions.AllowAny]
+    serializer_class = BookAcademicClassSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return AcademicClass.objects.all().order_by('order', 'name')
+
+
 class BookProductDetailView(generics.RetrieveAPIView):
     """
     GET /api/books/<slug>/
@@ -289,6 +302,8 @@ class BookOrderCreateView(APIView):
         ip = get_client_ip(request)
 
         # Create BookOrder record
+        visitor_id = (data.get('visitor_id') or '').strip()[:64]
+        academic_class = data['academic_class']
         book_order = BookOrder.objects.create(
             public_id=public_order_id,
             product=product,
@@ -299,6 +314,9 @@ class BookOrderCreateView(APIView):
             buyer_name=data['buyer_name'],
             buyer_phone=data['buyer_phone'],
             buyer_email=data['buyer_email'],
+            buyer_class=academic_class.name,
+            academic_class=academic_class,
+            visitor_id=visitor_id,
             shipping_address=data.get('shipping_address', ''),
             city=data.get('city', ''),
             state=data.get('state', ''),
@@ -312,6 +330,23 @@ class BookOrderCreateView(APIView):
             ip_address=ip,
             user=request.user if request.user.is_authenticated else None,
         )
+
+        # Link any recent anonymous visitor events to this order
+        if visitor_id:
+            from apps.accounts.models import ActivityEvent
+            cutoff = timezone.now() - timedelta(days=30)
+            update_kwargs = {'order_public_id': book_order.public_id}
+            ActivityEvent.objects.filter(
+                visitor_id=visitor_id,
+                order_public_id__isnull=True,
+                created_at__gte=cutoff,
+            ).update(**update_kwargs)
+            if request.user.is_authenticated:
+                ActivityEvent.objects.filter(
+                    visitor_id=visitor_id,
+                    user__isnull=True,
+                    created_at__gte=cutoff,
+                ).update(user=request.user)
 
         return Response({
             'order_public_id': str(book_order.public_id),
@@ -938,6 +973,62 @@ class BookOrderAdminViewSet(viewsets.ModelViewSet):
             ])
 
         return response
+
+    @action(detail=False, methods=['get'], url_path='buyers-preview')
+    def buyers_preview(self, request):
+        from .buyer_export import (
+            BOOK_BUYER_EXPORT_COLUMNS,
+            build_buyer_preview_row,
+            get_filtered_book_orders_queryset,
+        )
+
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        page = self.paginate_queryset(qs)
+        items = page if page is not None else list(qs[:20])
+        columns = [{'key': k, 'label': lbl, 'kind': kind} for k, lbl, kind in BOOK_BUYER_EXPORT_COLUMNS]
+        rows = [build_buyer_preview_row(o) for o in items]
+        if page is not None:
+            resp = self.get_paginated_response(rows)
+            resp.data['columns'] = columns
+            return resp
+        return Response({'columns': columns, 'results': rows, 'count': len(rows)})
+
+    @action(detail=False, methods=['get'], url_path='buyers-export')
+    def buyers_export(self, request):
+        from django.http import StreamingHttpResponse
+        from .buyer_export import (
+            generate_buyers_xlsx_bytes,
+            get_filtered_book_orders_queryset,
+            iter_buyers_csv_chunks,
+        )
+
+        fmt = (request.query_params.get('file_format') or request.query_params.get('fmt') or 'xlsx').strip().lower()
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        stamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+
+        if fmt == 'csv':
+            response = StreamingHttpResponse(
+                iter_buyers_csv_chunks(qs),
+                content_type='text/csv; charset=utf-8',
+            )
+            response['Content-Disposition'] = f'attachment; filename="book_buyers_{stamp}.csv"'
+            return response
+
+        xlsx_bytes = generate_buyers_xlsx_bytes(qs)
+        response = HttpResponse(
+            xlsx_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="book_buyers_{stamp}.xlsx"'
+        return response
+
+    @action(detail=False, methods=['get'], url_path='unified-buyers')
+    def unified_buyers(self, request):
+        from .buyer_export import build_unified_buyers, get_filtered_book_orders_queryset
+
+        qs = get_filtered_book_orders_queryset(request.query_params)
+        results = build_unified_buyers(qs)
+        return Response({'count': len(results), 'results': results})
 
 
 class BookPackageAdminViewSet(viewsets.ModelViewSet):
