@@ -205,12 +205,13 @@ class StudentCourseContentView(APIView):
             models.Q(course=course) | models.Q(course__isnull=True),
             chapter_id__in=chap_ids,
             is_published=True,
-        ).select_related('video').order_by('lecture_number', 'order')
+        ).select_related('video').order_by('order', 'lecture_number', 'created_at')
         lectures_by_chap = {}
         for lec in lectures_qs:
             unlocked = bool(is_enrolled)
             lectures_by_chap.setdefault(str(lec.chapter_id), []).append({
                 'id': str(lec.id),
+                'order': lec.order,
                 'lecture_number': lec.lecture_number,
                 'title': lec.title,
                 'description': lec.description,
@@ -225,12 +226,13 @@ class StudentCourseContentView(APIView):
             models.Q(course=course) | models.Q(course__isnull=True),
             chapter_id__in=chap_ids,
             is_published=True,
-        ).annotate(q_count=models.Count('dpp_questions')).order_by('dpp_number')
+        ).annotate(q_count=models.Count('dpp_questions')).order_by('order', 'dpp_number', 'created_at')
         dpps_by_chap = {}
         for dpp in dpps_qs:
             unlocked = bool(is_enrolled)
             dpps_by_chap.setdefault(str(dpp.chapter_id), []).append({
                 'id': str(dpp.id),
+                'order': dpp.order,
                 'dpp_number': dpp.dpp_number,
                 'title': dpp.title,
                 'description': dpp.description,

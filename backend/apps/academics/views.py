@@ -250,7 +250,7 @@ class SubjectChaptersView(APIView):
         if course and CourseChapter.objects.filter(course=course, is_published=True).exists():
             chapters = chapters.filter(course_links__course=course, course_links__is_published=True)
 
-        chapters = chapters.order_by('order', 'id')
+        chapters = chapters.order_by('order', 'name', 'id')
         serializer = ChapterSerializer(chapters, many=True)
         return Response(serializer.data)
 
@@ -278,7 +278,7 @@ class ChapterLecturesView(generics.ListAPIView):
                 from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied("You are not actively enrolled in this course.")
             qs = qs.filter(models.Q(course=course) | models.Q(course__isnull=True))
-        return qs.order_by('order', 'lecture_number')
+        return qs.order_by('order', 'lecture_number', 'created_at')
 
 class EnrollView(APIView):
     permission_classes = [permissions.IsAuthenticated]
