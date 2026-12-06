@@ -30,6 +30,7 @@ import {
 } from '@/components/admin/ui';
 import { apiClient, ApiError } from '@/lib/api-client';
 import { AdminBookPackagesPanel } from '@/components/admin/books/AdminBookPackagesPanel';
+import { AdminHomeBooksPanel } from '@/components/admin/books/AdminHomeBooksPanel';
 
 interface BookProductAdmin {
   id: number;
@@ -95,7 +96,7 @@ function BookThumbnail({ src, title }: { src?: string; title: string }) {
 
 export default function AdminBooksPage() {
   const { notice, success, error, clear } = useNotice();
-  const [activeTab, setActiveTab] = useState<'books' | 'packages'>('books');
+  const [activeTab, setActiveTab] = useState<'books' | 'packages' | 'home-books'>('books');
   const [books, setBooks] = useState<BookProductAdmin[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -479,12 +480,28 @@ export default function AdminBooksPage() {
         >
           Book Packages
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('home-books')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeTab === 'home-books'
+              ? 'bg-emerald-400 text-slate-950'
+              : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+          }`}
+        >
+          Home Books
+        </button>
       </div>
 
       {activeTab === 'packages' ? (
         <AdminBookPackagesPanel
           existingBooks={books}
           onRefreshBooks={fetchBooks}
+          onSuccess={success}
+          onError={error}
+        />
+      ) : activeTab === 'home-books' ? (
+        <AdminHomeBooksPanel
           onSuccess={success}
           onError={error}
         />
