@@ -39,6 +39,7 @@ interface BookProductAdmin {
   cover_image: string;
   has_cover?: boolean;
   class_label: string;
+  academic_classes?: string[];
   digital_price: number | string;
   hardcopy_price: number | string;
   gst_percent: number | string;
@@ -106,6 +107,8 @@ export default function AdminBooksPage() {
   const [formTitle, setFormTitle] = useState('');
   const [formSubtitle, setFormSubtitle] = useState('');
   const [formClassLabel, setFormClassLabel] = useState('Class 10th');
+  const [classOptions, setClassOptions] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+  const [formAcademicClasses, setFormAcademicClasses] = useState<string[]>([]);
   const [formDigitalPrice, setFormDigitalPrice] = useState('299.00');
   const [formHardcopyPrice, setFormHardcopyPrice] = useState('399.00');
   const [formGstPercent, setFormGstPercent] = useState('18.00');
@@ -146,6 +149,12 @@ export default function AdminBooksPage() {
 
   useEffect(() => {
     fetchBooks();
+    apiClient.get<Array<{ id: string; name: string; slug: string }> | { results: Array<{ id: string; name: string; slug: string }> }>('/api/admin-panel/classes/')
+      .then((res) => {
+        const items = Array.isArray(res) ? res : (res?.results || []);
+        setClassOptions(items);
+      })
+      .catch(() => setClassOptions([]));
     apiClient.get<StorageStatus>('/api/admin/storage-status/')
       .then((data) => setStorageStatus(data))
       .catch(() => {
@@ -165,6 +174,7 @@ export default function AdminBooksPage() {
     setFormTitle('');
     setFormSubtitle('');
     setFormClassLabel('Class 10th');
+    setFormAcademicClasses([]);
     setFormDigitalPrice('299.00');
     setFormHardcopyPrice('399.00');
     setFormGstPercent('18.00');
@@ -188,6 +198,7 @@ export default function AdminBooksPage() {
     setFormTitle(book.title);
     setFormSubtitle(book.subtitle || '');
     setFormClassLabel(book.class_label || 'Class 10th');
+    setFormAcademicClasses(book.academic_classes || []);
     setFormDigitalPrice(String(book.digital_price ?? ''));
     setFormHardcopyPrice(String(book.hardcopy_price ?? ''));
     setFormGstPercent(String(book.gst_percent || '18.00'));
@@ -217,6 +228,7 @@ export default function AdminBooksPage() {
       title: formTitle.trim(),
       subtitle: formSubtitle.trim(),
       class_label: formClassLabel.trim(),
+      academic_classes: formAcademicClasses,
       digital_price: parseFloat(formDigitalPrice) || 0,
       hardcopy_price: parseFloat(formHardcopyPrice) || 0,
       gst_percent: parseFloat(formGstPercent) || 18.0,
@@ -712,6 +724,40 @@ export default function AdminBooksPage() {
                   />
                 </Field>
               </div>
+
+              {classOptions.length > 0 && (
+                <Field label="Classes (Optional — leave empty to show under All only)">
+                  <div className="flex flex-wrap gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800 max-h-28 overflow-y-auto">
+                    {classOptions.map((cls) => {
+                      const checked = formAcademicClasses.includes(cls.id);
+                      return (
+                        <label
+                          key={cls.id}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs cursor-pointer border transition-colors ${
+                            checked
+                              ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setFormAcademicClasses((prev) =>
+                                e.target.checked
+                                  ? [...prev, cls.id]
+                                  : prev.filter((id) => id !== cls.id)
+                              )
+                            }
+                            className="accent-indigo-500"
+                          />
+                          <span>{cls.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </Field>
+              )}
 
               <div className="grid grid-cols-3 gap-3">
                 <Field label="GST (%)">

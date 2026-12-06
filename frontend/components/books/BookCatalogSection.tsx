@@ -49,17 +49,32 @@ const BOOKS: BookItem[] = [
 
 export const BookCatalogSection: React.FC = () => {
   const [booksList, setBooksList] = useState<BookItem[]>(BOOKS);
+  const [bookClasses, setBookClasses] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+  const [selectedClassSlug, setSelectedClassSlug] = useState<string>('');
   const [selectedBook, setSelectedBook] = useState<BookItem | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<'digital' | 'hardcopy'>('digital');
   // Tracks fallback/broken cover states keyed by book id/slug: string path or null (gradient only)
   const [coverOverrides, setCoverOverrides] = useState<Record<string, string | null>>({});
 
   React.useEffect(() => {
-    fetch(buildApiUrl('/api/books/'))
+    fetch(buildApiUrl('/api/books/classes/'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         const items = Array.isArray(data) ? data : (data?.results || []);
-        if (Array.isArray(items) && items.length > 0) {
+        if (Array.isArray(items)) setBookClasses(items);
+      })
+      .catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    const endpoint = selectedClassSlug
+      ? `/api/books/?class=${encodeURIComponent(selectedClassSlug)}`
+      : '/api/books/';
+    fetch(buildApiUrl(endpoint))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const items = Array.isArray(data) ? data : (data?.results || []);
+        if (Array.isArray(items) && (items.length > 0 || selectedClassSlug !== '')) {
           const mapped: BookItem[] = items.map((b, idx) => ({
             id: b.id,
             slug: b.slug,
@@ -74,12 +89,13 @@ export const BookCatalogSection: React.FC = () => {
               : (BOOKS[idx % BOOKS.length]?.highlights || []),
             coverColor: idx % 2 === 0 ? 'from-indigo-600 to-blue-700' : 'from-amber-600 to-orange-700',
             cover_image: b.cover_image,
+            academic_classes: Array.isArray(b.academic_classes) ? b.academic_classes : [],
           }));
           setBooksList(mapped);
         }
       })
       .catch(() => { });
-  }, []);
+  }, [selectedClassSlug]);
 
   const handleOpenPurchase = (book: BookItem, format: 'digital' | 'hardcopy') => {
     setSelectedBook(book);
@@ -122,6 +138,37 @@ export const BookCatalogSection: React.FC = () => {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {/* Class Filter Chips */}
+      {bookClasses.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedClassSlug('')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+              selectedClassSlug === ''
+                ? 'bg-[#2B2FB8] text-white border-[#2B2FB8]'
+                : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border-[#E3E7EE] dark:border-slate-800 hover:border-[#2B2FB8]/50'
+            }`}
+          >
+            All
+          </button>
+          {bookClasses.map((cls) => (
+            <button
+              key={cls.id}
+              type="button"
+              onClick={() => setSelectedClassSlug(cls.slug)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+                selectedClassSlug === cls.slug
+                  ? 'bg-[#2B2FB8] text-white border-[#2B2FB8]'
+                  : 'bg-white dark:bg-slate-900 text-[#5B6475] dark:text-slate-300 border-[#E3E7EE] dark:border-slate-800 hover:border-[#2B2FB8]/50'
+              }`}
+            >
+              {cls.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Book Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
