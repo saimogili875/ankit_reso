@@ -293,7 +293,13 @@ export default function LearnPage() {
     }>(`/content/lectures/${activeLecture.id}/playback/`)
       .then((data) => {
         if (!isMounted) return;
-        const resolvedManifestUrl = data.manifest_url || data.fallback_url;
+        const isPendingProcessing =
+          data.playback_state === 'processing' ||
+          data.status === 'QUEUED' ||
+          data.status === 'UPLOADED' ||
+          data.status === 'PROCESSING';
+        const resolvedManifestUrl =
+          data.manifest_url || (!isPendingProcessing ? data.fallback_url : undefined);
         setPlaybackData({
           ...data,
           manifest_url: resolvedManifestUrl,
