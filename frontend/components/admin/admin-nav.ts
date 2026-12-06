@@ -6,6 +6,7 @@ import {
   Clock,
   Users,
   Sliders,
+  Activity,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -34,6 +35,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { label: 'Exams', href: '/admin/tests', icon: Clock, hint: 'Create exams, set audience, time window, rank board and results' },
       { label: 'Schedule', href: '/admin/schedule', icon: Calendar, hint: 'Assign lectures, tests and DPPs to courses or students' },
       { label: 'Students', href: '/admin/students', icon: Users, hint: 'Students, manual enrollment, payments and progress' },
+      { label: 'Activity', href: '/admin/activity', icon: Activity, hint: 'Student activity timelines, page visits, and engagement shortcuts' },
       { label: 'Website', href: '/admin/home', icon: Sliders, hint: 'Home slides, banners, announcements, results and books' },
     ],
   },
