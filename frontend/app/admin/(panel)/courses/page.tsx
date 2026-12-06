@@ -48,6 +48,7 @@ import {
 } from '@/components/admin/LocationPickerModal';
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { useVideoUpload } from '@/hooks/use-video-upload';
+import { OrderAndDisplayPanel } from '@/components/admin/courses/OrderAndDisplayPanel';
 
 interface CourseItem {
   id: string;
@@ -185,7 +186,8 @@ function AdminCoursesWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content'>('overview');
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'ordering'>('overview');
+  const [showOrderingView, setShowOrderingView] = useState(false);
 
   // Shared Options
   const [classOptions, setClassOptions] = useState<AcademicClassOption[]>([]);
@@ -1081,8 +1083,25 @@ function AdminCoursesWorkspace() {
             >
               Content
             </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('ordering')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'ordering'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white'
+                }`}
+            >
+              Order &amp; Display
+            </button>
           </div>
         </div>
+
+        {workspaceTab === 'ordering' && (
+          <OrderAndDisplayPanel
+            onSuccess={(msg) => showFeedback('success', msg)}
+            onError={(msg) => showFeedback('error', msg)}
+          />
+        )}
 
         {/* OVERVIEW TAB */}
         {workspaceTab === 'overview' && (
@@ -2514,7 +2533,17 @@ function AdminCoursesWorkspace() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowOrderingView((v) => !v)}
+            className={`border-slate-700 gap-1.5 ${
+              showOrderingView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" /> Order &amp; Display
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -2565,7 +2594,12 @@ function AdminCoursesWorkspace() {
         />
       </div>
 
-      {isLoadingCourses ? (
+      {showOrderingView ? (
+        <OrderAndDisplayPanel
+          onSuccess={(msg) => showFeedback('success', msg)}
+          onError={(msg) => showFeedback('error', msg)}
+        />
+      ) : isLoadingCourses ? (
         <div className="py-16 flex justify-center text-slate-400">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
