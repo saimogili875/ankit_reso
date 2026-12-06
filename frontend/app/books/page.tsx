@@ -655,9 +655,10 @@ export default function BooksPage() {
                             onClick={() => handleClassShareClick(row.slug, row.name)}
                             aria-label={`Share ${row.name} books`}
                             aria-expanded={openShareClassSlug === row.slug}
-                            className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-800 hover:border-amber-400/50 transition-colors shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-amber-400 border border-slate-800 hover:border-amber-400/50 text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                           >
-                            <Share2 className="w-4 h-4" />
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Share</span>
                           </button>
                           <h3 className="text-lg sm:text-xl font-extrabold text-white truncate">
                             {row.name}
@@ -982,7 +983,7 @@ export default function BooksPage() {
             )}
 
             {showAvailableSection && (
-              <div className="space-y-6 pt-4">
+              <div className={`space-y-6 ${visibleClassRows.length > 0 ? 'border-t border-slate-800/80 pt-10' : 'pt-4'}`}>
                 <div>
                   <h2 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
                     <BookOpen className="w-6 h-6 text-amber-400" />
