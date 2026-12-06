@@ -1616,13 +1616,15 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     overall_accuracy = serializers.SerializerMethodField()
     target_exam = serializers.CharField(source='student_profile.target_exam', read_only=True)
     target_year = serializers.IntegerField(source='student_profile.target_year', read_only=True)
+    ip_address = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'student_code', 'email', 'email_masked', 'username', 'full_name',
             'first_name', 'last_name', 'phone_number', 'phone_masked', 'academic_class',
-            'is_active', 'is_verified', 'last_login', 'date_joined', 'target_exam', 'target_year',
+            'is_active', 'is_verified', 'last_login', 'date_joined', 'ip_address',
+            'target_exam', 'target_year',
             'enrolled_courses', 'test_attempts_count', 'dpp_attempts_count',
             'completed_videos_count', 'overall_accuracy'
         ]
@@ -1643,6 +1645,12 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     def get_phone_masked(self, obj):
         from .student_services import mask_phone
         return mask_phone(obj.phone_number or obj.phone or '')
+
+    def get_ip_address(self, obj):
+        ip = getattr(obj, 'ann_last_ip', None) or getattr(obj, 'ann_consent_ip', None)
+        if ip:
+            return str(ip)
+        return ''
 
     def get_enrolled_courses(self, obj):
         prefetched = getattr(obj, 'prefetched_active_enrollments', None)
