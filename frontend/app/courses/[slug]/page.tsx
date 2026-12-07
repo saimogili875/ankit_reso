@@ -160,7 +160,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [selectedSubjectId, setSelectedSubjectId] = useState<number | null>(null);
   const [selectedChapterId, setSelectedChapterId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<ChapterTab>('MODULES');
+  const [activeTab, setActiveTab] = useState<ChapterTab>('LECTURES');
 
   // Modals: Enroll / Payment, Secure PDF Viewer, Video Player, Interactive DPP
   const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
@@ -521,10 +521,10 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                   <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
                     {(
                       [
-                        { id: 'MODULES', label: `Modules (${activeChapter.modules.length})`, icon: FileText },
                         { id: 'LECTURES', label: `Lectures (${activeChapter.lectures.length})`, icon: Video },
-                        { id: 'DPP', label: `DPP (${activeChapter.dpps.length})`, icon: HelpCircle },
+                        { id: 'MODULES', label: `Modules (${activeChapter.modules.length})`, icon: FileText },
                         { id: 'SHORT_NOTES', label: `Short Notes (${activeChapter.short_notes.length})`, icon: BookOpen },
+                        { id: 'DPP', label: `DPP (${activeChapter.dpps.length})`, icon: HelpCircle },
                       ] as const
                     ).map((tab) => {
                       const Icon = tab.icon;

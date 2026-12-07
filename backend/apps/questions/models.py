@@ -129,6 +129,7 @@ class DPP(TimeStampedModel):
     )
     chapter = models.ForeignKey(Chapter, on_delete=models.CASCADE, related_name='dpps')
     dpp_number = models.IntegerField(default=1)
+    order = models.PositiveIntegerField(default=0, db_index=True)
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     duration_minutes = models.IntegerField(default=20)
@@ -149,7 +150,7 @@ class DPP(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ['dpp_number', 'title']
+        ordering = ['order', 'dpp_number', 'title']
         constraints = [
             models.UniqueConstraint(
                 fields=['course', 'chapter', 'dpp_number'],
@@ -162,6 +163,16 @@ class DPP(TimeStampedModel):
                 name='unique_unscoped_chapter_dpp_number',
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.order is None or self.order <= 0):
+            with transaction.atomic():
+                count = DPP.objects.select_for_update().filter(chapter_id=self.chapter_id).count()
+                self.order = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"DPP {self.dpp_number}: {self.title} ({self.chapter.name})"

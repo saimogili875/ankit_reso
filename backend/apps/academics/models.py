@@ -198,6 +198,16 @@ class Chapter(TimeStampedModel):
         """Derived from subject for backward compatibility."""
         return self.subject.academic_class if self.subject else None
 
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.order is None or self.order <= 0):
+            with transaction.atomic():
+                count = Chapter.objects.select_for_update().filter(subject_id=self.subject_id).count()
+                self.order = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.subject} -> {self.name}"
 
@@ -273,6 +283,18 @@ class Lecture(TimeStampedModel):
             return self.source_lecture.effective_video
         return None
 
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.order is None or self.order <= 0):
+            with transaction.atomic():
+                count = Lecture.objects.select_for_update().filter(chapter_id=self.chapter_id).count()
+                self.order = count + 1
+                if not self.lecture_number or self.lecture_number <= 0:
+                    self.lecture_number = self.order
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"Lec {self.lecture_number}: {self.title}"
 
@@ -292,6 +314,16 @@ class CourseChapter(TimeStampedModel):
         constraints = [
             models.UniqueConstraint(fields=['course', 'chapter'], name='unique_course_chapter')
         ]
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self._state.adding and (self.order is None or self.order <= 0):
+            with transaction.atomic():
+                count = CourseChapter.objects.select_for_update().filter(course_id=self.course_id).count()
+                self.order = count + 1
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.course.title} -> {self.chapter.name}"
@@ -471,6 +503,23 @@ class CourseFeature(TimeStampedModel):
     def __str__(self):
         parent = self.course.title if self.course else (self.category.name if self.category else 'Unattached')
         return f"{parent} -> {self.text[:40]}"
+
+
+class OrderBackupSnapshot(TimeStampedModel):
+    """
+    Stores a JSON backup of Chapter/CourseChapter/Lecture/ContentItem/DPP order values
+    before applying an automated cleanup, enabling one-click undo.
+    """
+    note = models.CharField(max_length=255, blank=True, default='')
+    snapshot_data = models.JSONField(default=dict)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    restored_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"OrderBackup #{self.id} ({self.created_at})"
 
 
 class CourseAddon(TimeStampedModel):

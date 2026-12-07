@@ -48,6 +48,7 @@ import {
 } from '@/components/admin/LocationPickerModal';
 import { SecureDocumentViewer } from '@/components/viewer/SecureDocumentViewer';
 import { useVideoUpload } from '@/hooks/use-video-upload';
+import { ChapterOrderPanel } from '@/components/admin/courses/ChapterOrderPanel';
 import { HomePageCoursesPanel } from '@/components/admin/courses/HomePageCoursesPanel';
 import { OrderAndDisplayPanel } from '@/components/admin/courses/OrderAndDisplayPanel';
 
@@ -187,7 +188,8 @@ function AdminCoursesWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingCourses, setIsLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<CourseItem | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'home-courses' | 'ordering'>('overview');
+  const [workspaceTab, setWorkspaceTab] = useState<'overview' | 'content' | 'chapter-order' | 'home-courses' | 'ordering'>('overview');
+  const [showChapterOrderView, setShowChapterOrderView] = useState(false);
   const [showHomeCoursesView, setShowHomeCoursesView] = useState(false);
   const [showOrderingView, setShowOrderingView] = useState(false);
 
@@ -1087,6 +1089,16 @@ function AdminCoursesWorkspace() {
             </button>
             <button
               type="button"
+              onClick={() => setWorkspaceTab('chapter-order')}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'chapter-order'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white'
+                }`}
+            >
+              Chapter Order
+            </button>
+            <button
+              type="button"
               onClick={() => setWorkspaceTab('home-courses')}
               className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${workspaceTab === 'home-courses'
                   ? 'bg-amber-400 text-slate-950 shadow-sm font-bold'
@@ -1107,6 +1119,13 @@ function AdminCoursesWorkspace() {
             </button>
           </div>
         </div>
+
+        {workspaceTab === 'chapter-order' && (
+          <ChapterOrderPanel
+            onSuccess={(msg) => showFeedback('success', msg)}
+            onError={(msg) => showFeedback('error', msg)}
+          />
+        )}
 
         {workspaceTab === 'home-courses' && (
           <HomePageCoursesPanel
@@ -2557,7 +2576,22 @@ function AdminCoursesWorkspace() {
             type="button"
             variant="outline"
             onClick={() => {
+              setShowChapterOrderView((v) => !v);
+              setShowHomeCoursesView(false);
+              setShowOrderingView(false);
+            }}
+            className={`border-slate-700 gap-1.5 ${
+              showChapterOrderView ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold hover:bg-amber-300' : 'text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" /> Chapter Order
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
               setShowHomeCoursesView((v) => !v);
+              setShowChapterOrderView(false);
               setShowOrderingView(false);
             }}
             className={`border-slate-700 gap-1.5 ${
@@ -2571,6 +2605,7 @@ function AdminCoursesWorkspace() {
             variant="outline"
             onClick={() => {
               setShowOrderingView((v) => !v);
+              setShowChapterOrderView(false);
               setShowHomeCoursesView(false);
             }}
             className={`border-slate-700 gap-1.5 ${
@@ -2629,7 +2664,12 @@ function AdminCoursesWorkspace() {
         />
       </div>
 
-      {showHomeCoursesView ? (
+      {showChapterOrderView ? (
+        <ChapterOrderPanel
+          onSuccess={(msg) => showFeedback('success', msg)}
+          onError={(msg) => showFeedback('error', msg)}
+        />
+      ) : showHomeCoursesView ? (
         <HomePageCoursesPanel
           onSuccess={(msg) => showFeedback('success', msg)}
           onError={(msg) => showFeedback('error', msg)}

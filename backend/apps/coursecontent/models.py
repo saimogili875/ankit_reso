@@ -253,8 +253,17 @@ class ContentItem(TimeStampedModel):
         ]
 
     def save(self, *args, **kwargs):
+        from django.db import transaction
         if self.section_id and not self.course_id and self.section:
             self.course_id = self.section.course_id
+        if self._state.adding and (self.order is None or self.order <= 0) and self.chapter_id:
+            with transaction.atomic():
+                qs = ContentItem.objects.select_for_update().filter(chapter_id=self.chapter_id)
+                if self.section_id:
+                    qs = qs.filter(section__section_type=self.section.section_type)
+                self.order = qs.count() + 1
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
 
     def __str__(self):

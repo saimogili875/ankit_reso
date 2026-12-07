@@ -1,5 +1,17 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from .chapter_order_views import (
+    AdminChapterOrderingOverviewView,
+    AdminCleanupApplyView,
+    AdminCleanupBackupView,
+    AdminCleanupProposeView,
+    AdminCleanupReportView,
+    AdminCleanupUndoView,
+    AdminMoveChapterContentView,
+    AdminMoveChapterView,
+    AdminReorderChapterContentView,
+    AdminReorderChaptersView,
+)
 from apps.academics.home_courses_views import (
     AdminHomeClassAddView,
     AdminHomeClassDetailView,
@@ -125,6 +137,16 @@ urlpatterns = [
     path('overview/trends/', OverviewTrendsView.as_view(), name='admin-overview-trends'),
     path('overview/', OverviewView.as_view(), name='admin-overview'),
     path('options/', OptionsView.as_view(), name='admin-options'),
+    path('chapter-ordering/move-chapter/', AdminMoveChapterView.as_view(), name='admin-chapter-move'),
+    path('chapter-ordering/reorder-chapters/', AdminReorderChaptersView.as_view(), name='admin-chapter-reorder'),
+    path('chapter-ordering/move-content/', AdminMoveChapterContentView.as_view(), name='admin-chapter-content-move'),
+    path('chapter-ordering/reorder-content/', AdminReorderChapterContentView.as_view(), name='admin-chapter-content-reorder'),
+    path('chapter-ordering/cleanup/report/', AdminCleanupReportView.as_view(), name='admin-chapter-cleanup-report'),
+    path('chapter-ordering/cleanup/backup/', AdminCleanupBackupView.as_view(), name='admin-chapter-cleanup-backup'),
+    path('chapter-ordering/cleanup/propose/', AdminCleanupProposeView.as_view(), name='admin-chapter-cleanup-propose'),
+    path('chapter-ordering/cleanup/apply/', AdminCleanupApplyView.as_view(), name='admin-chapter-cleanup-apply'),
+    path('chapter-ordering/cleanup/undo/', AdminCleanupUndoView.as_view(), name='admin-chapter-cleanup-undo'),
+    path('chapter-ordering/', AdminChapterOrderingOverviewView.as_view(), name='admin-chapter-ordering'),
     path('home-courses/settings/', AdminHomeCoursesSettingsView.as_view(), name='admin-home-courses-settings'),
     path('home-courses/classes/add/', AdminHomeClassAddView.as_view(), name='admin-home-class-add'),
     path('home-courses/classes/move/', AdminHomeClassMoveView.as_view(), name='admin-home-class-move'),
