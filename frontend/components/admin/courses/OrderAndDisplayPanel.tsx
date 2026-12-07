@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -64,6 +64,12 @@ function serializeOrderState(cats: OrderingCategory[]): string {
 }
 
 export function OrderAndDisplayPanel({ onSuccess, onError }: OrderAndDisplayPanelProps) {
+  // Keep latest onError in a ref so it is NOT a hook dependency. The parent passes an inline
+  // arrow, so a new identity each render would re-trigger the load effect forever on error.
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -103,11 +109,11 @@ export function OrderAndDisplayPanel({ onSuccess, onError }: OrderAndDisplayPane
       syncDrafts(cats);
       setSelectedCatId((prev) => (cats.some((c) => c.id === prev) ? prev : cats[0]?.id || ''));
     } catch (err) {
-      onError(err instanceof ApiError ? err.message : 'Failed to load course ordering.');
+      onErrorRef.current(err instanceof ApiError ? err.message : 'Failed to load course ordering.');
     } finally {
       setLoading(false);
     }
-  }, [onError, syncDrafts]);
+  }, [syncDrafts]);
 
   useEffect(() => {
     loadOrdering();
