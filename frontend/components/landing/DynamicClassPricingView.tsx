@@ -167,26 +167,19 @@ export const DynamicClassPricingView: React.FC<DynamicClassPricingViewProps> = (
           Select a class tab below to explore its courses, included modules, optional add-ons, and bundle savings.
         </p>
 
-        {/* Horizontal Scrollable Class Tabs */}
-        <div className="relative mt-8">
-          <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#060B18] to-transparent pointer-events-none md:hidden z-10" />
+        {/* Class tabs: wrap onto multiple rows so every tab is always visible (no horizontal scroll) */}
+        <div className="relative mt-5">
           <div
             ref={tablistRef}
             role="tablist"
             aria-label="Class Selector Tabs"
-            className="flex items-center justify-start md:justify-center gap-2 overflow-x-auto scrollbar-none snap-x snap-mandatory px-2 py-2"
+            className="flex flex-wrap items-center justify-center gap-2 px-2 py-1"
           >
             {visibleCategories.map((cat, idx) => {
               const isSelected = activeCategory?.slug === cat.slug;
               const sortedCourses = [...cat.courses]
                 .filter((c) => c.is_published !== false)
                 .sort((a, b) => a.display_order - b.display_order);
-              const firstCoursePrice = sortedCourses[0] ? Number(sortedCourses[0].price || 0) : 0;
-              const tabPriceLabel = cat.highlight_price
-                ? cat.highlight_price
-                : firstCoursePrice > 0
-                  ? `₹${firstCoursePrice.toLocaleString('en-IN')}`
-                  : '';
 
               return (
                 <button
@@ -199,19 +192,14 @@ export const DynamicClassPricingView: React.FC<DynamicClassPricingViewProps> = (
                   type="button"
                   onClick={() => handleSelectTab(cat.slug)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`px-4 sm:px-5 py-3 rounded-2xl text-xs sm:text-sm font-extrabold transition-all duration-300 flex items-center gap-2 shrink-0 snap-center cursor-pointer ${
+                  className={`px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer ${
                     isSelected
-                      ? 'bg-amber-400 text-slate-950 shadow-xl shadow-amber-400/20 scale-105 ring-2 ring-amber-400/50'
+                      ? 'bg-amber-400 text-slate-950 shadow-xl shadow-amber-400/20 ring-2 ring-amber-400/50'
                       : 'bg-slate-900/90 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
                   }`}
                 >
                   <GraduationCap className="w-4 h-4 shrink-0" />
                   <span>{cat.name || cat.title}</span>
-                  {tabPriceLabel && (
-                    <span className={`text-[11px] font-semibold ${isSelected ? 'text-slate-900/90' : 'text-slate-400'}`}>
-                      ({tabPriceLabel})
-                    </span>
-                  )}
                 </button>
               );
             })}
