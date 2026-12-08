@@ -5,6 +5,26 @@ import uuid
 from django.db import migrations, models
 
 
+class SafeCreateModel(migrations.CreateModel):
+    """
+    CreateModel that is a no-op at the database level when the table already exists.
+
+    This migration was first shipped as 0023_homecoursessettings_homecourseclass_homecourse and then
+    renamed to 0024. Environments that already applied the old name have the tables but no
+    django_migrations row for 0024, so a plain CreateModel fails with DuplicateTable.
+    Project state is still updated normally.
+    """
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.name)
+        table = model._meta.db_table
+        with schema_editor.connection.cursor() as cursor:
+            existing = schema_editor.connection.introspection.table_names(cursor)
+        if table in existing:
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -12,7 +32,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.CreateModel(
+        SafeCreateModel(
             name='HomeCoursesSettings',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
@@ -30,7 +50,7 @@ class Migration(migrations.Migration):
                 'verbose_name_plural': 'Home Courses Settings',
             },
         ),
-        migrations.CreateModel(
+        SafeCreateModel(
             name='HomeCourseClass',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
@@ -45,7 +65,7 @@ class Migration(migrations.Migration):
                 'ordering': ['position', 'id'],
             },
         ),
-        migrations.CreateModel(
+        SafeCreateModel(
             name='HomeCourse',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),

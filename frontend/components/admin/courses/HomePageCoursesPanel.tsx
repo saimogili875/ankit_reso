@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -71,6 +71,12 @@ function stateSignature(settings: HomeCoursesSettingsData, classes: AdminHomeCla
 }
 
 export function HomePageCoursesPanel({ onSuccess, onError }: HomePageCoursesPanelProps) {
+  // Keep latest onError in a ref so it is NOT a hook dependency. The parent passes an inline
+  // arrow, so a new identity each render would re-trigger the load effect forever on error.
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -122,11 +128,11 @@ export function HomePageCoursesPanel({ onSuccess, onError }: HomePageCoursesPane
       const res = await apiClient.get<OverviewPayload>('/admin-panel/home-courses/');
       applyOverview(res);
     } catch (err) {
-      onError(err instanceof ApiError ? err.message : 'Failed to load Home Page Courses.');
+      onErrorRef.current(err instanceof ApiError ? err.message : 'Failed to load Home Page Courses.');
     } finally {
       setLoading(false);
     }
-  }, [applyOverview, onError]);
+  }, [applyOverview]);
 
   useEffect(() => {
     loadData();
