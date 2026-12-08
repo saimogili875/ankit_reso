@@ -87,6 +87,17 @@ export function formatWhatsappUrl(
   return `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`;
 }
 
+/** "Class 6" -> "Class 6th" (display only; underlying class name is unchanged). */
+export function formatClassLabel(name: string): string {
+  const m = /^\s*class\s+(\d+)\s*$/i.exec(name || '');
+  if (!m) return name;
+  const n = Number(m[1]);
+  const mod100 = n % 100;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] || 'th';
+  return `Class ${n}${suffix}`;
+}
+
 export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
   settings,
   classes,
@@ -183,23 +194,21 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
           </h2>
         )}
         {settings.description && (
-          <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
+          <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed line-clamp-2">
             {settings.description}
           </p>
         )}
 
-        {/* Dynamic Scrollable Class Tabs */}
-        <div className="relative mt-8">
-          <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#060B18] to-transparent pointer-events-none md:hidden z-10" />
+        {/* Fixed class tabs (no horizontal scroll) */}
+        <div className="relative mt-5">
           <div
             ref={tablistRef}
             role="tablist"
             aria-label="Class Selector Tabs"
-            className="flex items-center justify-start md:justify-center gap-2 overflow-x-auto scrollbar-none snap-x snap-mandatory px-2 py-2"
+            className="grid grid-cols-3 sm:grid-cols-4 md:flex md:flex-wrap md:justify-center gap-2 px-2 py-1"
           >
             {visibleClasses.map((cls, idx) => {
               const isSelected = activeClass?.slug === cls.slug;
-              const firstPrice = cls.courses[0] ? Number(cls.courses[0].price || 0) : 0;
               return (
                 <button
                   key={cls.id || cls.slug}
@@ -211,19 +220,14 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                   type="button"
                   onClick={() => handleSelectTab(cls.slug)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`px-4 sm:px-5 py-3 rounded-2xl text-xs sm:text-sm font-extrabold transition-all duration-300 flex items-center gap-2 shrink-0 snap-center cursor-pointer ${
+                  className={`px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer ${
                     isSelected
-                      ? 'bg-amber-400 text-slate-950 shadow-xl shadow-amber-400/20 scale-105 ring-2 ring-amber-400/50'
+                      ? 'bg-amber-400 text-slate-950 shadow-xl shadow-amber-400/20 ring-2 ring-amber-400/50'
                       : 'bg-slate-900/90 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
                   }`}
                 >
                   <GraduationCap className="w-4 h-4 shrink-0" />
-                  <span>{cls.name}</span>
-                  {firstPrice > 0 && (
-                    <span className={`text-[11px] font-semibold ${isSelected ? 'text-slate-900/90' : 'text-slate-400'}`}>
-                      (₹{firstPrice.toLocaleString('en-IN')})
-                    </span>
-                  )}
+                  <span>{formatClassLabel(cls.name)}</span>
                 </button>
               );
             })}
@@ -237,7 +241,7 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
           id={`panel-class-${activeClass.slug}`}
           role="tabpanel"
           aria-labelledby={`tab-class-${activeClass.slug}`}
-          className="space-y-8"
+          className="space-y-4 mt-4"
         >
           {activeClass.courses.map((course) => {
             const basePrice = Number(course.price || 0);
@@ -261,16 +265,16 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
             return (
               <div
                 key={course.id || course.slug}
-                className="rounded-3xl bg-[#0B1120] border border-amber-500/30 p-6 sm:p-8 lg:p-10 shadow-2xl relative overflow-hidden"
+                className="rounded-3xl bg-[#0B1120] border border-amber-500/30 p-4 sm:p-5 lg:p-6 shadow-2xl relative overflow-hidden"
               >
                 <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start relative z-10">
-                  <div className="lg:col-span-2 space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start relative z-10">
+                  <div className="lg:col-span-2 space-y-3">
                     <div>
                       <div className="flex items-center gap-3 flex-wrap">
                         <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-400 text-slate-950 shadow">
-                          {activeClass.name}
+                          {formatClassLabel(activeClass.name)}
                         </span>
                         {course.has_live_classes ? (
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
@@ -282,7 +286,7 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                           </span>
                         )}
                       </div>
-                      <h3 className="text-2xl sm:text-3xl font-extrabold text-white mt-3">
+                      <h3 className="text-xl sm:text-2xl font-extrabold text-white mt-2">
                         {course.name}
                       </h3>
                       {(course.description || course.tagline) && (
@@ -307,11 +311,11 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[190px] overflow-y-auto pr-1">
                           {course.modules.map((mod) => (
                             <div
                               key={mod.id}
-                              className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs hover:border-slate-700 transition-colors"
+                              className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs hover:border-slate-700 transition-colors"
                             >
                               <div className="flex items-center gap-2.5 text-slate-200">
                                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -328,7 +332,7 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
 
                     {/* Optional Add-ons */}
                     {course.addons && course.addons.length > 0 && (
-                      <div className="p-5 rounded-2xl bg-slate-950/90 border border-indigo-500/30 space-y-3">
+                      <div className="p-3 rounded-xl bg-slate-950/90 border border-indigo-500/30 space-y-2">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <Plus className="w-4 h-4 text-indigo-400" />
@@ -384,14 +388,14 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                   </div>
 
                   {/* Sticky Price Card */}
-                  <div className="lg:sticky lg:top-24 rounded-2xl bg-slate-950/95 border border-slate-800 p-6 space-y-5 text-center shadow-2xl flex flex-col justify-between">
+                  <div className="lg:sticky lg:top-24 rounded-2xl bg-slate-950/95 border border-slate-800 p-4 space-y-3 text-center shadow-2xl flex flex-col justify-between">
                     <div>
                       <div className="text-[11px] uppercase font-extrabold tracking-wider text-slate-400">
                         Complete Pack Price
                       </div>
 
                       <div className="flex items-baseline justify-center gap-2 mt-2 flex-wrap">
-                        <span className="text-4xl sm:text-5xl font-black text-amber-400">
+                        <span className="text-3xl sm:text-4xl font-black text-amber-400">
                           {finalTotalPrice <= 0 ? 'Free' : `₹${finalTotalPrice.toLocaleString('en-IN')}`}
                         </span>
                         {rawOriginalPrice && (
@@ -408,7 +412,7 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                         </div>
                       )}
 
-                      <div className="mt-5 p-3 rounded-xl bg-slate-900 border border-slate-800/80 text-left space-y-2 text-xs text-slate-300">
+                      <div className="mt-3 p-2.5 rounded-xl bg-slate-900 border border-slate-800/80 text-left space-y-2 text-xs text-slate-300">
                         <div className="flex items-center gap-2">
                           <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                           <span>24/7 Self-Paced Learning Access</span>
@@ -424,13 +428,13 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                       </div>
                     </div>
 
-                    <div className="space-y-2.5 pt-2">
+                    <div className="space-y-2 pt-1">
                       <Link
                         href={`/courses/${course.slug}`}
                         onClick={(e) => {
                           if (previewMode) e.preventDefault();
                         }}
-                        className="landing-btn btn-gold w-full text-center flex items-center justify-center gap-2 py-3"
+                        className="landing-btn btn-gold w-full text-center flex items-center justify-center gap-2 py-2.5"
                       >
                         <span>Enroll Now</span>
                         <ArrowRight className="w-4 h-4" />
