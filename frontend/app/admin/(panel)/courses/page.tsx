@@ -307,6 +307,9 @@ function AdminCoursesWorkspace() {
   const [inlineSubjName, setInlineSubjName] = useState('');
   const [addingChapForSubj, setAddingChapForSubj] = useState<number | null>(null);
   const [inlineChapName, setInlineChapName] = useState('');
+  const [renamingChapId, setRenamingChapId] = useState<string | number | null>(null);
+  const [renameChapValue, setRenameChapValue] = useState('');
+  const [renameChapBusy, setRenameChapBusy] = useState(false);
 
   // Chapter Items State
   const [modulesList, setModulesList] = useState<ModuleOrNoteItem[]>([]);
@@ -456,6 +459,39 @@ function AdminCoursesWorkspace() {
       .then((res) => setCourseAddons(asList<CourseAddonItem>(res)))
       .catch(() => setCourseAddons([]));
   }, [selectedCourse]);
+
+  const handleRenameChapter = async (chapterId: string | number, currentName: string) => {
+    const trimmed = renameChapValue.trim();
+    if (!trimmed) {
+      showFeedback('error', 'Chapter name cannot be empty.');
+      return;
+    }
+    if (trimmed === currentName) {
+      setRenamingChapId(null);
+      return;
+    }
+    setRenameChapBusy(true);
+    try {
+      const updated = await apiClient.patch<{ id: string | number; name: string }>(
+        `/admin-panel/chapters/${chapterId}/`,
+        { name: trimmed },
+      );
+      const newName = updated?.name || trimmed;
+      if (selectedLoc?.chapterId === chapterId) {
+        setSelectedLoc({ ...selectedLoc, chapterName: newName });
+      }
+      setRenamingChapId(null);
+      if (selectedCourse) await loadCourseTree(selectedCourse.id);
+      showFeedback('success', `Renamed chapter to "${newName}".`);
+    } catch (err) {
+      showFeedback(
+        'error',
+        err instanceof ApiError ? err.message : 'Could not rename chapter. A chapter with this name may already exist in this subject.',
+      );
+    } finally {
+      setRenameChapBusy(false);
+    }
+  };
 
   const loadCourseTree = useCallback(async (cId: string) => {
     setIsLoadingTree(true);
@@ -1647,6 +1683,46 @@ function AdminCoursesWorkspace() {
 
                                       {subj.chapters.map((ch) => {
                                         const isActive = selectedLoc?.chapterId === ch.id;
+                                        if (renamingChapId === ch.id) {
+                                          return (
+                                            <div key={ch.id} className="flex items-center gap-1 p-1 rounded bg-slate-950 border border-indigo-500/40">
+                                              <input
+                                                type="text"
+                                                autoFocus
+                                                value={renameChapValue}
+                                                disabled={renameChapBusy}
+                                                onChange={(e) => setRenameChapValue(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    handleRenameChapter(ch.id, ch.name);
+                                                  } else if (e.key === 'Escape') {
+                                                    setRenamingChapId(null);
+                                                  }
+                                                }}
+                                                className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                                              />
+                                              <button
+                                                type="button"
+                                                title="Save name"
+                                                disabled={renameChapBusy}
+                                                onClick={() => handleRenameChapter(ch.id, ch.name)}
+                                                className="p-1.5 rounded text-emerald-400 hover:bg-slate-800 shrink-0 disabled:opacity-50"
+                                              >
+                                                {renameChapBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                title="Cancel"
+                                                disabled={renameChapBusy}
+                                                onClick={() => setRenamingChapId(null)}
+                                                className="p-1.5 rounded text-slate-400 hover:bg-slate-800 shrink-0 disabled:opacity-50"
+                                              >
+                                                <X className="w-3 h-3" />
+                                              </button>
+                                            </div>
+                                          );
+                                        }
                                         return (
                                           <div key={ch.id} className="flex items-center gap-1">
                                             <button
@@ -1677,6 +1753,17 @@ function AdminCoursesWorkspace() {
                                                     ch.counts.short_notes}
                                                 </span>
                                               )}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              title={`Rename ${ch.name}`}
+                                              onClick={() => {
+                                                setRenamingChapId(ch.id);
+                                                setRenameChapValue(ch.name);
+                                              }}
+                                              className="p-1.5 rounded text-slate-400 hover:text-indigo-300 hover:bg-slate-800 shrink-0"
+                                            >
+                                              <Edit2 className="w-3 h-3" />
                                             </button>
                                             <button
                                               type="button"
