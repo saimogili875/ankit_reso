@@ -220,13 +220,13 @@ export const HomeCoursesShowcase: React.FC<HomeCoursesShowcaseProps> = ({
                   type="button"
                   onClick={() => handleSelectTab(cls.slug)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`px-2 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold whitespace-nowrap transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer ${
                     isSelected
                       ? 'bg-amber-400 text-slate-950 shadow-xl shadow-amber-400/20 ring-2 ring-amber-400/50'
                       : 'bg-slate-900/90 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <GraduationCap className="w-4 h-4 shrink-0" />
+                  <GraduationCap className="w-4 h-4 shrink-0 hidden sm:block" />
                   <span>{formatClassLabel(cls.name)}</span>
                 </button>
               );
