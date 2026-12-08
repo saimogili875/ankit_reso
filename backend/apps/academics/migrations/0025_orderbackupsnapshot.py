@@ -4,6 +4,24 @@ import uuid
 from django.db import migrations, models
 
 
+class SafeCreateModel(migrations.CreateModel):
+    """
+    CreateModel that is a no-op at the database level when the table already exists.
+
+    This migration was applied under an earlier number (before being renumbered to 0025), so some
+    environments already have the table but no django_migrations row for 0025. A plain CreateModel
+    fails there with DuplicateTable. Project state is still updated normally.
+    """
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = to_state.apps.get_model(app_label, self.name)
+        with schema_editor.connection.cursor() as cursor:
+            existing = schema_editor.connection.introspection.table_names(cursor)
+        if model._meta.db_table in existing:
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -11,7 +29,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.CreateModel(
+        SafeCreateModel(
             name='OrderBackupSnapshot',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
