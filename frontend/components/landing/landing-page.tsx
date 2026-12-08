@@ -10,6 +10,7 @@ import { BannerSlider } from '@/components/banners/BannerSlider';
 import { CoursesSection } from './courses-section';
 import { BooksSection } from './books-section';
 import { StudentResultsSection } from './student-results-section';
+import { StudentSuccessStrip } from './student-success-strip';
 
 interface FAQItemData {
   question: string;
@@ -370,6 +371,9 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Slim student success band (consent-gated; renders only if verified entries exist) */}
+        <StudentSuccessStrip />
 
         {/* ====================================================================
              COURSES - DYNAMIC PRICING SYSTEM & CLASS SELECTOR
