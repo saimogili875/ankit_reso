@@ -457,17 +457,18 @@ def get_asset_used_in(obj):
     ).select_related('course', 'section__course', 'section')
     for it in items:
         c = it.course or (it.section.course if it.section else None)
-        if c:
-            key = ('course_content', str(c.id), it.title)
-            if key not in seen:
-                seen.add(key)
-                res.append({
-                    'type': 'course_content',
-                    'course_id': str(c.id),
-                    'course_title': c.title,
-                    'section_title': it.section.title if it.section else 'Course Content',
-                    'item_title': it.title,
-                })
+        course_id_str = str(c.id) if c else ''
+        course_title = c.title if c else 'Unassigned Course'
+        key = ('course_content', course_id_str, it.title)
+        if key not in seen:
+            seen.add(key)
+            res.append({
+                'type': 'course_content',
+                'course_id': course_id_str,
+                'course_title': course_title,
+                'section_title': it.section.title if it.section else 'Course Content',
+                'item_title': it.title,
+            })
 
     mats = StudyMaterial.objects.filter(asset=obj).select_related('chapter__subject__academic_class', 'subject__academic_class')
     for m in mats:
@@ -522,17 +523,18 @@ def get_video_used_in(obj):
     ).select_related('course', 'section__course', 'section')
     for it in items:
         c = it.course or (it.section.course if it.section else None)
-        if c:
-            key = ('course_content', str(c.id), it.title)
-            if key not in seen:
-                seen.add(key)
-                res.append({
-                    'type': 'course_content',
-                    'course_id': str(c.id),
-                    'course_title': c.title,
-                    'section_title': it.section.title if it.section else 'Course Content',
-                    'item_title': it.title,
-                })
+        course_id_str = str(c.id) if c else ''
+        course_title = c.title if c else 'Unassigned Course'
+        key = ('course_content', course_id_str, it.title)
+        if key not in seen:
+            seen.add(key)
+            res.append({
+                'type': 'course_content',
+                'course_id': course_id_str,
+                'course_title': course_title,
+                'section_title': it.section.title if it.section else 'Course Content',
+                'item_title': it.title,
+            })
 
     # 2. Lectures (direct or linked)
     direct_lecs = Lecture.objects.filter(
