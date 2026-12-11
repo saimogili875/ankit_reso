@@ -5,6 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV DJANGO_SETTINGS_MODULE=config.settings.prod
 ENV PORT=10000
+ENV HOME=/tmp
 
 WORKDIR /app
 
@@ -36,4 +37,4 @@ EXPOSE 10000
 EXPOSE 8000
 
 # Default command to run migrations, ensure admin user exists, and start gunicorn WSGI server
-CMD ["sh", "-c", "python manage.py migrate --noinput && (python manage.py check_schema_drift || true) && (python manage.py ensure_admin || true) && exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-10000} --workers ${WEB_CONCURRENCY:-2} --threads 2 --worker-tmp-dir /dev/shm --access-logfile - --error-logfile - --timeout 120"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && (python manage.py check_schema_drift || true) && (python manage.py ensure_admin || true) && exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-10000} --workers ${WEB_CONCURRENCY:-2} --threads 2 --worker-tmp-dir /dev/shm --no-control-socket --access-logfile - --error-logfile - --timeout 120"]
