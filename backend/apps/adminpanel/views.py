@@ -996,167 +996,432 @@ class CourseViewSet(viewsets.ModelViewSet):
         CourseChapter.objects.get_or_create(course=course, chapter=chapter, defaults={'order': course.course_chapters.count()})
         return Response({**AdminChapterSerializer(chapter).data, 'created': created}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
+    @staticmethod
+    def _parse_uuid_param(raw_val):
+        val = (raw_val or '').strip()
+        if not val:
+            return None, False
+        try:
+            return uuid.UUID(val), True
+        except (ValueError, TypeError):
+            return None, True
+
+    @staticmethod
+    def _parse_int_param(raw_val, default, min_val=0, max_val=None):
+        try:
+            parsed = int(raw_val)
+        except (TypeError, ValueError):
+            parsed = default
+        if parsed < min_val:
+            parsed = min_val
+        if max_val is not None and parsed > max_val:
+            parsed = max_val
+        return parsed
+
+    @staticmethod
+    def _resolve_root_source(obj, fk_attr):
+        """Follow LINK chains (obj -> source -> ...) to the root source, guarding against cycles."""
+        curr = obj
+        seen = {curr.pk}
+        while getattr(curr, 'share_mode', None) == 'LINK' and getattr(curr, f'{fk_attr}_id', None):
+            parent = getattr(curr, fk_attr)
+            if not parent or parent.pk in seen:
+                break
+            seen.add(parent.pk)
+            curr = parent
+        return curr
+
+    @staticmethod
+    def _attach_target_chapter(course, target_chapter):
+        if target_chapter.subject:
+            course.subjects.add(target_chapter.subject)
+            if target_chapter.subject.academic_class_id:
+                course.classes.add(target_chapter.subject.academic_class_id)
+        next_cc_order = (
+            CourseChapter.objects.filter(course=course).aggregate(Max('order'))['order__max'] or 0
+        ) + 1
+        CourseChapter.objects.get_or_create(
+            course=course,
+            chapter=target_chapter,
+            defaults={'order': next_cc_order},
+        )
+
     @action(detail=True, methods=['get'], url_path='reusable-library')
     def reusable_library(self, request, pk=None):
         """
         Lists reusable content (MODULES | SHORT_NOTES | LECTURES | DPP) from other courses
-        so the admin can reuse items by LINK or COPY without re-uploading assets/videos.
+        with search (?q=), course filter (?source_course=), and pagination (?limit=&offset=).
         """
         course = self.get_object()
         kind = (request.query_params.get('kind') or 'MODULES').strip().upper()
+        if kind not in ('MODULES', 'SHORT_NOTES', 'LECTURES', 'DPP'):
+            return Response({'error': f'Unsupported kind: {kind}'}, status=status.HTTP_400_BAD_REQUEST)
+
         q = (request.query_params.get('q') or '').strip()
+        source_course_uuid, has_source_course = self._parse_uuid_param(request.query_params.get('source_course'))
+        limit = self._parse_int_param(request.query_params.get('limit'), default=40, min_val=1, max_val=100)
+        offset = self._parse_int_param(request.query_params.get('offset'), default=0, min_val=0)
+
+        if has_source_course and source_course_uuid is None:
+            return Response({'count': 0, 'has_more': False, 'results': []}, status=status.HTTP_200_OK)
+        if source_course_uuid and source_course_uuid == course.id:
+            return Response({'count': 0, 'has_more': False, 'results': []}, status=status.HTTP_200_OK)
 
         results = []
         if kind in ('MODULES', 'SHORT_NOTES'):
-            qs = ContentItem.objects.filter(
-                section__section_type=kind,
-                is_published=True,
-            ).exclude(
-                Q(course=course) | Q(section__course=course)
-            ).select_related('course', 'section__course', 'chapter', 'subject__academic_class', 'pdf_asset').order_by('-created_at')
+            qs = (
+                ContentItem.objects.filter(
+                    section__section_type=kind,
+                    is_published=True,
+                )
+                .exclude(Q(course=course) | Q(section__course=course))
+                .select_related(
+                    'course',
+                    'section__course',
+                    'chapter',
+                    'chapter__subject',
+                    'chapter__subject__academic_class',
+                    'subject',
+                    'subject__academic_class',
+                    'pdf_asset',
+                )
+                .order_by('-created_at', 'id')
+            )
+            if source_course_uuid:
+                qs = qs.filter(Q(course_id=source_course_uuid) | Q(section__course_id=source_course_uuid))
             if q:
-                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
-            for item in qs[:80]:
+                qs = qs.filter(
+                    Q(title__icontains=q)
+                    | Q(chapter__name__icontains=q)
+                    | Q(subject__name__icontains=q)
+                    | Q(chapter__subject__name__icontains=q)
+                    | Q(course__title__icontains=q)
+                    | Q(section__course__title__icontains=q)
+                )
+            total_count = qs.count()
+            page_items = list(qs[offset:offset + limit])
+            for item in page_items:
                 src_course = item.course or (item.section.course if item.section else None)
+                subj = item.subject or (item.chapter.subject if item.chapter else None)
+                cls = subj.academic_class if subj else None
                 results.append({
                     'id': str(item.id),
                     'kind': kind,
                     'title': item.title,
+                    'source_course_id': str(src_course.id) if src_course else None,
                     'source_course_title': src_course.title if src_course else 'Shared Catalog',
+                    'class_name': cls.name if cls else '',
+                    'subject_name': subj.name if subj else '',
                     'chapter_name': item.chapter.name if item.chapter else '',
                     'asset_filename': item.pdf_asset.original_filename if item.pdf_asset else '',
                 })
         elif kind == 'LECTURES':
-            qs = Lecture.objects.exclude(course=course).select_related('course', 'chapter', 'video').order_by('-created_at')
+            qs = (
+                Lecture.objects.exclude(course=course)
+                .select_related(
+                    'course',
+                    'chapter',
+                    'chapter__subject',
+                    'chapter__subject__academic_class',
+                    'video',
+                )
+                .order_by('-created_at', 'id')
+            )
+            if source_course_uuid:
+                qs = qs.filter(course_id=source_course_uuid)
             if q:
-                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
-            for lec in qs[:80]:
+                qs = qs.filter(
+                    Q(title__icontains=q)
+                    | Q(chapter__name__icontains=q)
+                    | Q(chapter__subject__name__icontains=q)
+                    | Q(course__title__icontains=q)
+                )
+            total_count = qs.count()
+            page_items = list(qs[offset:offset + limit])
+            for lec in page_items:
+                subj = lec.chapter.subject if lec.chapter else None
+                cls = subj.academic_class if subj else None
                 results.append({
                     'id': str(lec.id),
                     'kind': 'LECTURES',
                     'title': lec.title,
+                    'source_course_id': str(lec.course_id) if lec.course_id else None,
                     'source_course_title': lec.course.title if lec.course else 'Shared Catalog',
+                    'class_name': cls.name if cls else '',
+                    'subject_name': subj.name if subj else '',
                     'chapter_name': lec.chapter.name if lec.chapter else '',
                     'video_title': lec.video.title if lec.video else '',
                 })
-        elif kind == 'DPP':
-            qs = DPP.objects.exclude(course=course).select_related('course', 'chapter').annotate(q_count=Count('dpp_questions')).order_by('-created_at')
+        else:  # DPP
+            qs = (
+                DPP.objects.exclude(course=course)
+                .select_related(
+                    'course',
+                    'chapter',
+                    'chapter__subject',
+                    'chapter__subject__academic_class',
+                )
+                .annotate(q_count=Count('dpp_questions'))
+                .order_by('-created_at', 'id')
+            )
+            if source_course_uuid:
+                qs = qs.filter(course_id=source_course_uuid)
             if q:
-                qs = qs.filter(Q(title__icontains=q) | Q(chapter__name__icontains=q))
-            for d in qs[:80]:
+                qs = qs.filter(
+                    Q(title__icontains=q)
+                    | Q(chapter__name__icontains=q)
+                    | Q(chapter__subject__name__icontains=q)
+                    | Q(course__title__icontains=q)
+                )
+            total_count = qs.count()
+            page_items = list(qs[offset:offset + limit])
+            for d in page_items:
+                subj = d.chapter.subject if d.chapter else None
+                cls = subj.academic_class if subj else None
                 results.append({
                     'id': str(d.id),
                     'kind': 'DPP',
                     'title': d.title,
+                    'source_course_id': str(d.course_id) if d.course_id else None,
                     'source_course_title': d.course.title if d.course else 'Shared Catalog',
+                    'class_name': cls.name if cls else '',
+                    'subject_name': subj.name if subj else '',
                     'chapter_name': d.chapter.name if d.chapter else '',
                     'questions_count': d.q_count,
                 })
-        return Response(results, status=status.HTTP_200_OK)
+
+        has_more = (offset + len(results)) < total_count
+        return Response(
+            {'count': total_count, 'has_more': has_more, 'results': results},
+            status=status.HTTP_200_OK,
+        )
 
     @action(detail=True, methods=['post'], url_path='reuse-content')
     def reuse_content(self, request, pk=None):
         """
         Reuses a Module, Short Note, Lecture, or DPP from another course into (this course, target_chapter_id)
         using LINK (source_*) or COPY mode without re-uploading any video/PDF file.
+        Validates everything before mutating course/chapter/content state atomically.
         """
         course = self.get_object()
         kind = (request.data.get('kind') or '').strip().upper()
         source_id = request.data.get('source_id')
         target_chapter_id = request.data.get('target_chapter_id')
-        mode = (request.data.get('mode') or 'LINK').strip().upper()
-        if mode not in ('LINK', 'COPY'):
-            mode = 'LINK'
+        raw_mode = request.data.get('mode')
+        mode = (raw_mode or 'LINK').strip().upper()
 
         if not kind or not source_id or not target_chapter_id:
-            return Response({'error': 'kind, source_id, and target_chapter_id are required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {'error': 'kind, source_id, and target_chapter_id are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if kind not in ('MODULES', 'SHORT_NOTES', 'LECTURES', 'DPP'):
+            return Response({'error': f'Unsupported kind: {kind}'}, status=status.HTTP_400_BAD_REQUEST)
+        if mode not in ('LINK', 'COPY'):
+            return Response({'error': f'Invalid mode: {raw_mode}. Must be LINK or COPY.'}, status=status.HTTP_400_BAD_REQUEST)
 
         target_chapter = Chapter.objects.select_related('subject').filter(id=target_chapter_id).first()
         if not target_chapter:
             return Response({'error': 'Target chapter not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        if target_chapter.subject:
-            course.subjects.add(target_chapter.subject)
-            if target_chapter.subject.academic_class_id:
-                course.classes.add(target_chapter.subject.academic_class_id)
-        CourseChapter.objects.get_or_create(course=course, chapter=target_chapter)
-
         if kind in ('MODULES', 'SHORT_NOTES'):
-            src = ContentItem.objects.select_related('pdf_asset', 'solution_pdf_asset', 'video').filter(id=source_id).first()
+            src = (
+                ContentItem.objects.select_related(
+                    'section', 'course', 'section__course',
+                    'pdf_asset', 'solution_pdf_asset', 'video',
+                    'source_item', 'source_item__pdf_asset', 'source_item__solution_pdf_asset', 'source_item__video',
+                )
+                .filter(id=source_id)
+                .first()
+            )
             if not src:
                 return Response({'error': 'Source content item not found.'}, status=status.HTTP_404_NOT_FOUND)
-            sec_title = 'Study Modules' if kind == 'MODULES' else 'Short Notes'
-            section, _ = CourseSection.objects.get_or_create(
+            if src.section and src.section.section_type != kind:
+                return Response(
+                    {'error': f"Source item belongs to {src.section.section_type}, not {kind}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            src_course_id = src.course_id or (src.section.course_id if src.section else None)
+            if src_course_id == course.id:
+                return Response(
+                    {'error': 'Source item is already in this course.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            root_src = self._resolve_root_source(src, 'source_item')
+            if not src.is_published or not root_src.is_published:
+                return Response(
+                    {'error': 'Cannot reuse an unpublished content item.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            eff_pdf = src.effective_pdf_asset
+            eff_sol_pdf = src.effective_solution_pdf_asset
+            eff_video = src.effective_video
+
+            dup_qs = ContentItem.objects.filter(
                 course=course,
-                section_type=kind,
-                defaults={'title': sec_title, 'order': 1 if kind == 'MODULES' else 2, 'is_published': True}
-            )
-            created_item = ContentItem.objects.create(
-                course=course,
-                section=section,
-                subject=target_chapter.subject,
                 chapter=target_chapter,
-                title=src.title,
-                description=src.description,
-                order=(ContentItem.objects.filter(course=course, chapter=target_chapter).count() + 1),
-                is_published=True,
-                is_free_preview=src.is_free_preview,
-                pdf_asset=src.pdf_asset,
-                solution_pdf_asset=src.solution_pdf_asset,
-                video=src.video,
-                viewer_mode='STRONG',
-                source_item=src if mode == 'LINK' else None,
-                share_mode=mode,
+                section__section_type=kind,
             )
+            dup_filter = Q(source_item=root_src)
+            if eff_pdf is not None:
+                dup_filter |= Q(title=root_src.title, pdf_asset=eff_pdf)
+            else:
+                dup_filter |= Q(title=root_src.title)
+            if dup_qs.filter(dup_filter).exists():
+                return Response(
+                    {'error': f"'{root_src.title}' is already linked or copied into this chapter."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            with transaction.atomic():
+                self._attach_target_chapter(course, target_chapter)
+                sec_title = 'Study Modules' if kind == 'MODULES' else 'Short Notes'
+                section, _ = CourseSection.objects.get_or_create(
+                    course=course,
+                    section_type=kind,
+                    defaults={'title': sec_title, 'order': 1 if kind == 'MODULES' else 2, 'is_published': True},
+                )
+                next_order = (
+                    ContentItem.objects.filter(course=course, chapter=target_chapter)
+                    .aggregate(Max('order'))['order__max'] or 0
+                ) + 1
+                created_item = ContentItem.objects.create(
+                    course=course,
+                    section=section,
+                    subject=target_chapter.subject,
+                    chapter=target_chapter,
+                    title=root_src.title,
+                    description=root_src.description,
+                    order=next_order,
+                    is_published=True,
+                    is_free_preview=root_src.is_free_preview,
+                    pdf_asset=eff_pdf,
+                    solution_pdf_asset=eff_sol_pdf,
+                    video=eff_video,
+                    viewer_mode=root_src.viewer_mode or ContentItem.ViewerMode.STRONG,
+                    source_item=root_src if mode == 'LINK' else None,
+                    share_mode=mode,
+                )
             return Response({'id': str(created_item.id), 'title': created_item.title, 'mode': mode}, status=status.HTTP_201_CREATED)
 
         if kind == 'LECTURES':
-            src_lec = Lecture.objects.select_related('video').filter(id=source_id).first()
+            src_lec = (
+                Lecture.objects.select_related('course', 'video', 'source_lecture', 'source_lecture__video')
+                .filter(id=source_id)
+                .first()
+            )
             if not src_lec:
                 return Response({'error': 'Source lecture not found.'}, status=status.HTTP_404_NOT_FOUND)
-            next_num = (Lecture.objects.filter(course=course, chapter=target_chapter).aggregate(Max('lecture_number'))['lecture_number__max'] or 0) + 1
-            created_lec = Lecture.objects.create(
-                course=course,
-                chapter=target_chapter,
-                lecture_number=next_num,
-                title=src_lec.title,
-                description=src_lec.description,
-                duration_seconds=src_lec.duration_seconds,
-                is_published=True,
-                video=src_lec.effective_video,
-                source_lecture=src_lec if mode == 'LINK' else None,
-                share_mode=mode,
-            )
-            return Response({'id': str(created_lec.id), 'title': created_lec.title, 'mode': mode}, status=status.HTTP_201_CREATED)
+            if src_lec.course_id == course.id:
+                return Response(
+                    {'error': 'Source lecture is already in this course.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            root_lec = self._resolve_root_source(src_lec, 'source_lecture')
+            if not src_lec.is_published or not root_lec.is_published:
+                return Response(
+                    {'error': 'Cannot reuse an unpublished lecture.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        if kind == 'DPP':
-            src_dpp = DPP.objects.prefetch_related('dpp_questions').filter(id=source_id).first()
-            if not src_dpp:
-                return Response({'error': 'Source DPP not found.'}, status=status.HTTP_404_NOT_FOUND)
-            next_num = (DPP.objects.filter(course=course, chapter=target_chapter).aggregate(Max('dpp_number'))['dpp_number__max'] or 0) + 1
+            eff_video = src_lec.effective_video
+            dup_qs = Lecture.objects.filter(course=course, chapter=target_chapter)
+            dup_filter = Q(source_lecture=root_lec)
+            if eff_video is not None:
+                dup_filter |= Q(title=root_lec.title, video=eff_video)
+            else:
+                dup_filter |= Q(title=root_lec.title)
+            if dup_qs.filter(dup_filter).exists():
+                return Response(
+                    {'error': f"'{root_lec.title}' is already linked or copied into this chapter."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
             with transaction.atomic():
-                created_dpp = DPP.objects.create(
+                self._attach_target_chapter(course, target_chapter)
+                agg = Lecture.objects.filter(course=course, chapter=target_chapter).aggregate(
+                    max_num=Max('lecture_number'),
+                    max_order=Max('order'),
+                )
+                next_num = (agg['max_num'] or 0) + 1
+                next_order = (agg['max_order'] or 0) + 1
+                created_lec = Lecture.objects.create(
                     course=course,
                     chapter=target_chapter,
-                    dpp_number=next_num,
-                    title=src_dpp.title,
-                    description=src_dpp.description,
-                    duration_minutes=src_dpp.duration_minutes,
+                    lecture_number=next_num,
+                    order=next_order,
+                    title=root_lec.title,
+                    description=root_lec.description,
+                    duration_seconds=root_lec.duration_seconds,
                     is_published=True,
-                    source_dpp=src_dpp if mode == 'LINK' else None,
+                    video=eff_video,
+                    source_lecture=root_lec if mode == 'LINK' else None,
                     share_mode=mode,
                 )
-                for dq in src_dpp.dpp_questions.all():
-                    DPPQuestion.objects.create(
-                        dpp=created_dpp,
-                        question=dq.question,
-                        order=dq.order,
-                        positive_marks=dq.positive_marks,
-                        negative_marks=dq.negative_marks,
-                    )
-            return Response({'id': str(created_dpp.id), 'title': created_dpp.title, 'mode': mode}, status=status.HTTP_201_CREATED)
+            return Response({'id': str(created_lec.id), 'title': created_lec.title, 'mode': mode}, status=status.HTTP_201_CREATED)
 
-        return Response({'error': f'Unsupported kind: {kind}'}, status=status.HTTP_400_BAD_REQUEST)
+        # kind == 'DPP'
+        src_dpp = (
+            DPP.objects.select_related('course', 'source_dpp')
+            .prefetch_related('dpp_questions')
+            .filter(id=source_id)
+            .first()
+        )
+        if not src_dpp:
+            return Response({'error': 'Source DPP not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if src_dpp.course_id == course.id:
+            return Response(
+                {'error': 'Source DPP is already in this course.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        root_dpp = self._resolve_root_source(src_dpp, 'source_dpp')
+        if not src_dpp.is_published or not root_dpp.is_published:
+            return Response(
+                {'error': 'Cannot reuse an unpublished DPP.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if DPP.objects.filter(course=course, chapter=target_chapter).filter(
+            Q(source_dpp=root_dpp) | Q(title=root_dpp.title)
+        ).exists():
+            return Response(
+                {'error': f"'{root_dpp.title}' is already linked or copied into this chapter."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        with transaction.atomic():
+            self._attach_target_chapter(course, target_chapter)
+            agg = DPP.objects.filter(course=course, chapter=target_chapter).aggregate(
+                max_num=Max('dpp_number'),
+                max_order=Max('order'),
+            )
+            next_num = (agg['max_num'] or 0) + 1
+            next_order = (agg['max_order'] or 0) + 1
+            created_dpp = DPP.objects.create(
+                course=course,
+                chapter=target_chapter,
+                dpp_number=next_num,
+                order=next_order,
+                title=root_dpp.title,
+                description=root_dpp.description,
+                duration_minutes=root_dpp.duration_minutes,
+                is_published=True,
+                source_dpp=root_dpp if mode == 'LINK' else None,
+                share_mode=mode,
+            )
+            dpp_questions = list(root_dpp.dpp_questions.all())
+            DPPQuestion.objects.bulk_create([
+                DPPQuestion(
+                    dpp=created_dpp,
+                    question=dq.question,
+                    order=dq.order,
+                    positive_marks=dq.positive_marks,
+                    negative_marks=dq.negative_marks,
+                )
+                for dq in dpp_questions
+            ])
+        return Response({'id': str(created_dpp.id), 'title': created_dpp.title, 'mode': mode}, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='sync-addons')
     def sync_addons(self, request, pk=None):

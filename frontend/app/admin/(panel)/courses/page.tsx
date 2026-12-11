@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   GraduationCap,
@@ -326,11 +326,30 @@ function AdminCoursesWorkspace() {
   // Reuse from another course modal (LINK / COPY)
   const [reuseKind, setReuseKind] = useState<ChapterTab | null>(null);
   const [reuseCandidates, setReuseCandidates] = useState<
-    Array<{ id: string; title: string; course_title: string; chapter_name: string; subject_name: string }>
+    Array<{
+      id: string;
+      kind: string;
+      title: string;
+      source_course_id: string | null;
+      source_course_title: string;
+      class_name: string;
+      subject_name: string;
+      chapter_name: string;
+      asset_filename?: string;
+      video_title?: string;
+      questions_count?: number;
+    }>
   >([]);
+  const [reuseSearch, setReuseSearch] = useState('');
+  const [debouncedReuseSearch, setDebouncedReuseSearch] = useState('');
+  const [reuseSourceCourse, setReuseSourceCourse] = useState('');
+  const [reuseTotalCount, setReuseTotalCount] = useState(0);
+  const [reuseHasMore, setReuseHasMore] = useState(false);
   const [isLoadingReuse, setIsLoadingReuse] = useState(false);
+  const [isLoadingMoreReuse, setIsLoadingMoreReuse] = useState(false);
   const [reuseMode, setReuseMode] = useState<'LINK' | 'COPY'>('LINK');
   const [isReusing, setIsReusing] = useState(false);
+  const reuseReqIdRef = useRef(0);
 
   // PDF Item Form Modal (Modules & Short Notes)
   const [pdfModalKind, setPdfModalKind] = useState<'MODULES' | 'SHORT_NOTES' | null>(null);
@@ -727,23 +746,87 @@ function AdminCoursesWorkspace() {
     }
   };
 
-  // Open LocationPickerModal before opening Add Form
-  const handleOpenReuse = async (kind: ChapterTab) => {
+  // Debounce reuse modal search input (300ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedReuseSearch(reuseSearch.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [reuseSearch]);
+
+  const fetchReuseLibrary = useCallback(
+    async (
+      courseId: string,
+      kind: ChapterTab,
+      q: string,
+      sourceCourseId: string,
+      offset: number,
+      append: boolean
+    ) => {
+      const reqId = ++reuseReqIdRef.current;
+      if (append) {
+        setIsLoadingMoreReuse(true);
+      } else {
+        setIsLoadingReuse(true);
+      }
+      try {
+        const params = new URLSearchParams({
+          kind,
+          limit: '40',
+          offset: String(offset),
+        });
+        if (q) params.set('q', q);
+        if (sourceCourseId) params.set('source_course', sourceCourseId);
+        const res = await apiClient.get<{
+          count: number;
+          has_more: boolean;
+          results: typeof reuseCandidates;
+        }>(`/admin-panel/courses/${courseId}/reusable-library/?${params.toString()}`);
+
+        if (reqId !== reuseReqIdRef.current) return;
+        const rows = Array.isArray(res?.results) ? res.results : [];
+        setReuseTotalCount(typeof res?.count === 'number' ? res.count : rows.length);
+        setReuseHasMore(Boolean(res?.has_more));
+        setReuseCandidates((prev) => (append ? [...prev, ...rows] : rows));
+      } catch (err) {
+        if (reqId !== reuseReqIdRef.current) return;
+        showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load reusable items.');
+        if (!append) {
+          setReuseCandidates([]);
+          setReuseTotalCount(0);
+          setReuseHasMore(false);
+        }
+      } finally {
+        if (reqId === reuseReqIdRef.current) {
+          setIsLoadingReuse(false);
+          setIsLoadingMoreReuse(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!reuseKind || !selectedCourse) return;
+    fetchReuseLibrary(selectedCourse.id, reuseKind, debouncedReuseSearch, reuseSourceCourse, 0, false);
+  }, [reuseKind, selectedCourse, debouncedReuseSearch, reuseSourceCourse, fetchReuseLibrary]);
+
+  // Open Reuse Modal
+  const handleOpenReuse = (kind: ChapterTab) => {
     if (!selectedCourse || !selectedLoc) return;
-    setReuseKind(kind);
-    setIsLoadingReuse(true);
+    reuseReqIdRef.current += 1;
     setReuseCandidates([]);
-    try {
-      const res = await apiClient.get<typeof reuseCandidates>(
-        `/admin-panel/courses/${selectedCourse.id}/reusable-library/?kind=${kind}`
-      );
-      setReuseCandidates(asList(res));
-    } catch (err) {
-      showFeedback('error', err instanceof ApiError ? err.message : 'Failed to load reusable items.');
-      setReuseKind(null);
-    } finally {
-      setIsLoadingReuse(false);
-    }
+    setReuseTotalCount(0);
+    setReuseHasMore(false);
+    setReuseSearch('');
+    setDebouncedReuseSearch('');
+    setReuseSourceCourse('');
+    setReuseKind(kind);
+  };
+
+  const handleCloseReuse = () => {
+    reuseReqIdRef.current += 1;
+    setReuseKind(null);
   };
 
   const handleReuseContent = async (sourceId: string) => {
@@ -757,7 +840,7 @@ function AdminCoursesWorkspace() {
         mode: reuseMode,
       });
       await loadChapterContent(selectedCourse.id, selectedLoc.chapterId);
-      setReuseKind(null);
+      handleCloseReuse();
       showFeedback('success', `Content ${reuseMode === 'LINK' ? 'linked' : 'copied'} into ${selectedLoc.chapterName}.`);
     } catch (err) {
       showFeedback('error', err instanceof ApiError ? err.message : 'Failed to reuse content.');
@@ -2568,7 +2651,7 @@ function AdminCoursesWorkspace() {
                     Target: {selectedLoc?.className} &gt; {selectedLoc?.subjectName} &gt; {selectedLoc?.chapterName}
                   </p>
                 </div>
-                <button type="button" onClick={() => setReuseKind(null)} className="text-slate-400 hover:text-white">
+                <button type="button" onClick={handleCloseReuse} className="text-slate-400 hover:text-white" aria-label="Close reuse modal">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -2596,35 +2679,119 @@ function AdminCoursesWorkspace() {
                 </button>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={reuseSearch}
+                    onChange={(e) => setReuseSearch(e.target.value)}
+                    placeholder="Search title, chapter, subject, course..."
+                    className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+                <select
+                  value={reuseSourceCourse}
+                  onChange={(e) => setReuseSourceCourse(e.target.value)}
+                  aria-label="Filter by source course"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
+                >
+                  <option value="">All other courses</option>
+                  {courses
+                    .filter((c) => c.id !== selectedCourse?.id)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  {isLoadingReuse
+                    ? 'Searching...'
+                    : `Showing ${reuseCandidates.length} of ${reuseTotalCount} item${reuseTotalCount === 1 ? '' : 's'}`}
+                </span>
+              </div>
+
               <div className="flex-1 overflow-y-auto space-y-2 pr-1">
                 {isLoadingReuse ? (
                   <div className="py-10 flex justify-center">
                     <Loader2 className="w-5 h-5 animate-spin text-brand-400" />
                   </div>
                 ) : reuseCandidates.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-8 text-center">No reusable items found in other courses.</p>
+                  <p className="text-xs text-slate-400 py-8 text-center">
+                    {debouncedReuseSearch || reuseSourceCourse
+                      ? 'No matches found for your search/filter.'
+                      : 'No reusable items found in other courses.'}
+                  </p>
                 ) : (
-                  reuseCandidates.map((cand) => (
-                    <div
-                      key={cand.id}
-                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">{cand.title}</p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {cand.course_title} · {cand.subject_name} · {cand.chapter_name}
-                        </p>
+                  <>
+                    {reuseCandidates.map((cand) => {
+                      const metaLabel = [
+                        cand.source_course_title,
+                        cand.class_name,
+                        cand.subject_name,
+                        cand.chapter_name,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const detailMeta =
+                        cand.asset_filename ||
+                        cand.video_title ||
+                        (typeof cand.questions_count === 'number' ? `${cand.questions_count} Qs` : '');
+                      return (
+                        <div
+                          key={cand.id}
+                          className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">{cand.title}</p>
+                            {metaLabel && (
+                              <p className="text-[11px] text-slate-400 truncate">{metaLabel}</p>
+                            )}
+                            {detailMeta && (
+                              <p className="text-[10px] text-slate-500 truncate">{detailMeta}</p>
+                            )}
+                          </div>
+                          <Button
+                            size="sm"
+                            disabled={isReusing}
+                            onClick={() => handleReuseContent(cand.id)}
+                            className="bg-brand-600 hover:bg-brand-500 text-white text-xs shrink-0"
+                          >
+                            {reuseMode === 'LINK' ? 'Link' : 'Copy'}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                    {reuseHasMore && (
+                      <div className="pt-2 flex justify-center">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isLoadingMoreReuse}
+                          onClick={() => {
+                            if (selectedCourse && reuseKind) {
+                              fetchReuseLibrary(
+                                selectedCourse.id,
+                                reuseKind,
+                                debouncedReuseSearch,
+                                reuseSourceCourse,
+                                reuseCandidates.length,
+                                true
+                              );
+                            }
+                          }}
+                          className="border-slate-700 text-slate-200 text-xs"
+                        >
+                          {isLoadingMoreReuse ? 'Loading...' : 'Load more'}
+                        </Button>
                       </div>
-                      <Button
-                        size="sm"
-                        disabled={isReusing}
-                        onClick={() => handleReuseContent(cand.id)}
-                        className="bg-brand-600 hover:bg-brand-500 text-white text-xs shrink-0"
-                      >
-                        {reuseMode === 'LINK' ? 'Link' : 'Copy'}
-                      </Button>
-                    </div>
-                  ))
+                    )}
+                  </>
                 )}
               </div>
             </Card>
