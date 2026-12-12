@@ -560,18 +560,18 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                           {items.map((item) => (
                             <div
                               key={item.id}
-                              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                             >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start sm:items-center gap-2 flex-wrap">
                                   {item.is_locked ? (
-                                    <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                                    <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                                   ) : (
-                                    <FileText className="w-4 h-4 text-brand-400 shrink-0" />
+                                    <FileText className="w-4 h-4 text-brand-400 shrink-0 mt-0.5 sm:mt-0" />
                                   )}
-                                  <span className="text-sm font-semibold text-white">{item.title}</span>
+                                  <span className="text-sm font-semibold text-white break-words">{item.title}</span>
                                   {item.is_free_preview && (
-                                    <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]">
+                                    <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px] shrink-0">
                                       Free Preview
                                     </Badge>
                                   )}
@@ -585,7 +585,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                                 <Button
                                   size="sm"
                                   onClick={handleEnrollOrPay}
-                                  className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5"
+                                  className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                                 >
                                   <Lock className="w-3.5 h-3.5" />
                                   {isFree ? 'Enroll Free to Unlock' : `Pay ₹${course.price} to Unlock`}
@@ -594,7 +594,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                                 <Button
                                   size="sm"
                                   onClick={() => setViewerItem(item)}
-                                  className="bg-brand-600 hover:bg-brand-500 text-white text-xs gap-1.5"
+                                  className="bg-brand-600 hover:bg-brand-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                                 >
                                   <Eye className="w-3.5 h-3.5" /> View Protected PDF
                                 </Button>
@@ -614,16 +614,16 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                         {activeChapter.lectures.map((lec) => (
                           <div
                             key={lec.id}
-                            className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                            className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-start sm:items-center gap-2">
                                 {lec.is_locked ? (
-                                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                                  <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                                 ) : (
-                                  <Video className="w-4 h-4 text-indigo-400 shrink-0" />
+                                  <Video className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 sm:mt-0" />
                                 )}
-                                <span className="text-sm font-semibold text-white">
+                                <span className="text-sm font-semibold text-white break-words">
                                   Lecture {lec.lecture_number}: {lec.title}
                                 </span>
                               </div>
@@ -634,7 +634,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                               <Button
                                 size="sm"
                                 onClick={handleEnrollOrPay}
-                                className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5"
+                                className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                               >
                                 <Lock className="w-3.5 h-3.5" />
                                 {isFree ? 'Enroll Free' : `Pay ₹${course.price}`}
@@ -643,7 +643,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                               <Button
                                 size="sm"
                                 onClick={() => handleOpenLecture(lec)}
-                                className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs gap-1.5"
+                                className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                               >
                                 <Play className="w-3.5 h-3.5 fill-current" /> Watch Lecture
                               </Button>
@@ -662,19 +662,19 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                         {activeChapter.dpps.map((dpp) => (
                           <div
                             key={dpp.id}
-                            className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                            className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-start sm:items-center gap-2 flex-wrap">
                                 {dpp.is_locked ? (
-                                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                                  <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                                 ) : (
-                                  <HelpCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                                  <HelpCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
                                 )}
-                                <span className="text-sm font-semibold text-white">
+                                <span className="text-sm font-semibold text-white break-words">
                                   DPP #{dpp.dpp_number}: {dpp.title}
                                 </span>
-                                <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300">
+                                <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 shrink-0">
                                   {dpp.questions_count} Questions · Interactive
                                 </Badge>
                               </div>
@@ -685,7 +685,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                               <Button
                                 size="sm"
                                 onClick={handleEnrollOrPay}
-                                className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5"
+                                className="bg-amber-600 hover:bg-amber-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                               >
                                 <Lock className="w-3.5 h-3.5" />
                                 {isFree ? 'Enroll Free' : `Pay ₹${course.price}`}
@@ -694,7 +694,7 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                               <Button
                                 size="sm"
                                 onClick={() => handleOpenDpp(dpp)}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5"
+                                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5 shrink-0 self-end sm:self-center"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" /> Solve DPP
                               </Button>
