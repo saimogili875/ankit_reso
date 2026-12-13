@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   GraduationCap,
@@ -175,7 +175,27 @@ interface QuestionSummary {
   difficulty: string;
   chapter?: string | null;
   chapter_name?: string;
+  subject_name?: string;
 }
+
+const DPP_DIFFICULTY_FILTERS = [
+  { value: 'ALL', label: 'All' },
+  { value: 'EASY', label: 'Easy' },
+  { value: 'MEDIUM', label: 'Medium' },
+  { value: 'HARD', label: 'Hard' },
+] as const;
+
+const DPP_TYPE_FILTERS = [
+  { value: 'ALL', label: 'All' },
+  { value: 'SINGLE', label: 'Single' },
+  { value: 'MULTIPLE', label: 'Multiple' },
+  { value: 'NUMERICAL', label: 'Numerical' },
+  { value: 'multi_part_numerical', label: 'Multi-part' },
+  { value: 'symbolic_numerical', label: 'Symbolic' },
+] as const;
+
+type DppDifficultyFilter = (typeof DPP_DIFFICULTY_FILTERS)[number]['value'];
+type DppTypeFilter = (typeof DPP_TYPE_FILTERS)[number]['value'];
 
 type ChapterTab = 'MODULES' | 'LECTURES' | 'DPP' | 'SHORT_NOTES';
 
@@ -402,6 +422,11 @@ function AdminCoursesWorkspace() {
   const [lectureModalError, setLectureModalError] = useState<string | null>(null);
   const [pdfModalError, setPdfModalError] = useState<string | null>(null);
   const [dppModalError, setDppModalError] = useState<string | null>(null);
+  const [isLoadingDppQuestions, setIsLoadingDppQuestions] = useState(false);
+  const [dppQuestionsError, setDppQuestionsError] = useState<string | null>(null);
+  const [dppQuestionSearch, setDppQuestionSearch] = useState('');
+  const [dppDifficultyFilter, setDppDifficultyFilter] = useState<DppDifficultyFilter>('ALL');
+  const [dppTypeFilter, setDppTypeFilter] = useState<DppTypeFilter>('ALL');
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -578,17 +603,86 @@ function AdminCoursesWorkspace() {
   }, [selectedCourse, selectedLoc?.chapterId, loadChapterContent]);
 
   const loadQuestionsForDpp = useCallback(async (chapterId: string) => {
+    setIsLoadingDppQuestions(true);
+    setDppQuestionsError(null);
     try {
-      const [chapQ, allQ] = await Promise.all([
-        apiClient.get<QuestionSummary[]>(`/admin-panel/questions/?chapter=${chapterId}&page_size=50`),
-        apiClient.get<QuestionSummary[]>(`/admin-panel/questions/?page_size=50`),
-      ]);
-      const combined = [...asList<QuestionSummary>(chapQ), ...asList<QuestionSummary>(allQ)];
-      const unique = Array.from(new Map(combined.map((q) => [q.id, q])).values());
-      setAllQuestions(unique);
-    } catch {
+      const bank = await fetchAllPages<QuestionSummary>('/admin-panel/questions/?page_size=500');
+      const chapterQuestions = bank.filter((q) => q.chapter === chapterId);
+      const otherQuestions = bank.filter((q) => q.chapter !== chapterId);
+      setAllQuestions([...chapterQuestions, ...otherQuestions]);
+    } catch (err) {
       setAllQuestions([]);
+      setDppQuestionsError(err instanceof ApiError ? err.message : 'Failed to load question bank.');
+    } finally {
+      setIsLoadingDppQuestions(false);
     }
+  }, []);
+
+  const searchedDppQuestions = useMemo(() => {
+    const words = dppQuestionSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return allQuestions;
+    return allQuestions.filter((q) => {
+      const haystack = `${q.question_text || ''} ${q.chapter_name || ''} ${q.subject_name || ''}`.toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    });
+  }, [allQuestions, dppQuestionSearch]);
+
+  const dppDifficultyCounts = useMemo(() => {
+    const base = dppTypeFilter === 'ALL'
+      ? searchedDppQuestions
+      : searchedDppQuestions.filter((q) => q.question_type === dppTypeFilter);
+    const counts: Record<DppDifficultyFilter, number> = {
+      ALL: base.length,
+      EASY: 0,
+      MEDIUM: 0,
+      HARD: 0,
+    };
+    for (const q of base) {
+      if (q.difficulty === 'EASY' || q.difficulty === 'MEDIUM' || q.difficulty === 'HARD') {
+        counts[q.difficulty] += 1;
+      }
+    }
+    return counts;
+  }, [searchedDppQuestions, dppTypeFilter]);
+
+  const dppTypeCounts = useMemo(() => {
+    const base = dppDifficultyFilter === 'ALL'
+      ? searchedDppQuestions
+      : searchedDppQuestions.filter((q) => q.difficulty === dppDifficultyFilter);
+    const counts: Record<DppTypeFilter, number> = {
+      ALL: base.length,
+      SINGLE: 0,
+      MULTIPLE: 0,
+      NUMERICAL: 0,
+      multi_part_numerical: 0,
+      symbolic_numerical: 0,
+    };
+    for (const q of base) {
+      if (
+        q.question_type === 'SINGLE' ||
+        q.question_type === 'MULTIPLE' ||
+        q.question_type === 'NUMERICAL' ||
+        q.question_type === 'multi_part_numerical' ||
+        q.question_type === 'symbolic_numerical'
+      ) {
+        counts[q.question_type] += 1;
+      }
+    }
+    return counts;
+  }, [searchedDppQuestions, dppDifficultyFilter]);
+
+  const filteredDppQuestions = useMemo(() => {
+    return searchedDppQuestions.filter((q) => {
+      if (dppDifficultyFilter !== 'ALL' && q.difficulty !== dppDifficultyFilter) return false;
+      if (dppTypeFilter !== 'ALL' && q.question_type !== dppTypeFilter) return false;
+      return true;
+    });
+  }, [searchedDppQuestions, dppDifficultyFilter, dppTypeFilter]);
+
+  const resetDppQuestionFilters = useCallback(() => {
+    setDppQuestionSearch('');
+    setDppDifficultyFilter('ALL');
+    setDppTypeFilter('ALL');
   }, []);
 
   // Save Overview
@@ -895,6 +989,7 @@ function AdminCoursesWorkspace() {
         (targetChapter?.counts?.dpps ?? (loc.chapterId === selectedLoc?.chapterId ? dppsList.length : 0)) + 1;
       setEditingDpp(null);
       setDppModalError(null);
+      resetDppQuestionFilters();
       setDppForm({
         title: `${loc.chapterName} DPP ${nextDppNum}`,
         dpp_number: nextDppNum,
@@ -2230,6 +2325,7 @@ function AdminCoursesWorkspace() {
                                   onClick={() => {
                                     setPendingLoc(selectedLoc);
                                     setDppModalError(null);
+                                    resetDppQuestionFilters();
                                     setEditingDpp(dpp);
                                     loadQuestionsForDpp(selectedLoc.chapterId);
                                     setDppForm({
@@ -2593,36 +2689,155 @@ function AdminCoursesWorkspace() {
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                     Attach Questions ({dppForm.question_ids.length} selected · interactive only, no PDF)
                   </label>
-                  <div className="max-h-56 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-800/70">
-                    {allQuestions.map((q) => {
-                      const checked = dppForm.question_ids.includes(q.id);
-                      return (
-                        <label
-                          key={q.id}
-                          className="flex items-start gap-2.5 p-2.5 text-xs hover:bg-slate-900/60 cursor-pointer"
+                  <div className="relative mb-2">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={dppQuestionSearch}
+                      onChange={(e) => setDppQuestionSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.preventDefault();
+                      }}
+                      placeholder="Search by question text, chapter, or subject..."
+                      aria-label="Search questions"
+                      className="w-full pl-8 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-brand-500"
+                    />
+                    {dppQuestionSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDppQuestionSearch('')}
+                        aria-label="Clear question search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-2 mb-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                        Difficulty:
+                      </span>
+                      {DPP_DIFFICULTY_FILTERS.map((opt) => {
+                        const active = dppDifficultyFilter === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setDppDifficultyFilter(opt.value)}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                              active
+                                ? 'bg-brand-500/20 border-brand-500/60 text-brand-200'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                            }`}
+                          >
+                            {opt.label} ({dppDifficultyCounts[opt.value]})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                          Type:
+                        </span>
+                        {DPP_TYPE_FILTERS.map((opt) => {
+                          const active = dppTypeFilter === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setDppTypeFilter(opt.value)}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                                active
+                                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                              }`}
+                            >
+                              {opt.label} ({dppTypeCounts[opt.value]})
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {(dppQuestionSearch || dppDifficultyFilter !== 'ALL' || dppTypeFilter !== 'ALL') && (
+                        <button
+                          type="button"
+                          onClick={resetDppQuestionFilters}
+                          className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline shrink-0"
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setDppForm((prev) => ({
-                                ...prev,
-                                question_ids: e.target.checked
-                                  ? [...prev.question_ids, q.id]
-                                  : prev.question_ids.filter((id) => id !== q.id),
-                              }));
-                            }}
-                            className="mt-0.5"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-slate-200 line-clamp-2">{q.question_text}</p>
-                            <p className="text-[10px] text-slate-500 mt-0.5">
-                              {q.question_type} · {q.difficulty} {q.chapter_name ? `· ${q.chapter_name}` : ''}
-                            </p>
-                          </div>
-                        </label>
-                      );
-                    })}
+                          Reset filters
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-800/70">
+                    {isLoadingDppQuestions ? (
+                      <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-brand-400" />
+                        <span>Loading question bank...</span>
+                      </div>
+                    ) : dppQuestionsError ? (
+                      <div className="p-4 flex flex-col items-center justify-center gap-2 text-center">
+                        <p className="text-xs text-rose-300 flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                          <span>{dppQuestionsError}</span>
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => loadQuestionsForDpp(pendingLoc?.chapterId || selectedLoc?.chapterId || '')}
+                          className="h-7 px-3 text-xs border-slate-700 text-slate-200 hover:bg-slate-800"
+                        >
+                          Retry
+                        </Button>
+                      </div>
+                    ) : allQuestions.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No questions found in the question bank.
+                      </div>
+                    ) : filteredDppQuestions.length === 0 ? (
+                      <div className="p-6 flex flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
+                        <span>No questions match your filters.</span>
+                        <button
+                          type="button"
+                          onClick={resetDppQuestionFilters}
+                          className="text-brand-400 hover:underline font-semibold"
+                        >
+                          Reset filters
+                        </button>
+                      </div>
+                    ) : (
+                      filteredDppQuestions.map((q) => {
+                        const checked = dppForm.question_ids.includes(q.id);
+                        return (
+                          <label
+                            key={q.id}
+                            className="flex items-start gap-2.5 p-2.5 text-xs hover:bg-slate-900/60 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setDppForm((prev) => ({
+                                  ...prev,
+                                  question_ids: e.target.checked
+                                    ? [...prev.question_ids, q.id]
+                                    : prev.question_ids.filter((id) => id !== q.id),
+                                }));
+                              }}
+                              className="mt-0.5"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-slate-200 line-clamp-2">{q.question_text}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5">
+                                {q.question_type} · {q.difficulty} {q.chapter_name ? `· ${q.chapter_name}` : ''}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
