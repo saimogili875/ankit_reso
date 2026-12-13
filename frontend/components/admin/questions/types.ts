@@ -36,9 +36,11 @@ export interface QuestionItem {
   solution_image_url?: string;
   solution_video_url?: string;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
-  question_type: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  question_type: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL' | 'multi_part_numerical' | 'symbolic_numerical';
   numerical_lower_bound?: string | number | null;
   numerical_upper_bound?: string | number | null;
+  multi_part_answers?: Record<string, number | string> | Array<number | string> | null;
+  symbolic_answer?: string;
   options: QuestionOptionData[];
   pyq_meta?: PYQMetaData;
   created_at?: string;
@@ -51,6 +53,8 @@ export interface QuestionCounts {
     SINGLE: number;
     MULTIPLE: number;
     NUMERICAL: number;
+    multi_part_numerical?: number;
+    symbolic_numerical?: number;
   };
   by_difficulty: {
     EASY: number;

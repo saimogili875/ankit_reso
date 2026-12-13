@@ -29,7 +29,7 @@ interface QuestionFormModalProps {
   editingQuestion: QuestionItem | null;
   treeSelection: TreeSelection;
   initialLocation?: { subjectId?: string; chapterId?: string; label?: string } | null;
-  defaultType: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  defaultType: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL' | 'multi_part_numerical' | 'symbolic_numerical';
   exams: Array<{ id: string; name: string }>;
   isSaving: boolean;
 }
@@ -50,7 +50,7 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   const [chapterId, setChapterId] = useState<string | undefined>(undefined);
   const [pickedLabel, setPickedLabel] = useState<string>('');
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
-  const [questionType, setQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL'>('SINGLE');
+  const [questionType, setQuestionType] = useState<'SINGLE' | 'MULTIPLE' | 'NUMERICAL' | 'multi_part_numerical' | 'symbolic_numerical'>('SINGLE');
   const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('MEDIUM');
   const [questionText, setQuestionText] = useState('');
   const [questionImageUrl, setQuestionImageUrl] = useState('');
@@ -70,6 +70,13 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
   // Numerical bounds
   const [numericalLower, setNumericalLower] = useState<string>('');
   const [numericalUpper, setNumericalUpper] = useState<string>('');
+
+  // Multi-part numerical & symbolic numerical
+  const [multiPartRows, setMultiPartRows] = useState<Array<{ label: string; value: string }>>([
+    { label: 'part_1', value: '' },
+    { label: 'part_2', value: '' },
+  ]);
+  const [symbolicAnswer, setSymbolicAnswer] = useState<string>('');
 
   // MCQ Options
   const [options, setOptions] = useState<QuestionOptionData[]>([
@@ -157,6 +164,15 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
           ? String(editingQuestion.numerical_upper_bound)
           : ''
       );
+      if (editingQuestion.multi_part_answers && typeof editingQuestion.multi_part_answers === 'object') {
+        const entries = Array.isArray(editingQuestion.multi_part_answers)
+          ? editingQuestion.multi_part_answers.map((v, i) => ({ label: `part_${i + 1}`, value: String(v) }))
+          : Object.entries(editingQuestion.multi_part_answers).map(([k, v]) => ({ label: k, value: String(v) }));
+        setMultiPartRows(entries.length > 0 ? entries : [{ label: 'part_1', value: '' }, { label: 'part_2', value: '' }]);
+      } else {
+        setMultiPartRows([{ label: 'part_1', value: '' }, { label: 'part_2', value: '' }]);
+      }
+      setSymbolicAnswer(editingQuestion.symbolic_answer || '');
 
       if (editingQuestion.options && editingQuestion.options.length > 0) {
         setOptions(editingQuestion.options.map((o) => ({ ...o })));
@@ -197,6 +213,11 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       setActiveTab('EDIT');
       setNumericalLower('');
       setNumericalUpper('');
+      setMultiPartRows([
+        { label: 'part_1', value: '' },
+        { label: 'part_2', value: '' },
+      ]);
+      setSymbolicAnswer('');
       setOptions([
         { option_text: '', is_correct: false, image_url: '' },
         { option_text: '', is_correct: false, image_url: '' },
@@ -300,6 +321,23 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
         setFormError('Upper bound must be greater than or equal to lower bound.');
         return;
       }
+    } else if (questionType === 'multi_part_numerical') {
+      const filled = multiPartRows.filter((r) => r.label.trim() && r.value.trim());
+      if (filled.length === 0) {
+        setFormError('Please enter at least one part label and numeric answer.');
+        return;
+      }
+      for (const r of filled) {
+        if (isNaN(Number(r.value.trim()))) {
+          setFormError(`Part "${r.label}" must have a valid numeric value.`);
+          return;
+        }
+      }
+    } else if (questionType === 'symbolic_numerical') {
+      if (!symbolicAnswer.trim()) {
+        setFormError('Symbolic answer expression is required.');
+        return;
+      }
     }
 
     const payload: Record<string, unknown> = {
@@ -321,15 +359,37 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
       const upper = numericalUpper.trim() ? parseFloat(numericalUpper) : lower;
       payload.numerical_lower_bound = lower;
       payload.numerical_upper_bound = upper;
+      payload.multi_part_answers = null;
+      payload.symbolic_answer = '';
       payload.options = [
         {
           option_text: numericalUpper.trim() && numericalUpper !== numericalLower ? `${lower} - ${upper}` : `${lower}`,
           is_correct: true,
         },
       ];
+    } else if (questionType === 'multi_part_numerical') {
+      const mpObj: Record<string, number> = {};
+      for (const r of multiPartRows) {
+        if (r.label.trim() && r.value.trim()) {
+          mpObj[r.label.trim()] = Number(r.value.trim());
+        }
+      }
+      payload.numerical_lower_bound = null;
+      payload.numerical_upper_bound = null;
+      payload.multi_part_answers = mpObj;
+      payload.symbolic_answer = '';
+      payload.options = [];
+    } else if (questionType === 'symbolic_numerical') {
+      payload.numerical_lower_bound = null;
+      payload.numerical_upper_bound = null;
+      payload.multi_part_answers = null;
+      payload.symbolic_answer = symbolicAnswer.trim();
+      payload.options = [];
     } else {
       payload.numerical_lower_bound = null;
       payload.numerical_upper_bound = null;
+      payload.multi_part_answers = null;
+      payload.symbolic_answer = '';
       payload.options = options
         .filter((o) => o.option_text.trim() || o.image_url)
         .map((o) => ({
@@ -444,6 +504,28 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
                   </span>
                   <div className="text-xs font-mono text-emerald-300 bg-slate-900/60 p-3 rounded-lg border border-slate-800/80">
                     Range: {numericalLower || '0'} {numericalUpper && numericalUpper !== numericalLower ? `to ${numericalUpper}` : ''}
+                  </div>
+                </div>
+              ) : questionType === 'multi_part_numerical' ? (
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5">
+                  <span className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider block">
+                    Multi-Part Numerical Answers
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {multiPartRows.map((r, idx) => (
+                      <div key={idx} className="text-xs font-mono text-cyan-300 bg-slate-900/60 px-3 py-2 rounded-lg border border-slate-800/80">
+                        {r.label || `part_${idx + 1}`}: {r.value || '—'}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : questionType === 'symbolic_numerical' ? (
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5">
+                  <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider block">
+                    Symbolic Numerical Answer
+                  </span>
+                  <div className="text-sm text-amber-300 bg-slate-900/60 p-3 rounded-lg border border-slate-800/80">
+                    <MathText content={symbolicAnswer ? `$${symbolicAnswer}$` : 'Not set'} />
                   </div>
                 </div>
               ) : (
@@ -577,6 +659,30 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
                     >
                       <Hash className="w-3.5 h-3.5" />
                       <span>Numerical</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionType('multi_part_numerical')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                        questionType === 'multi_part_numerical'
+                          ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <Hash className="w-3.5 h-3.5" />
+                      <span>Multi-Part</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestionType('symbolic_numerical')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                        questionType === 'symbolic_numerical'
+                          ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Symbolic</span>
                     </button>
                   </div>
                 </div>
@@ -716,6 +822,86 @@ export const QuestionFormModal: React.FC<QuestionFormModalProps> = ({
                       />
                     </div>
                   </div>
+                </div>
+              ) : questionType === 'multi_part_numerical' ? (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Hash className="w-4 h-4 text-cyan-400" />
+                      <h4 className="text-xs font-bold text-slate-200">Multi-Part Numerical Answers</h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMultiPartRows((prev) => [
+                          ...prev,
+                          { label: `part_${prev.length + 1}`, value: '' },
+                        ])
+                      }
+                      className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Part</span>
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {multiPartRows.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) =>
+                            setMultiPartRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r))
+                            )
+                          }
+                          placeholder={`part_${idx + 1}`}
+                          className="col-span-5 bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                        />
+                        <input
+                          type="number"
+                          step="any"
+                          value={row.value}
+                          onChange={(e) =>
+                            setMultiPartRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                            )
+                          }
+                          placeholder="Numeric value"
+                          className="col-span-6 bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMultiPartRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))
+                          }
+                          className="col-span-1 text-slate-500 hover:text-rose-400 flex justify-center"
+                          title="Remove part"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : questionType === 'symbolic_numerical' ? (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-slate-200">Symbolic Numerical Answer (LaTeX)</h4>
+                  </div>
+                  <input
+                    type="text"
+                    value={symbolicAnswer}
+                    onChange={(e) => setSymbolicAnswer(e.target.value)}
+                    placeholder="e.g. \frac{52!}{(13!)^4\times4!}"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-amber-500"
+                  />
+                  {symbolicAnswer.trim() && (
+                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-amber-300">
+                      Preview: <MathText content={`$${symbolicAnswer}$`} />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">

@@ -108,6 +108,7 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
             'solution_text', 'solution_image', 'solution_image_url',
             'solution_video_url', 'difficulty', 'question_type',
             'numerical_lower_bound', 'numerical_upper_bound',
+            'multi_part_answers', 'symbolic_answer',
             'options', 'pyq_meta', 'pyq_exam', 'pyq_year', 'pyq_shift_or_paper',
             'created_at', 'updated_at'
         ]
@@ -189,6 +190,22 @@ class AdminQuestionSerializer(serializers.ModelSerializer):
             num_upper = data.get('numerical_upper_bound', getattr(self.instance, 'numerical_upper_bound', None))
             if num_lower is not None and num_upper is not None and num_lower > num_upper:
                 raise serializers.ValidationError({"numerical_upper_bound": "Upper bound must be greater than or equal to lower bound."})
+        elif q_type == Question.QuestionType.MULTI_PART_NUMERICAL:
+            mp_ans = data.get('multi_part_answers', getattr(self.instance, 'multi_part_answers', None))
+            if not mp_ans or not isinstance(mp_ans, (dict, list)):
+                raise serializers.ValidationError({"multi_part_answers": "Multi-part numerical questions require a non-empty dictionary or list of part answers."})
+            values = mp_ans.values() if isinstance(mp_ans, dict) else mp_ans
+            if len(list(values)) == 0:
+                raise serializers.ValidationError({"multi_part_answers": "At least one part answer is required."})
+            for val in values:
+                try:
+                    float(val)
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError({"multi_part_answers": f"Invalid numeric value '{val}' in multi_part_answers."})
+        elif q_type == Question.QuestionType.SYMBOLIC_NUMERICAL:
+            sym_ans = data.get('symbolic_answer', getattr(self.instance, 'symbolic_answer', ''))
+            if not str(sym_ans or '').strip():
+                raise serializers.ValidationError({"symbolic_answer": "Symbolic numerical questions require a non-empty symbolic_answer."})
 
         pyq_exam = data.get('pyq_exam')
         pyq_year = data.get('pyq_year')

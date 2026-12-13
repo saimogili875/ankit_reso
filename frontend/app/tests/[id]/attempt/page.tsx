@@ -545,7 +545,7 @@ export default function CBTAttemptPage() {
               <MathText content={currentQuestion.question_text} imageUrl={currentQuestion.question_image_url} />
             </div>
 
-            {/* Options List or Numerical Input */}
+            {/* Options List or Numerical / Symbolic Input */}
             {currentQuestion.question_type === 'NUMERICAL' ? (
               <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 max-w-md">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -562,6 +562,32 @@ export default function CBTAttemptPage() {
                 <p className="text-[11px] text-slate-500">
                   Use decimal point if required. Click Save &amp; Next to record your answer.
                 </p>
+              </div>
+            ) : currentQuestion.question_type === 'symbolic_numerical' ? (
+              <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 max-w-md">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Enter Symbolic Answer (LaTeX)
+                </label>
+                <input
+                  type="text"
+                  value={typeof answers[currentQuestion.id] === 'string' ? (answers[currentQuestion.id] as string) : ''}
+                  onChange={(e) => handleNumericalChange(e.target.value)}
+                  placeholder="e.g. \frac{52!}{(13!)^4\times4!}"
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                />
+              </div>
+            ) : currentQuestion.question_type === 'multi_part_numerical' ? (
+              <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 max-w-md">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Enter Multi-Part Numerical Answers (comma-separated or JSON)
+                </label>
+                <input
+                  type="text"
+                  value={typeof answers[currentQuestion.id] === 'string' ? (answers[currentQuestion.id] as string) : ''}
+                  onChange={(e) => handleNumericalChange(e.target.value)}
+                  placeholder="e.g. 625, 120"
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-xl px-4 py-3 text-sm font-mono text-white focus:outline-none"
+                />
               </div>
             ) : (
               <div className="space-y-3 pt-2">

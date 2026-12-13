@@ -113,13 +113,21 @@ class DPPQuestionsView(APIView):
         for dq in dpp_questions:
             q = dq.question
             options_list = []
-            if q.question_type != Question.QuestionType.NUMERICAL:
+            if q.question_type not in (
+                Question.QuestionType.NUMERICAL,
+                Question.QuestionType.MULTI_PART_NUMERICAL,
+                Question.QuestionType.SYMBOLIC_NUMERICAL,
+            ):
                 for opt in q.options.all():
                     options_list.append({
                         'id': str(opt.id),
                         'text': opt.option_text,
                         'image_url': opt.effective_image_url,
                     })
+
+            multi_part_labels = []
+            if q.question_type == Question.QuestionType.MULTI_PART_NUMERICAL and isinstance(q.multi_part_answers, dict):
+                multi_part_labels = list(q.multi_part_answers.keys())
 
             questions_list.append({
                 'id': str(q.id),
@@ -128,6 +136,7 @@ class DPPQuestionsView(APIView):
                 'question_image_url': q.effective_question_image_url,
                 'ideal_time_seconds': q.ideal_time_seconds,
                 'options': options_list,
+                'multi_part_labels': multi_part_labels,
                 'positive_marks': dq.positive_marks,
                 'negative_marks': dq.negative_marks,
             })
@@ -260,11 +269,13 @@ class DPPSubmitView(APIView):
                 'correctOptions': correct_opts,
                 'correctNumericalLower': str(q.numerical_lower_bound) if q.numerical_lower_bound is not None else None,
                 'correctNumericalUpper': str(q.numerical_upper_bound) if q.numerical_upper_bound is not None else None,
+                'correctMultiPartAnswers': q.multi_part_answers,
+                'correctSymbolicAnswer': q.symbolic_answer or None,
                 'explanation': q.solution_text or 'Detailed step-by-step solution provided.',
                 'solution_image_url': q.effective_solution_image_url,
             }
 
-            if (isinstance(raw_ans, list) and len(raw_ans) == 0) or not user_ans:
+            if (isinstance(raw_ans, list) and len(raw_ans) == 0) or (isinstance(raw_ans, dict) and not any(str(v).strip() for v in raw_ans.values())) or (not isinstance(raw_ans, dict) and not user_ans):
                 per_question.append({
                     'question_id': str(q.id),
                     'status': 'UNATTEMPTED',
@@ -282,6 +293,12 @@ class DPPSubmitView(APIView):
                         is_correct = True
                 except (InvalidOperation, ValueError):
                     is_correct = False
+            elif q.question_type == Question.QuestionType.MULTI_PART_NUMERICAL:
+                from apps.questions.evaluators import evaluate_multi_part_numerical
+                is_correct = evaluate_multi_part_numerical(q.multi_part_answers, raw_ans)
+            elif q.question_type == Question.QuestionType.SYMBOLIC_NUMERICAL:
+                from apps.questions.evaluators import evaluate_symbolic_numerical
+                is_correct = evaluate_symbolic_numerical(q.symbolic_answer, user_ans)
             elif q.question_type == Question.QuestionType.MULTIPLE_CHOICE:
                 selected_set = set(x.strip() for x in (raw_ans if isinstance(raw_ans, list) else user_ans.split(',')) if x.strip())
                 is_correct = bool(correct_opts) and selected_set == set(correct_opts)

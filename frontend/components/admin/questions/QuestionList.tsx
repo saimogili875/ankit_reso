@@ -80,6 +80,10 @@ export const QuestionList: React.FC<QuestionListProps> = ({
         return <CheckSquare className="w-3 h-3 text-purple-400" />;
       case 'NUMERICAL':
         return <Hash className="w-3 h-3 text-emerald-400" />;
+      case 'multi_part_numerical':
+        return <Hash className="w-3 h-3 text-cyan-400" />;
+      case 'symbolic_numerical':
+        return <Hash className="w-3 h-3 text-amber-400" />;
       default:
         return <HelpCircle className="w-3 h-3 text-slate-400" />;
     }
@@ -244,7 +248,7 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                       <MathText content={q.question_text} imageUrl={q.question_image_url} />
                     </div>
 
-                    {/* Numerical or Options preview */}
+                    {/* Numerical, Multi-Part, Symbolic, or Options preview */}
                     {q.question_type === 'NUMERICAL' ? (
                       <div className="pt-1 text-xs text-slate-300 font-mono flex items-center gap-2">
                         <span className="text-slate-500 font-sans">Answer Range:</span>
@@ -256,6 +260,29 @@ export const QuestionList: React.FC<QuestionListProps> = ({
                             q.numerical_upper_bound !== null &&
                             String(q.numerical_upper_bound) !== String(q.numerical_lower_bound) &&
                             ` - ${q.numerical_upper_bound}`}
+                        </span>
+                      </div>
+                    ) : q.question_type === 'multi_part_numerical' ? (
+                      <div className="pt-1 text-xs text-slate-300 font-mono flex flex-wrap items-center gap-2">
+                        <span className="text-slate-500 font-sans">Multi-Part Answers:</span>
+                        {q.multi_part_answers && typeof q.multi_part_answers === 'object' ? (
+                          Object.entries(q.multi_part_answers).map(([k, v]) => (
+                            <span
+                              key={k}
+                              className="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 font-bold"
+                            >
+                              {k}: {String(v)}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">N/A</span>
+                        )}
+                      </div>
+                    ) : q.question_type === 'symbolic_numerical' ? (
+                      <div className="pt-1 text-xs text-slate-300 flex items-center gap-2">
+                        <span className="text-slate-500 font-sans">Symbolic Answer:</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-semibold">
+                          <MathText content={q.symbolic_answer ? `$${q.symbolic_answer}$` : 'N/A'} />
                         </span>
                       </div>
                     ) : (

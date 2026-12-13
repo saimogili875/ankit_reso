@@ -126,7 +126,8 @@ interface DPPQuestionItem {
   id: string;
   question_text?: string;
   questionText?: string;
-  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL' | 'multi_part_numerical' | 'symbolic_numerical';
+  multi_part_labels?: string[];
   question_image_url?: string | null;
   options: Array<{ id: string; option_text?: string; text?: string; image_url?: string | null }>;
 }
@@ -879,6 +880,45 @@ export default function StudentCourseDetailPage({ params }: { params: Promise<{ 
                             onChange={(e) => setDppAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
                             placeholder="Enter integer or decimal answer..."
                             className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-brand-500"
+                          />
+                        </div>
+                      ) : qType === 'multi_part_numerical' ? (
+                        <div className="space-y-1.5 max-w-xs">
+                          {(q.multi_part_labels?.length ? q.multi_part_labels : ['part_1', 'part_2']).map((lbl, pIdx) => {
+                            let parsed: Record<string, string> = {};
+                            try {
+                              if (typeof dppAnswers[q.id] === 'string' && dppAnswers[q.id]) {
+                                parsed = JSON.parse(dppAnswers[q.id] as string);
+                              }
+                            } catch {
+                              parsed = {};
+                            }
+                            return (
+                              <input
+                                key={lbl}
+                                type="number"
+                                step="any"
+                                disabled={!!dppResult}
+                                value={parsed[lbl] ?? ''}
+                                onChange={(e) => {
+                                  const next = { ...parsed, [lbl]: e.target.value };
+                                  setDppAnswers((prev) => ({ ...prev, [q.id]: JSON.stringify(next) }));
+                                }}
+                                placeholder={`Part ${pIdx + 1} (${lbl})...`}
+                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                              />
+                            );
+                          })}
+                        </div>
+                      ) : qType === 'symbolic_numerical' ? (
+                        <div className="space-y-1.5 max-w-sm">
+                          <input
+                            type="text"
+                            disabled={!!dppResult}
+                            value={typeof dppAnswers[q.id] === 'string' ? (dppAnswers[q.id] as string) : ''}
+                            onChange={(e) => setDppAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                            placeholder="Enter LaTeX expression..."
+                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
                           />
                         </div>
                       ) : (

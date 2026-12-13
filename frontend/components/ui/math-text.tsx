@@ -2,17 +2,20 @@
 
 import React, { useMemo } from 'react';
 import katex from 'katex';
+import { GeometryDiagram } from './geometry-diagram';
+import type { GeometryDiagramSpec } from '@/lib/geometry/types';
 
 export interface MathTextProps {
   content?: string | null;
   imageUrl?: string | null;
   imageAlt?: string;
+  diagrams?: GeometryDiagramSpec[];
   className?: string;
   inline?: boolean;
 }
 
 interface Segment {
-  type: 'text' | 'inline-math' | 'block-math';
+  type: 'text' | 'inline-math' | 'block-math' | 'diagram';
   value: string;
 }
 
@@ -20,14 +23,25 @@ export function MathText({
   content = '',
   imageUrl,
   imageAlt = 'Illustration',
+  diagrams,
   className = '',
   inline = false,
 }: MathTextProps) {
+  const diagramMap = useMemo(() => {
+    const map = new Map<string, GeometryDiagramSpec>();
+    if (diagrams) {
+      for (const d of diagrams) {
+        if (d?.diagram_id) map.set(d.diagram_id, d);
+      }
+    }
+    return map;
+  }, [diagrams]);
+
   const segments = useMemo<Segment[]>(() => {
     if (!content) return [];
 
     const result: Segment[] = [];
-    const regex = /(\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$)/g;
+    const regex = /(\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|\[\[diagram:([A-Za-z0-9_-]+)\]\])/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -41,7 +55,12 @@ export function MathText({
       }
 
       const matchText = match[0];
-      if (matchText.startsWith('$$') && matchText.endsWith('$$')) {
+      if (match[2]) {
+        result.push({
+          type: 'diagram',
+          value: match[2],
+        });
+      } else if (matchText.startsWith('$$') && matchText.endsWith('$$')) {
         result.push({
           type: 'block-math',
           value: matchText.slice(2, -2).trim(),
@@ -99,6 +118,15 @@ export function MathText({
         }
         if (seg.type === 'inline-math') {
           return <React.Fragment key={idx}>{renderMath(seg.value, false)}</React.Fragment>;
+        }
+        if (seg.type === 'diagram') {
+          return (
+            <GeometryDiagram
+              key={idx}
+              diagramId={seg.value}
+              spec={diagramMap.get(seg.value)}
+            />
+          );
         }
         return (
           <span key={idx} className="whitespace-pre-line">

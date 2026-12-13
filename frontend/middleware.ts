@@ -18,6 +18,7 @@ const isPublicRoute = createRouteMatcher([
   '/refund(.*)',
   '/shipping(.*)',
   '/contact(.*)',
+  '/geometry-preview(.*)',
 ]);
 
 export default clerkMiddleware(async (auth, request) => {

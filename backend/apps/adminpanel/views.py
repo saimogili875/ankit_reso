@@ -1851,6 +1851,8 @@ class QuestionViewSet(viewsets.ModelViewSet):
             single=Count('id', filter=Q(question_type=Question.QuestionType.SINGLE_CHOICE)),
             multiple=Count('id', filter=Q(question_type=Question.QuestionType.MULTIPLE_CHOICE)),
             numerical=Count('id', filter=Q(question_type=Question.QuestionType.NUMERICAL)),
+            multi_part_numerical=Count('id', filter=Q(question_type=Question.QuestionType.MULTI_PART_NUMERICAL)),
+            symbolic_numerical=Count('id', filter=Q(question_type=Question.QuestionType.SYMBOLIC_NUMERICAL)),
             easy=Count('id', filter=Q(difficulty=Question.Difficulty.EASY)),
             medium=Count('id', filter=Q(difficulty=Question.Difficulty.MEDIUM)),
             hard=Count('id', filter=Q(difficulty=Question.Difficulty.HARD)),
@@ -1863,6 +1865,8 @@ class QuestionViewSet(viewsets.ModelViewSet):
                 'SINGLE': agg['single'],
                 'MULTIPLE': agg['multiple'],
                 'NUMERICAL': agg['numerical'],
+                'multi_part_numerical': agg['multi_part_numerical'],
+                'symbolic_numerical': agg['symbolic_numerical'],
             },
             'by_difficulty': {
                 'EASY': agg['easy'],

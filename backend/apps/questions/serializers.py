@@ -18,7 +18,7 @@ class QuestionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'topic', 'subject', 'chapter', 'question_text', 'question_image_url',
             'solution_text', 'solution_image_url', 'solution_video_url', 'difficulty', 
-            'question_type', 'options'
+            'question_type', 'multi_part_answers', 'symbolic_answer', 'options'
         ]
 
 class DPPQuestionSerializer(serializers.ModelSerializer):

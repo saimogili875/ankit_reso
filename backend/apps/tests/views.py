@@ -495,6 +495,14 @@ class TestSubmitView(APIView):
                     except (ValueError, TypeError):
                         is_correct = False
 
+                elif q.question_type == Question.QuestionType.MULTI_PART_NUMERICAL:
+                    from apps.questions.evaluators import evaluate_multi_part_numerical
+                    is_correct = evaluate_multi_part_numerical(q.multi_part_answers, ans_val.get('answer') if isinstance(ans_val, dict) and 'answer' in ans_val else user_ans)
+
+                elif q.question_type == Question.QuestionType.SYMBOLIC_NUMERICAL:
+                    from apps.questions.evaluators import evaluate_symbolic_numerical
+                    is_correct = evaluate_symbolic_numerical(q.symbolic_answer, user_ans)
+
                 elif is_multiple:
                     correct_ids = set(str(opt.id) for opt in q.options.all() if opt.is_correct)
                     is_correct = bool(correct_ids and set(picked_ids) == correct_ids)

@@ -372,7 +372,11 @@ def compute_test_attempt_analysis(attempt: TestAttempt) -> TestAttemptAnalysis:
             'is_answered': is_answered,
             'status': 'CORRECT' if is_correct else ('WRONG' if is_answered else 'SKIPPED'),
         }
-        if q.question_type == Question.QuestionType.NUMERICAL:
+        if q.question_type in (
+            Question.QuestionType.NUMERICAL,
+            Question.QuestionType.MULTI_PART_NUMERICAL,
+            Question.QuestionType.SYMBOLIC_NUMERICAL,
+        ):
             numerical_grid.append(grid_entry)
         else:
             single_choice_grid.append(grid_entry)

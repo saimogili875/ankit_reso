@@ -68,15 +68,18 @@ interface ApiQuestionOption {
 interface ApiQuestion {
   id: string;
   questionText: string;
-  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL';
+  question_type?: 'SINGLE' | 'MULTIPLE' | 'NUMERICAL' | 'multi_part_numerical' | 'symbolic_numerical';
   question_image_url?: string;
   ideal_time_seconds?: number;
   options: ApiQuestionOption[];
+  multi_part_labels?: string[];
   correctAnswerId?: string;
   explanation?: string;
   solution_image_url?: string;
   correctNumericalLower?: string | null;
   correctNumericalUpper?: string | null;
+  correctMultiPartAnswers?: Record<string, number | string> | Array<number | string> | null;
+  correctSymbolicAnswer?: string | null;
   positive_marks: number;
   negative_marks: number;
 }
@@ -111,6 +114,8 @@ interface SubmitResult {
     correctOptions: string[];
     correctNumericalLower?: string | null;
     correctNumericalUpper?: string | null;
+    correctMultiPartAnswers?: Record<string, number | string> | Array<number | string> | null;
+    correctSymbolicAnswer?: string | null;
     explanation: string;
     solution_image_url?: string;
   }>;
@@ -364,6 +369,8 @@ export default function PracticePage() {
                 solution_image_url: sol.solution_image_url,
                 correctNumericalLower: sol.correctNumericalLower,
                 correctNumericalUpper: sol.correctNumericalUpper,
+                correctMultiPartAnswers: sol.correctMultiPartAnswers,
+                correctSymbolicAnswer: sol.correctSymbolicAnswer,
                 options: q.options.map((opt) => ({
                   ...opt,
                   is_correct: sol.correctOptions?.includes(opt.id) || opt.id === sol.correctAnswerId,
@@ -649,6 +656,10 @@ export default function PracticePage() {
                   <Badge variant="outline" className="text-[10px] border-slate-700 text-slate-300">
                     {currentQ.question_type === 'NUMERICAL'
                       ? 'Numerical'
+                      : currentQ.question_type === 'multi_part_numerical'
+                      ? 'Multi-Part Numerical'
+                      : currentQ.question_type === 'symbolic_numerical'
+                      ? 'Symbolic Numerical'
                       : currentQ.question_type === 'MULTIPLE'
                       ? 'Multiple Correct'
                       : 'Single Choice'}
@@ -710,6 +721,73 @@ export default function PracticePage() {
                     {currentQ.correctNumericalUpper && currentQ.correctNumericalUpper !== currentQ.correctNumericalLower
                       ? `${currentQ.correctNumericalLower} to ${currentQ.correctNumericalUpper}`
                       : currentQ.correctNumericalLower}
+                  </div>
+                )}
+              </div>
+            ) : currentQ.question_type === 'multi_part_numerical' ? (
+              <div className="space-y-3 max-w-md">
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Enter Multi-Part Numerical Answers
+                </label>
+                {(() => {
+                  const labels = currentQ.multi_part_labels?.length ? currentQ.multi_part_labels : ['part_1', 'part_2'];
+                  let parsed: Record<string, string> = {};
+                  try {
+                    const raw = userAnswers[currentQ.id];
+                    if (raw) parsed = JSON.parse(raw);
+                  } catch {
+                    parsed = {};
+                  }
+                  return labels.map((lbl, idx) => (
+                    <div key={lbl} className="space-y-1">
+                      <span className="text-[11px] font-mono text-slate-400">
+                        Part {idx + 1} ({lbl.replace(/_/g, ' ')})
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        disabled={isSubmitted}
+                        value={parsed[lbl] ?? ''}
+                        onChange={(e) => {
+                          const next = { ...parsed, [lbl]: e.target.value };
+                          setUserAnswers((prev) => ({ ...prev, [currentQ.id]: JSON.stringify(next) }));
+                        }}
+                        placeholder={`Enter value for ${lbl}...`}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  ));
+                })()}
+                {isSubmitted && currentQ.correctMultiPartAnswers && (
+                  <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50 text-xs text-emerald-300 font-mono space-y-1">
+                    <div className="font-bold">Correct Answers:</div>
+                    {Object.entries(currentQ.correctMultiPartAnswers).map(([k, v]) => (
+                      <div key={k}>{k.replace(/_/g, ' ')}: {String(v)}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : currentQ.question_type === 'symbolic_numerical' ? (
+              <div className="space-y-3 max-w-md">
+                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Enter Symbolic Expression (LaTeX)
+                </label>
+                <input
+                  type="text"
+                  disabled={isSubmitted}
+                  value={userAnswers[currentQ.id] || ''}
+                  onChange={(e) => setUserAnswers((prev) => ({ ...prev, [currentQ.id]: e.target.value }))}
+                  placeholder="e.g. \frac{52!}{(13!)^4\times4!}"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
+                />
+                {userAnswers[currentQ.id] && (
+                  <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-200">
+                    Preview: <MathText content={`$${userAnswers[currentQ.id]}$`} />
+                  </div>
+                )}
+                {isSubmitted && currentQ.correctSymbolicAnswer && (
+                  <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50 text-xs text-emerald-300">
+                    Correct Answer: <MathText content={`$${currentQ.correctSymbolicAnswer}$`} />
                   </div>
                 )}
               </div>

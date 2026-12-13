@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -33,6 +33,17 @@ export default function AdminLoginPage() {
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
+  const isSubmittingRef = useRef(false);
+
+  const getSafeNextPath = useCallback((): string => {
+    if (typeof window === 'undefined') return '/admin/questions';
+    const next = new URLSearchParams(window.location.search).get('next');
+    if (next && next.startsWith('/admin') && !next.startsWith('//') && next !== '/admin/login') {
+      return next;
+    }
+    return '/admin/questions';
+  }, []);
+
   // Countdown timer for lockout
   useEffect(() => {
     if (lockoutSeconds <= 0) return;
@@ -42,10 +53,12 @@ export default function AdminLoginPage() {
     return () => clearInterval(interval);
   }, [lockoutSeconds]);
 
-  // Already signed in as an administrator: go straight to the console
+  // Already signed in as an administrator: go straight to target admin page
   useEffect(() => {
-    if (!authLoading && user?.is_admin) router.replace('/admin');
-  }, [user, authLoading, router]);
+    if (!authLoading && user?.is_admin && !isSubmittingRef.current) {
+      router.replace(getSafeNextPath());
+    }
+  }, [user, authLoading, router, getSafeNextPath]);
 
   const signedInAsStudent = !authLoading && user && !user.is_admin;
 
@@ -66,6 +79,7 @@ export default function AdminLoginPage() {
     }
 
     setBusy(true);
+    isSubmittingRef.current = true;
     try {
       const res = await apiClient.post<{ message: string; user: AuthUser }>('/auth/login/', {
         email: email.trim(),
@@ -82,6 +96,7 @@ export default function AdminLoginPage() {
         setUser(null);
         setError('Invalid credentials. Please verify your email and password.');
         setBusy(false);
+        isSubmittingRef.current = false;
         return;
       }
 
@@ -89,8 +104,9 @@ export default function AdminLoginPage() {
       setUser(res.user);
       setFailedAttempts(0);
       await refresh().catch(() => null);
-      router.push('/admin');
+      router.replace(getSafeNextPath());
     } catch (err: unknown) {
+      isSubmittingRef.current = false;
       setBusy(false);
       const nextFailures = failedAttempts + 1;
       setFailedAttempts(nextFailures);

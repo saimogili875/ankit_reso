@@ -12,6 +12,8 @@ class Question(TimeStampedModel):
         SINGLE_CHOICE = 'SINGLE', 'Single Choice MCQ'
         MULTIPLE_CHOICE = 'MULTIPLE', 'Multiple Choice MCQ'
         NUMERICAL = 'NUMERICAL', 'Numerical / Integer'
+        MULTI_PART_NUMERICAL = 'multi_part_numerical', 'Multi-Part Numerical'
+        SYMBOLIC_NUMERICAL = 'symbolic_numerical', 'Symbolic Numerical'
 
     topic = models.ForeignKey(Topic, on_delete=models.CASCADE, related_name='questions', null=True, blank=True)
     subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='questions', null=True, blank=True)
@@ -36,11 +38,21 @@ class Question(TimeStampedModel):
     solution_image_url = models.CharField(max_length=1024, blank=True, default='')
     solution_video_url = models.URLField(blank=True, null=True)
     difficulty = models.CharField(max_length=20, choices=Difficulty.choices, default=Difficulty.MEDIUM)
-    question_type = models.CharField(max_length=20, choices=QuestionType.choices, default=QuestionType.SINGLE_CHOICE)
+    question_type = models.CharField(max_length=32, choices=QuestionType.choices, default=QuestionType.SINGLE_CHOICE)
     ideal_time_seconds = models.IntegerField(default=120, help_text="Ideal solve time in seconds")
     tags = models.CharField(max_length=255, blank=True, default='')
     numerical_lower_bound = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     numerical_upper_bound = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    multi_part_answers = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Ordered dictionary or list of numerical part answers for multi_part_numerical questions"
+    )
+    symbolic_answer = models.TextField(
+        blank=True,
+        default='',
+        help_text="Exact LaTeX/symbolic answer for symbolic_numerical questions"
+    )
 
     @property
     def effective_question_image_url(self) -> str:

@@ -302,6 +302,10 @@ function AdminQuestionsContent() {
         let answer = '';
         if (q.question_type === 'NUMERICAL') {
           answer = `${q.numerical_lower_bound ?? ''} - ${q.numerical_upper_bound ?? ''}`;
+        } else if (q.question_type === 'multi_part_numerical') {
+          answer = q.multi_part_answers ? JSON.stringify(q.multi_part_answers) : '';
+        } else if (q.question_type === 'symbolic_numerical') {
+          answer = q.symbolic_answer || '';
         } else {
           answer = q.options
             .filter((o) => o.is_correct)
@@ -512,11 +516,10 @@ function AdminQuestionsContent() {
       {/* FEEDBACK ALERT */}
       {feedback && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm animate-in fade-in ${
-            feedback.type === 'success'
+          className={`p-4 rounded-xl flex items-center justify-between gap-3 text-sm animate-in fade-in ${feedback.type === 'success'
               ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
               : 'bg-rose-500/10 border border-rose-500/30 text-rose-300'
-          }`}
+            }`}
         >
           <span>{feedback.message}</span>
           <button
