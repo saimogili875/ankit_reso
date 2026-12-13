@@ -887,11 +887,17 @@ function AdminCoursesWorkspace() {
       });
       setIsLectureModalOpen(true);
     } else if (kind === 'DPP') {
+      const targetChapter = courseTree
+        .flatMap((cls) => cls.subjects)
+        .flatMap((subj) => subj.chapters)
+        .find((ch) => ch.id === loc.chapterId);
+      const nextDppNum =
+        (targetChapter?.counts?.dpps ?? (loc.chapterId === selectedLoc?.chapterId ? dppsList.length : 0)) + 1;
       setEditingDpp(null);
       setDppModalError(null);
       setDppForm({
-        title: `${loc.chapterName} DPP ${dppsList.length + 1}`,
-        dpp_number: dppsList.length + 1,
+        title: `${loc.chapterName} DPP ${nextDppNum}`,
+        dpp_number: nextDppNum,
         duration_minutes: 30,
         description: '',
         is_published: true,

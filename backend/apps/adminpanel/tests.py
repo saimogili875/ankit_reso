@@ -280,6 +280,43 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('question_ids', res.data)
 
+    def test_dpp_duplicate_number_auto_increments_on_create_and_update(self):
+        self.client.force_authenticate(user=self.admin)
+        course = Course.objects.create(title='JEE Alpha', slug='jee-alpha')
+        url = reverse('admin-dpps-list')
+
+        created_numbers = []
+        created_ids = []
+        for idx in range(3):
+            res = self.client.post(url, {
+                'course': course.id,
+                'chapter': self.chapter.id,
+                'dpp_number': 1,
+                'title': f'Duplicate Num DPP {idx + 1}',
+                'duration_minutes': 30,
+            }, format='json')
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            created_numbers.append(res.data['dpp_number'])
+            created_ids.append(res.data['id'])
+
+        self.assertEqual(created_numbers, [1, 2, 3])
+
+        # Updating a DPP without changing its number keeps its own number (excluded from check)
+        detail_url = reverse('admin-dpps-detail', args=[created_ids[0]])
+        res_patch_same = self.client.patch(detail_url, {
+            'dpp_number': 1,
+            'title': 'Updated DPP 1',
+        }, format='json')
+        self.assertEqual(res_patch_same.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch_same.data['dpp_number'], 1)
+
+        # Updating a DPP to a number already used by another DPP auto-assigns max + 1
+        res_patch_conflict = self.client.patch(detail_url, {
+            'dpp_number': 2,
+        }, format='json')
+        self.assertEqual(res_patch_conflict.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch_conflict.data['dpp_number'], 4)
+
     def test_upload_presigned_url_security_and_validation(self):
         url = reverse('upload-presigned-url')
 

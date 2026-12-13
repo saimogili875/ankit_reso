@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.conf import settings
 from rest_framework import serializers
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.utils.text import slugify
 
 from apps.academics.models import (
@@ -809,11 +809,26 @@ class AdminDPPSerializer(serializers.ModelSerializer):
 
         return data
 
+    def _resolve_dpp_number(self, course, chapter, requested_number, exclude_pk=None):
+        """Return requested_number if unused in (course, chapter), else max + 1."""
+        qs = DPP.objects.select_for_update().filter(course=course, chapter=chapter)
+        if exclude_pk is not None:
+            qs = qs.exclude(pk=exclude_pk)
+        if not qs.filter(dpp_number=requested_number).exists():
+            return requested_number
+        max_num = qs.aggregate(max_num=Max('dpp_number'))['max_num'] or 0
+        return max_num + 1
+
     @transaction.atomic
     def create(self, validated_data):
         q_ids = validated_data.pop('question_ids', None)
         pos_marks = validated_data.pop('positive_marks', 4)
         neg_marks = validated_data.pop('negative_marks', 1)
+
+        course = validated_data.get('course')
+        chapter = validated_data.get('chapter')
+        requested_num = validated_data.get('dpp_number', 1)
+        validated_data['dpp_number'] = self._resolve_dpp_number(course, chapter, requested_num)
 
         dpp = DPP.objects.create(**validated_data)
 
@@ -834,6 +849,13 @@ class AdminDPPSerializer(serializers.ModelSerializer):
         q_ids = validated_data.pop('question_ids', None)
         pos_marks = validated_data.pop('positive_marks', 4)
         neg_marks = validated_data.pop('negative_marks', 1)
+
+        course = validated_data.get('course', instance.course)
+        chapter = validated_data.get('chapter', instance.chapter)
+        requested_num = validated_data.get('dpp_number', instance.dpp_number)
+        validated_data['dpp_number'] = self._resolve_dpp_number(
+            course, chapter, requested_num, exclude_pk=instance.pk
+        )
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
