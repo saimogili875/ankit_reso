@@ -317,6 +317,46 @@ class AdminPanelSecurityAndCrudTests(APITestCase):
         self.assertEqual(res_patch_conflict.status_code, status.HTTP_200_OK)
         self.assertEqual(res_patch_conflict.data['dpp_number'], 4)
 
+    def test_admin_questions_course_filter(self):
+        from apps.academics.models import CourseChapter
+        self.client.force_authenticate(user=self.admin)
+
+        other_class = AcademicClass.objects.create(name='Class 12 Test', slug='class-12-test', code='12T')
+        other_subject = Subject.objects.create(name='Chemistry Test', slug='chemistry-test', academic_class=other_class)
+        other_chapter = Chapter.objects.create(subject=other_subject, name='Solutions Test', slug='solutions-test', order=1)
+
+        course_by_chapter = Course.objects.create(title='Course Chapter', slug='course-chapter')
+        CourseChapter.objects.create(course=course_by_chapter, chapter=self.chapter)
+
+        course_by_subject = Course.objects.create(title='Course Subject', slug='course-subject')
+        course_by_subject.subjects.add(other_subject)
+
+        course_by_class = Course.objects.create(title='Course Class', slug='course-class')
+        course_by_class.classes.add(self.academic_class)
+
+        q_chap = Question.objects.create(chapter=self.chapter, question_text='Kinematics Q', question_type='SINGLE')
+        q_other = Question.objects.create(chapter=other_chapter, question_text='Solutions Q', question_type='SINGLE')
+
+        url = reverse('admin-questions-list')
+
+        res_chap = self.client.get(f'{url}?course={course_by_chapter.id}')
+        self.assertEqual(res_chap.status_code, status.HTTP_200_OK)
+        ids_chap = {item['id'] for item in res_chap.data['results']}
+        self.assertIn(str(q_chap.id), ids_chap)
+        self.assertNotIn(str(q_other.id), ids_chap)
+
+        res_subj = self.client.get(f'{url}?course={course_by_subject.id}')
+        self.assertEqual(res_subj.status_code, status.HTTP_200_OK)
+        ids_subj = {item['id'] for item in res_subj.data['results']}
+        self.assertIn(str(q_other.id), ids_subj)
+        self.assertNotIn(str(q_chap.id), ids_subj)
+
+        res_cls = self.client.get(f'{url}?course={course_by_class.id}')
+        self.assertEqual(res_cls.status_code, status.HTTP_200_OK)
+        ids_cls = {item['id'] for item in res_cls.data['results']}
+        self.assertIn(str(q_chap.id), ids_cls)
+        self.assertNotIn(str(q_other.id), ids_cls)
+
     def test_upload_presigned_url_security_and_validation(self):
         url = reverse('upload-presigned-url')
 

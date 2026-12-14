@@ -1816,6 +1816,25 @@ class QuestionViewSet(viewsets.ModelViewSet):
             if chapter_id:
                 qs = qs.filter(chapter_id=chapter_id)
 
+        # 6b. Course (matches via course chapters, subjects, or classes)
+        if 'course' not in exclude_fields:
+            course_id = params.get('course')
+            if course_id:
+                try:
+                    course = Course.objects.filter(id=course_id).first()
+                except Exception:
+                    course = None
+                if course:
+                    qs = qs.filter(
+                        Q(chapter__course_links__course=course) |
+                        Q(subject__in=course.subjects.all()) |
+                        Q(chapter__subject__in=course.subjects.all()) |
+                        Q(subject__academic_class__in=course.classes.all()) |
+                        Q(chapter__subject__academic_class__in=course.classes.all())
+                    ).distinct()
+                else:
+                    qs = qs.none()
+
         # 7. PYQ
         if 'pyq' not in exclude_fields:
             pyq_param = params.get('pyq')
