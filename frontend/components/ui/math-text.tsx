@@ -41,7 +41,7 @@ export function MathText({
     if (!content) return [];
 
     const result: Segment[] = [];
-    const regex = /(\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|\[\[diagram:([A-Za-z0-9_-]+)\]\])/g;
+    const regex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?:\\.|[^$\n])+\$|\\\([\s\S]*?\\\)|\[\[diagram:([A-Za-z0-9_-]+)\]\])/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -60,7 +60,10 @@ export function MathText({
           type: 'diagram',
           value: match[2],
         });
-      } else if (matchText.startsWith('$$') && matchText.endsWith('$$')) {
+      } else if (
+        (matchText.startsWith('$$') && matchText.endsWith('$$')) ||
+        (matchText.startsWith('\\[') && matchText.endsWith('\\]'))
+      ) {
         result.push({
           type: 'block-math',
           value: matchText.slice(2, -2).trim(),
@@ -69,6 +72,11 @@ export function MathText({
         result.push({
           type: 'inline-math',
           value: matchText.slice(1, -1).trim(),
+        });
+      } else if (matchText.startsWith('\\(') && matchText.endsWith('\\)')) {
+        result.push({
+          type: 'inline-math',
+          value: matchText.slice(2, -2).trim(),
         });
       } else {
         result.push({

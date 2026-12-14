@@ -2952,7 +2952,7 @@ function AdminCoursesWorkspace() {
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <MathText
                                 content={q.question_text}
-                                className="text-slate-200 text-xs leading-relaxed line-clamp-3 break-words"
+                                className="text-slate-200 text-xs leading-relaxed break-words"
                               />
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <Badge
