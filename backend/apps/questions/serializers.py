@@ -39,4 +39,7 @@ class DPPSerializer(serializers.ModelSerializer):
         ]
 
     def get_question_count(self, obj):
+        annotated = getattr(obj, 'annotated_question_count', None)
+        if annotated is not None:
+            return annotated
         return obj.dpp_questions.count()

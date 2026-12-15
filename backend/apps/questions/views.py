@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation
+import uuid
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.shortcuts import get_object_or_404
@@ -10,48 +11,18 @@ from rest_framework.views import APIView
 
 from apps.academics.models import Course, CourseChapter, Enrollment
 from apps.progress.models import DPPAttempt
+from .access import (
+    dpps_for_courses_q,
+    resolve_dpp_questions_qs,
+    unscoped_dpps_q,
+    user_can_access_dpp,
+)
 from .models import Question, QuestionOption, PYQ, DPP, DPPQuestion
 from .serializers import QuestionSerializer, DPPSerializer, DPPQuestionSerializer
 
 
 def _user_can_access_dpp(user, dpp: DPP):
-    """
-    Checks enrollment / admin access for course-scoped DPPs.
-    """
-    if not user or not user.is_authenticated:
-        return False, Response({'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
-    if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
-        return True, None
-
-    if dpp.course_id:
-        is_enrolled = Enrollment.objects.filter(
-            user=user,
-            course_id=dpp.course_id,
-            status='ACTIVE',
-        ).exists()
-        if not is_enrolled:
-            return False, Response(
-                {'error': 'Enrollment in this course is required to access its DPPs.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        return True, None
-
-    # If chapter is explicitly linked to courses, require active enrollment in one of them
-    linked_course_ids = list(
-        CourseChapter.objects.filter(chapter_id=dpp.chapter_id).values_list('course_id', flat=True)
-    )
-    if linked_course_ids:
-        is_enrolled = Enrollment.objects.filter(
-            user=user,
-            course_id__in=linked_course_ids,
-            status='ACTIVE',
-        ).exists()
-        if not is_enrolled:
-            return False, Response(
-                {'error': 'Enrollment in an eligible course is required to access this DPP.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-    return True, None
+    return user_can_access_dpp(user, dpp)
 
 class DPPListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
@@ -59,13 +30,29 @@ class DPPListView(generics.ListAPIView):
 
     def get_queryset(self):
         queryset = DPP.objects.filter(is_published=True)
+        user = self.request.user
+        is_admin = bool(user and user.is_authenticated and (user.is_staff or getattr(user, 'role', '') == 'ADMIN'))
+
+        if not is_admin:
+            enrolled_course_ids = list(
+                Enrollment.objects.filter(user=user, status='ACTIVE').values_list('course_id', flat=True)
+            )
+            if enrolled_course_ids:
+                queryset = queryset.filter(dpps_for_courses_q(enrolled_course_ids) | unscoped_dpps_q())
+            else:
+                queryset = queryset.filter(unscoped_dpps_q())
+
         chapter_param = self.request.query_params.get('chapter', None)
         subject_param = self.request.query_params.get('subject', None)
         course_param = self.request.query_params.get('course', None)
 
         if course_param:
+            try:
+                uuid.UUID(str(course_param))
+            except (ValueError, TypeError):
+                return queryset.none()
             queryset = queryset.filter(
-                models.Q(course_id=course_param) | models.Q(course__isnull=True)
+                dpps_for_courses_q([course_param]) | unscoped_dpps_q()
             )
 
         if chapter_param:
@@ -91,7 +78,9 @@ class DPPListView(generics.ListAPIView):
                     models.Q(chapter__category__subject__slug=subject_param)
                 )
 
-        return queryset.order_by('dpp_number', 'title')
+        return queryset.annotate(
+            annotated_question_count=models.Count('dpp_questions', distinct=True)
+        ).distinct().order_by('dpp_number', 'title')
 
 class DPPQuestionsView(APIView):
     """
@@ -106,7 +95,7 @@ class DPPQuestionsView(APIView):
         if not allowed:
             return err_resp
 
-        dpp_questions = dpp.dpp_questions.select_related('question').prefetch_related('question__options').all().order_by('order')
+        dpp_questions = resolve_dpp_questions_qs(dpp)
         dpp_data = DPPSerializer(dpp).data
 
         questions_list = []
@@ -196,7 +185,7 @@ class DPPAttemptAutosaveView(APIView):
                 dpp=dpp,
                 status=DPPAttempt.Status.IN_PROGRESS,
                 started_at=timezone.now(),
-                total_questions=dpp.dpp_questions.count(),
+                total_questions=resolve_dpp_questions_qs(dpp).count(),
             )
 
         answers = request.data.get('answers')
@@ -247,7 +236,7 @@ class DPPSubmitView(APIView):
         time_spent = request.data.get('time_spent_by_question') or (attempt.time_spent_by_question if attempt else {})
         marked = request.data.get('marked_for_review') or (attempt.marked_for_review if attempt else [])
 
-        dpp_questions = dpp.dpp_questions.select_related('question').prefetch_related('question__options').all().order_by('order')
+        dpp_questions = resolve_dpp_questions_qs(dpp)
 
         correct = 0
         incorrect = 0
